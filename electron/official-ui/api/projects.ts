@@ -672,6 +672,7 @@ async function projectRoute(
   if (projectId === "count" && method === "GET")
     return reply(res, {
       count: (await projects()).filter((x) => !x.archivedAt).length,
+      create_limit: { can_create: !ctx.readOnly || typeof ctx.createProject === "function" },
     });
   if (projectId === "request_haystack") return reply(res, {});
   // Create.

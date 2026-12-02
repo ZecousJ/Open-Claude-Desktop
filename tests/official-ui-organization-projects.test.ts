@@ -40,6 +40,20 @@ function fixture(call: NonNullable<AdapterContext["organizationProjects"]>["call
   return { ctx, request };
 }
 
+test("organization project count allows creation at the five-project boundary", async () => {
+  const rows = Array.from({ length: 6 }, (_, i) => ({
+    ...project, id: `99887766-1111-4321-8222-00001234567${i}`,
+    ...(i === 5 ? { archivedAt: 10 } : {}),
+  }));
+  const { request } = fixture(async path => {
+    assert.equal(path, `${rpc}/${organization}/projects`);
+    return rows;
+  });
+  const res = await request(`/api/organizations/${organization}/projects/count`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { count: 5, create_limit: { can_create: true } });
+});
+
 test("organization access uses the service workspace and viewer's actual project role", async () => {
   const { ctx, request } = fixture(async path => {
     if (path === rpc) return [{ id: organization, name: "Actual workspace", role: "member",

@@ -107,6 +107,8 @@ import {deriveOfficialUiHostMemoryStatusModule,hostMemoryStatusRevision,hostMemo
 import {deriveOfficialUiHostMemoryControlsModule,hostMemoryControlsRevision,hostMemoryControlsInputHashes,hostMemoryControlsOriginalHashes,hostMemoryControlsRules} from "./official-ui-host-memory-controls.mjs";
 import { deriveOfficialUiHostSkillInvocationModule, hostSkillInvocationRevision } from "./official-ui-host-skill-invocation.mjs";
 import {deriveOfficialUiHostProjectKnowledgeModule,hostProjectKnowledgeRevision,hostProjectKnowledgeInputHashes,hostProjectKnowledgeOriginalHashes,hostProjectKnowledgeRules} from "./official-ui-host-project-knowledge.mjs";
+import { assertReviewedMembershipSurface } from "./official-ui-membership-audit.mjs";
+import { deriveHostMembership, membershipFiles, membershipRevision } from "./official-ui-host-membership.mjs";
 import { deriveOfficialUiHostProjectWorkspaceModule, hostProjectWorkspaceAsset, hostProjectWorkspaceFiles, hostProjectWorkspaceRevision } from "./official-ui-host-project-workspace.mjs";
 import {hostHubResources, hostHubManifest, deriveOfficialUiHostHubModule, inspectPinnedHubResources} from "./official-ui-host-hub.mjs";
 import { deriveOfficialWebAccountModule } from "./official-web-account-context.mjs";
@@ -405,6 +407,9 @@ export function verifyOfficialWebAssets(root = process.cwd(), options = {}) {
     expectedModelCatalogState = new Map();
   const codeModePredecessors = new Map();
   const projectWorkspacePredecessors = new Map();
+  const membershipPredecessors = new Map();
+  if ((meta.hostMembership ?? null) !== (meta.hostSubscription ? membershipRevision : null))
+    throw Error("Unexpected host membership presentation revision");
   const ui = path.join(assembled, "ui"),
     files = [];
   function walk(directory) {
@@ -419,7 +424,9 @@ export function verifyOfficialWebAssets(root = process.cwd(), options = {}) {
       if (!item.isFile()) throw Error("Unexpected asset type.");
       const relative = path.relative(ui, full).split(path.sep).join("/");
       const bytes = fs.readFileSync(full);
+      let membershipSource;
       if (relative === "assets/v1/" + hostHubResources.localEntry) {
+        membershipSource = pinnedHubEntry;
         if (!meta.hostHub || !pinnedHubEntry || !bytes.equals(pinnedHubEntry))
           throw Error("Pinned local Hub alias mismatch");
       } else if (expectedUsageActivity.has(relative)) {
@@ -450,6 +457,7 @@ export function verifyOfficialWebAssets(root = process.cwd(), options = {}) {
           record = original.get(key);
         if (!record) throw Error("Unpinned published asset: " + relative);
         const source = fs.readFileSync(path.join(extracted, key));
+        membershipSource = source;
         if (sha(source) !== record.sha256 || source.length !== record.bytes)
           throw Error("Recovered asset checksum mismatch: " + relative);
         let expected = source;
@@ -632,6 +640,10 @@ export function verifyOfficialWebAssets(root = process.cwd(), options = {}) {
           unifiedChatPredecessors.set(relative, sha(expected));
           expected = Buffer.from(deriveUnifiedChat(relative, expected.toString("utf8")));
         }
+        if (meta.hostMembership && relative.startsWith("assets/v1/") && membershipFiles.includes(path.basename(relative))) {
+          membershipPredecessors.set(relative, sha(expected));
+          expected = Buffer.from(deriveHostMembership(path.basename(relative), expected.toString("utf8")));
+        }
         if (!bytes.equals(expected))
           throw Error(
             "Assembled module/CSS differs from approved exact source derivation: " +
@@ -639,6 +651,9 @@ export function verifyOfficialWebAssets(root = process.cwd(), options = {}) {
           );
       }
       const content = deriveOfficialWebAccountModule(relative, bytes);
+      if (meta.hostMembership && relative.startsWith("assets/v1/") && relative.endsWith(".js")) {
+        assertReviewedMembershipSurface(meta.buildId, relative, membershipSource?.toString("utf8") ?? "", (content ?? bytes).toString("utf8"));
+      }
       files.push({
         path: relative,
         file: full,
@@ -649,7 +664,8 @@ export function verifyOfficialWebAssets(root = process.cwd(), options = {}) {
     }
   }
   for (const dir of ["assets", "i18n", "images"]) walk(path.join(ui, dir));
-  for (const file of unifiedChatFiles)
+  if (meta.hostMembership && membershipPredecessors.size !== membershipFiles.length) throw Error("Missing host membership modules");
+  for (const file of new Set([...unifiedChatFiles, ...(meta.hostMembership ? membershipFiles : [])]))
     execFileSync(process.execPath, ["--check", path.join(ui, "assets/v1", file)], { stdio: "pipe" });
   if (meta.hostProjectWorkspace && (projectWorkspacePredecessors.size !== hostProjectWorkspaceFiles.length ||
       !files.some(row => row.path === hostProjectWorkspaceAsset.file)))
@@ -702,7 +718,7 @@ export function verifyOfficialWebAssets(root = process.cwd(), options = {}) {
       (row.path === "assets/v1/" + hostCoworkComputerUseFile ? computerUsePredecessor : undefined) ??
       (meta.hostApi && row.path.startsWith("assets/v1/") && Object.hasOwn(hostApiInputHashes, path.basename(row.path)) ? hostApiInputHashes[path.basename(row.path)] : undefined) ??
       codeModePredecessors.get(row.path) ?? projectWorkspacePredecessors.get(row.path) ??
-      (row.path === "assets/v1/" + chatQueueModule ? chatQueuePredecessor : undefined) ?? unifiedChatPredecessors.get(row.path);
+      (row.path === "assets/v1/" + chatQueueModule ? chatQueuePredecessor : undefined) ?? unifiedChatPredecessors.get(row.path) ?? membershipPredecessors.get(row.path);
     return predecessor ? {...row, sha256: predecessor} : row;
   });
   if (meta.hostLegacyQuoteIdentity) verifyOfficialLegacyQuoteIdentityManifest(meta.hostLegacyQuoteIdentity, beforeSkillInvocation);
@@ -843,7 +859,7 @@ export function verifyOfficialWebAssets(root = process.cwd(), options = {}) {
     for (const name of names) {
       const records = manifest.modules.filter((row) => row.file === name),
         r = records[0];
-      const output = manifest === meta.hostApi ? codeModePredecessors.get("assets/v1/" + name) ?? projectWorkspacePredecessors.get("assets/v1/" + name) ?? unifiedChatPredecessors.get("assets/v1/" + name) ?? files.find((row) => row.path === "assets/v1/" + name)?.sha256
+      const output = manifest === meta.hostApi ? codeModePredecessors.get("assets/v1/" + name) ?? projectWorkspacePredecessors.get("assets/v1/" + name) ?? unifiedChatPredecessors.get("assets/v1/" + name) ?? membershipPredecessors.get("assets/v1/" + name) ?? files.find((row) => row.path === "assets/v1/" + name)?.sha256
         : meta.hostMemoryContext && (manifest === meta.hostMemoryControls || manifest === meta.hostUsage) && Object.hasOwn(hostMemoryContextInputHashes, name)
         ? hostMemoryContextInputHashes[name]
         : outputs

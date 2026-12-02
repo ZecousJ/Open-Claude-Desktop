@@ -332,7 +332,7 @@ export async function organizationProjectRoute(
     }
     if (target.kind === "count") {
       const rows = z.array(project).parse(await call(collection));
-      return reply(res, { count: rows.filter(row => !row.archivedAt).length });
+      return reply(res, { count: rows.filter(row => !row.archivedAt).length, create_limit: { can_create: true } });
     }
     if (target.kind === "list") {
       const all = z.array(project).parse(await call(collection));

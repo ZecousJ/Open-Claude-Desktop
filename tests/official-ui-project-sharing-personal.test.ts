@@ -66,6 +66,16 @@ function personalWorkspace(
   };
 }
 
+test("the count response retains the read-only host's creation policy", async () => {
+  for (const [options, allowed] of [
+    [{ readOnly: true }, false],
+    [{ readOnly: true, createProject: async (p: Project) => p }, true],
+  ] as const) {
+    const response = await personalWorkspace(options)(`${base}/projects/count`);
+    assert.deepEqual(response, { status: 200, body: { count: 1, create_limit: { can_create: allowed } } });
+  }
+});
+
 test("stock project audiences keep personal projects under Mine", async () => {
   const request = personalWorkspace();
   for (const query of [

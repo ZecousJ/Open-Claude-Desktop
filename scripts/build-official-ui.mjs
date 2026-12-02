@@ -31,6 +31,7 @@ import { applyOfficialUiHostSkillInvocation } from "./official-ui-host-skill-inv
 import { applyOfficialUiHostRoutineFire } from "./official-ui-host-routine-fire.mjs";
 import { applyOfficialUiHostImportedChatResume } from "./official-ui-host-imported-chat.mjs";
 import { applySessionKnowledge } from "./official-ui-host-session-knowledge.mjs";
+import { applyHostMembership } from "./official-ui-host-membership.mjs";
 import { applyOfficialUiHostProjectWorkspace, hostProjectWorkspaceAsset } from "./official-ui-host-project-workspace.mjs";
 import {
   deriveSupportBundleCopy,
@@ -431,6 +432,7 @@ if (hostApi) {
   });
 }
 const unifiedChat = applyUnifiedChat(modulesDir);
+const hostMembership = hostSubscription ? applyHostMembership(modulesDir) : null;
 
 // The page caches catalogs by the hashes in the i18n-catalogs meta: renamed
 // catalogs get their own hashes so a profile that saw the originals reloads.
@@ -480,6 +482,7 @@ fs.writeFileSync(
       hostCompletion,
       hostUsage,
       hostSubscription,
+      hostMembership,
       hostDirectorySubmissions,
       hostInstalledPlugins,
       hostSkillSearch,

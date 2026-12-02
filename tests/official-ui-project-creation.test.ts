@@ -92,6 +92,10 @@ test("original project creation preserves name, description, instructions and th
   assert.equal((await create(storageRetry)).status, 201);
   assert.equal(new Store(root).projects.filter(project => project.id === storageRetry.client_creation_id).length, 1);
 
+  assert.deepEqual(await requestProject("GET", route + "/count"), {
+    status: 200, result: { count: 5, create_limit: { can_create: true } },
+  });
+
   const templateBody = {
     name: "Template project",
     description: "Template description",

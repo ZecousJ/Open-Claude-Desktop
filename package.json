@@ -11,6 +11,7 @@
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
+    "test:membership": "node --test tests/app/official-ui-host-subscription.test.mjs tests/app/official-ui-membership*.test.mjs",
     "dev": "node scripts/dev.mjs",
     "prepare:document-runtime": "node scripts/prepare-document-runtime.mjs",
     "build": "tsc --noEmit && vite build && node scripts/build.mjs",

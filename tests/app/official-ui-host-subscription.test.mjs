@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {brandedModule} from '../../scripts/official-web-assets.mjs';
 import {noVendorSubscriptionSource,subscriptionRouteSource,hostModelSubscriptionSource,hostSubscriptionRules,hostSubscriptionInputHashes,deriveOfficialUiHostSubscriptionModule as derive,applyOfficialUiHostSubscription as apply} from '../../scripts/official-ui-host-subscription.mjs';
-const root='.restore/archive-extracted/claude-frontend-4.4212.0/src/cloud/assets/v1';
+const root=path.join(process.env.CLAUDEX_OFFICIAL_EXTRACTED ?? '.restore/archive-extracted','claude-frontend-4.4212.0/src/cloud/assets/v1');
 const sources=Object.fromEntries(Object.keys(hostSubscriptionInputHashes).map(file=>[file,brandedModule(fs.readFileSync(path.join(root,file),'utf8'))]));
 const account=()=>({uuid:'owner',claudex_host_authentication:{version:1,status:'authenticated',account_uuid:'owner'}});
 function box(state){const context={state,ce:()=>({account:context.state}),Q5:'ExistingRouterNavigate',tT:(type,props)=>({type,props})};vm.createContext(context);vm.runInContext(noVendorSubscriptionSource+subscriptionRouteSource+';this.matches=__claudexNoVendorSubscription;this.wrap=__claudexSubscriptionRoute;',context);return context;}
