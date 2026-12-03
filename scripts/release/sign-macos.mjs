@@ -2,8 +2,11 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import verifyWindowsResources from "./windows-resources.mjs";
 
-export default function signMacRelease({ electronPlatformName, appOutDir, packager, targets }) {
+export default function afterSign(context) {
+  const { electronPlatformName, appOutDir, packager, targets } = context;
+  if (electronPlatformName === "win32") return verifyWindowsResources(context);
   if (electronPlatformName !== "darwin") return;
   const identity = process.env.CLAUDEX_MAC_SIGNING_IDENTITY;
   if (!identity) {

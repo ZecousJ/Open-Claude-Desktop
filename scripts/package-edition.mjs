@@ -36,7 +36,6 @@ const options = target === "darwin" ? [
   ...(macIdentity ? ["-c.mac.identity=" + macIdentity] : []),
 ] : target === "win32" ? [
   "-c.nsis.artifactName=" + artifactPrefix + "-Setup-${version}-${arch}.exe",
-  ...(process.platform === "win32" ? [] : ["-c.win.signAndEditExecutable=false"]),
 ] : [];
 run(require.resolve("electron-builder/cli.js"), [
   platform, format, "--" + arch, "--publish", "never",
