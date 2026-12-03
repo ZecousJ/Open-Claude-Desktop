@@ -4,7 +4,12 @@ import { randomUUID } from "node:crypto";
 import type { Attachment } from "../../shared/types";
 import type { MentionFile } from "../../shared/composer-api";
 import { countLines } from "../../shared/attachment-detail";
-import { attachmentKind, type ClientPolicy } from "../../shared/client-policy";
+import {
+  attachmentKind,
+  codeAttachmentKind,
+  codeAttachmentTypesOf,
+  type ClientPolicy,
+} from "../../shared/client-policy";
 import { attachmentRefusal } from "../../shared/client-policy-rules";
 
 /**
@@ -213,18 +218,29 @@ export function storeAttachment(
   data: Uint8Array,
   policy: ClientPolicy,
   pasted = false,
+  surface: "chat" | "session" = "chat",
 ): Attachment {
-  if (!policy.attachments.types.length)
+  if (
+    !(
+      surface === "session"
+        ? codeAttachmentTypesOf(policy)
+        : policy.attachments.types
+    ).length
+  )
     throw new Error("Your administrator has turned off attachments.");
   const fileName = attachmentFileName(name);
-  const refusal = attachmentRefusal(fileName, data.byteLength, policy);
+  const refusal = attachmentRefusal(fileName, data.byteLength, policy, surface);
   if (refusal) throw new Error(refusal);
   const id = randomUUID();
   const directory = path.join(folder, id);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const file = path.join(directory, fileName);
   fs.writeFileSync(file, data, { mode: 0o600 });
-  const kind = attachmentKind(path.extname(fileName).slice(1));
+  const extension = path.extname(fileName).slice(1);
+  const kind =
+    surface === "session"
+      ? codeAttachmentKind(extension)
+      : attachmentKind(extension);
   return {
     id,
     name: fileName,
@@ -234,6 +250,43 @@ export function storeAttachment(
     ...(kind === "text" ? { lines: countLines(data) } : {}),
     ...(pasted ? { pasted: true } : {}),
   };
+}
+
+/** Resolves account-owned Code file bytes without trusting a supplied path. */
+export function resolveOwnedCodeAttachment(
+  storeRoot: string,
+  attachment: Attachment,
+  policy: ClientPolicy,
+): Attachment {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      attachment.id,
+    )
+  )
+    throw Error("Saved attachment is missing or invalid.");
+  const root = fs.realpathSync(path.join(storeRoot, "attachments"));
+  const directory = path.join(root, attachment.id);
+  if (fs.realpathSync(directory) !== directory)
+    throw Error("Attachment location changed.");
+  const entries = fs.readdirSync(directory, { withFileTypes: true });
+  if (entries.length !== 1 || !entries[0].isFile())
+    throw Error("Saved attachment is missing or invalid.");
+  const name = entries[0].name;
+  const file = path.join(directory, name);
+  if (fs.realpathSync(file) !== file)
+    throw Error("Attachment location changed.");
+  const size = fs.statSync(file).size;
+  const kind = codeAttachmentKind(path.extname(name).slice(1));
+  if (
+    attachment.name !== name ||
+    fs.realpathSync(attachment.path) !== file ||
+    attachment.size !== size ||
+    attachment.kind !== kind
+  )
+    throw Error("The saved attachment no longer matches its selected file.");
+  const denied = attachmentRefusal(name, size, policy, "session");
+  if (denied) throw Error(denied);
+  return { ...attachment, path: file, size, kind };
 }
 
 const imageTypes: Record<string, string> = {

@@ -129,13 +129,23 @@ contextBridge.executeInMainWorld({
       query.getAll("surface").length <= 1 &&
       (!query.has("surface") || query.get("surface") === "cowork");
     const coworkSession = /^\/cowork\/local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(location.pathname);
+    const code = /^\/epitaxy(?:\/|$)/.test(location.pathname);
     if (!event.isTrusted || !(coworkHome || coworkSession || /^\/(?:task|epitaxy)(?:\/|$)/.test(location.pathname))) return;
+    if (event.type === "paste" && !code) return;
     let files;
     if (event.type === "change") {
       const input = event.target;
       if (!(input instanceof HTMLInputElement) || input.type !== "file") return;
       files = input.files;
-    } else if (event.type === "drop") files = event.dataTransfer?.files;
+    } else if (event.type === "drop" || event.type === "paste") {
+      const transfer = event.type === "drop" ? event.dataTransfer : event.clipboardData;
+      files = transfer?.items
+        ? Array.from(transfer.items)
+            .filter((item) => item.kind === "file" && !item.webkitGetAsEntry?.()?.isDirectory)
+            .map((item) => item.getAsFile())
+            .filter(Boolean)
+        : transfer?.files;
+    }
     if (!files?.length || files.length > 12) return;
     try {
       const paths = [];
@@ -148,7 +158,7 @@ contextBridge.executeInMainWorld({
         // .path property, DataTransfer text, or a path supplied by page code.
         const path = webUtils.getPathForFile(file);
         if (!path) {
-          if (/^\/epitaxy(?:\/|$)/.test(location.pathname) && file.type.startsWith("image/")) continue;
+          if (code && file.type.startsWith("image/")) continue;
           return;
         }
         paths.push(path);
@@ -160,6 +170,7 @@ contextBridge.executeInMainWorld({
   };
   window.addEventListener("change", capture, true);
   window.addEventListener("drop", capture, true);
+  window.addEventListener("paste", capture, true);
 })();
 
 if (process.isMainFrame && location.protocol === "http:" && location.hostname === "localhost") {

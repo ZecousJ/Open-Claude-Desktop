@@ -80,6 +80,10 @@ func (d Document) Resolve(groupID *int64, userID int64, platform string, fb Fall
 			}
 			if a.Types != nil {
 				f.Attachments.Types = cloneStrings(*a.Types)
+				f.Attachments.CodeTypes = cloneStrings(*a.Types)
+			}
+			if a.CodeTypes != nil {
+				f.Attachments.CodeTypes = cloneStrings(*a.CodeTypes)
 			}
 		}
 		if l := p.Links; l != nil {

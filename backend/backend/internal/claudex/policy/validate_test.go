@@ -140,6 +140,8 @@ func TestEveryValidationRuleNamesTheField(t *testing.T) {
 		{"max_megabytes over 20", defaultsBody(`{"attachments":{"max_megabytes":20.5}}`), "defaults.attachments.max_megabytes", RuleOutOfRange},
 		{"max_megabytes string", defaultsBody(`{"attachments":{"max_megabytes":"10"}}`), "defaults.attachments.max_megabytes", RuleInvalidType},
 		{"attachment type not built in", defaultsBody(`{"attachments":{"types":["png","exe"]}}`), "defaults.attachments.types[1]", RuleUnknownType},
+		{"invalid Code extension", defaultsBody(`{"attachments":{"code_types":["../file"]}}`), "defaults.attachments.code_types[0]", RuleUnknownType},
+		{"Code types not a list", defaultsBody(`{"attachments":{"code_types":"*"}}`), "defaults.attachments.code_types", RuleInvalidType},
 		{"attachments unknown key", defaultsBody(`{"attachments":{"max_bytes":1}}`), "defaults.attachments.max_bytes", RuleUnknownField},
 
 		// domains
@@ -373,4 +375,10 @@ func TestRuleMessagesCoverEveryRule(t *testing.T) {
 		RuleInvalidModel, RuleInvalidApp} {
 		require.NotEmpty(t, ruleMessages[rule], rule)
 	}
+}
+
+func TestParseCodeAttachmentPolicy(t *testing.T) {
+	u, err := ParseUpdate([]byte(putBody(`{"attachments":{"code_types":[".SVG","custom","svg","*"]}}`, `[]`, `[]`)), true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"svg", "custom", "*"}, *u.Defaults.Attachments.CodeTypes)
 }

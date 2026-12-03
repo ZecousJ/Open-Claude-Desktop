@@ -59,7 +59,7 @@ export async function storeCoworkAttachments(
     !files.length ||
     !files.every((f) => typeof f === "string")
   )
-    return storeCodeAttachments(call, images, files);
+    return storeCodeAttachments(call, images, files, undefined, "chat");
   if (!root) throw Error("The account attachment store is unavailable.");
   if (files.length > 12) throw Error("Attach at most 12 files.");
   const base = path.resolve(root, "attachments");

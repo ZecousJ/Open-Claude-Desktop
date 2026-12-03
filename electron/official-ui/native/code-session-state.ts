@@ -23,6 +23,8 @@ export interface QueuedCodeMessage {
   steeringGates?: Record<string, boolean>;
   requiresConfirmation?: boolean;
   attachments?: Attachment[];
+  /** Trusted picker markers, kept only with unsent native input. */
+  selectedPaths?: string[];
 }
 export interface CommandReceipt {
   inputHash: string;
@@ -49,6 +51,7 @@ const entry = (v: unknown): v is QueuedCodeMessage =>
   id(v.uuid) &&
   typeof v.message === "string" &&
   v.message.length <= 200_000 &&
+  (v.selectedPaths === undefined || (Array.isArray(v.selectedPaths) && v.selectedPaths.length <= 12 && v.selectedPaths.every(path => typeof path === "string" && path.length <= 4096))) &&
   (v.skillReferences === undefined || skillReferencesSchema.safeParse(v.skillReferences).success) &&
   (v.requestHash === undefined ||
     (typeof v.requestHash === "string" &&
@@ -73,7 +76,7 @@ const entry = (v: unknown): v is QueuedCodeMessage =>
           id(a.id) &&
           typeof a.name === "string" &&
           typeof a.path === "string" &&
-          ["image", "text", "document"].includes(String(a.kind)) &&
+          ["image", "text", "document", "file"].includes(String(a.kind)) &&
           typeof a.size === "number",
       ))) &&
   (v.requiresConfirmation === undefined ||

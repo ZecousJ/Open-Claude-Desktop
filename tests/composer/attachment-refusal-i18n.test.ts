@@ -7,7 +7,7 @@ import { setLocale, t } from "../../src/i18n";
 test("the main process's attachment sentences are translated where they are shown", async () => {
   const sentences = [
     attachmentRefusal("run.exe", 4, openPolicy),
-    attachmentRefusal("run.exe", 4, openPolicy, "session"),
+    attachmentRefusal("run.exe", 4, { ...openPolicy, attachments: { ...openPolicy.attachments, codeTypes: [] } }, "session"),
     attachmentRefusal("huge.pdf", 40 * 1024 * 1024, openPolicy),
     attachmentRefusal("a.png", 30 * 1024 * 1024, openPolicy),
     attachmentRefusal("a.md", 10, {

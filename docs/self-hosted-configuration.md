@@ -124,6 +124,8 @@ docker compose -f docker-compose.yml -f compose.local.yml up -d
 
 ## 附件对象存储
 
+Code 会话的文件类型和大小限制由客户端策略控制。[Code 文件附件与策略](code-file-attachments.md)
+
 在 `deploy/claudex-server` 创建权限为 `0600` 的 `.env.attachments`，填写 S3 兼容对象存储配置。
 
 ```dotenv

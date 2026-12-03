@@ -111,6 +111,8 @@ export default {
       maxMegabytesHint:
         'Per file, above 0 and up to 20. Leave empty for the built-in limits (20 MB for images, 2 MB for text).',
       maxMegabytesPlaceholder: 'Built-in limit',
+      codeAttachmentTypes: 'Code file types',
+      codeAttachmentTypesHint: 'Comma-separated extensions; * allows all files, including names without an extension. Empty disables Code attachments. Without a Code override, a file-type restriction also applies to Code.',
       attachmentTypes: 'File types',
       selectAll: 'Select all',
       clearAll: 'Clear',

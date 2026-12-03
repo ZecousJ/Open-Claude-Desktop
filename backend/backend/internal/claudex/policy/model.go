@@ -30,7 +30,7 @@ var PolicyModes = []string{"auto", "manual", "acceptEdits", "plan"}
 // (shared/client-policy.ts attachmentTypes); a policy may only narrow them.
 var AttachmentTypes = []string{
 	"png", "jpg", "jpeg", "webp", "gif",
-	"pdf", "docx", "pptx", "xlsx",
+	"pdf", "docx", "pptx", "xlsx", "stl", "obj",
 	"txt", "md", "csv", "ts", "tsx", "js", "jsx", "py", "json", "yaml", "yml",
 	"html", "css", "rs", "go", "java", "c", "cpp", "xml", "toml", "log",
 }
@@ -151,6 +151,7 @@ type ComputerUsePatch struct {
 type AttachmentsPatch struct {
 	MaxMegabytes Nullable[float64] `json:"max_megabytes,omitzero"`
 	Types        *[]string         `json:"types,omitempty"`
+	CodeTypes    *[]string         `json:"code_types,omitempty"`
 }
 
 // LinksPatch overrides the account-menu and usage links field by field;
@@ -393,8 +394,9 @@ type ResolvedComputerUse struct {
 // ResolvedAttachments is the attachment policy; MaxBytes nil keeps the
 // client's built-in ceilings, an empty Types list turns attachments off.
 type ResolvedAttachments struct {
-	MaxBytes *int64   `json:"max_bytes"`
-	Types    []string `json:"types"`
+	MaxBytes  *int64   `json:"max_bytes"`
+	Types     []string `json:"types"`
+	CodeTypes []string `json:"code_types"`
 }
 
 // ResolvedLinks are the links the client shows; nil hides a link.
@@ -444,7 +446,7 @@ func Builtin() Fields {
 		ExternalLinks:            true,
 		TrustedLinkDomains:       []string{},
 		Connectors:               nil,
-		Attachments:              ResolvedAttachments{MaxBytes: nil, Types: append([]string(nil), AttachmentTypes...)},
+		Attachments:              ResolvedAttachments{MaxBytes: nil, Types: append([]string(nil), AttachmentTypes...), CodeTypes: []string{"*"}},
 		Links:                    ResolvedLinks{LearnMore: []Link{}},
 		UsageBanner:              ResolvedUsageBanner{WarnPercent: builtinWarnPercent},
 		PlanLabel:                nil,

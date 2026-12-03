@@ -20,6 +20,7 @@ import type { AppEvent, Conversation } from "../../shared/types";
 import type { SshHost, SshStatus } from "../../shared/ssh-api";
 import { openPolicy } from "../../shared/client-policy";
 import { Engine } from "../../electron/engine/engine";
+import { storeAttachment } from "../../electron/engine/composer-files";
 import { remoteMcpServers } from "../../electron/engine/mcp-servers";
 import { EngineRegistry } from "../../electron/engine/engine-registry";
 import { Store } from "../../electron/store/store";
@@ -416,11 +417,13 @@ for (const platform of ["darwin", "win32"] as const)
     try {
       const before = mock.requests.length;
       const cwd = path.join(fakeHome, "code", "app");
+      const bytes = Buffer.from([0, 255, 128, 42, 0]);
+      const attachment = storeAttachment(path.join(env.store.root, "attachments"), "drawing.dwg", bytes, openPolicy, false, "session");
       const conversation = await env.local.send({
         text: "hello from afar",
         mode: "code",
         cwd,
-        attachments: [],
+        attachments: [attachment],
         providerId: "p",
         model: MODEL,
         environment: env.environment,
@@ -446,6 +449,13 @@ for (const platform of ["darwin", "win32"] as const)
         .filter((r) => !JSON.stringify(r).includes("untrusted session data"));
       assert.equal(sends.length, 1);
       assert.match(JSON.stringify(sends[0]), /hello from afar/);
+      const staged = fs.readdirSync(env.layout.attachments, { recursive: true }).find(name => typeof name === "string" && name.endsWith(path.join(attachment.id, attachment.name)));
+      assert.equal(typeof staged, "string");
+      const remoteFile = path.join(env.layout.attachments, String(staged));
+      assert.deepEqual(fs.readFileSync(remoteFile), bytes);
+      assert.ok(JSON.stringify(sends[0]).includes(remoteFile));
+      assert.ok(!JSON.stringify(sends[0]).includes(attachment.path));
+      assert.equal(turn.attachments[0].id, attachment.id);
       // The host ran Codex with its own CODEX_HOME and pid file.
       assert.ok(fs.existsSync(path.join(env.layout.home, "config.toml")));
       const pids = fs.readdirSync(env.layout.run);

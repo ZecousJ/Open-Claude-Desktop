@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { Conversation, Turn } from "../../../shared/types";
+import type { Attachment, Conversation, Turn } from "../../../shared/types";
 import {
   assistantMessageId,
   leafMessageId,
@@ -50,7 +50,7 @@ export type SideQuestionInput = z.infer<typeof sideQuestionInputSchema>;
 export interface SideQuestionAttachment {
   id: string;
   name: string;
-  kind: "image" | "text" | "document";
+  kind: Attachment["kind"];
   size: number;
 }
 export type SideQuestionMessage =

@@ -17,6 +17,23 @@ function replace(source, before, after, count = 1) {
   return source.replaceAll(before, after);
 }
 
+export function deriveOfficialCodeImageSelection(source) {
+  return replace(source,
+    'function uQ({ files: e, folders: t }, n) {\n  if (n.refuseFiles)',
+    `function uQ({ files: e, folders: t }, n) {
+  e = e.map((file) => {
+    const aliases = { "image/x-png": "image/png", "image/jpg": "image/jpeg" };
+    const extensions = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+    const mime = file.type.startsWith("image/")
+      ? aliases[file.type] ?? file.type
+      : file.name.lastIndexOf(".") > 0 ? extensions[file.name.split(".").pop()?.toLowerCase()] : void 0;
+    return mime && mime !== file.type && hO.includes(mime)
+      ? new File([file], file.name, { type: mime, lastModified: file.lastModified })
+      : file;
+  });
+  if (n.refuseFiles)`);
+}
+
 export function deriveOfficialCodeModes(name, source) {
   if (name === settings) {
     source = replace(source,
@@ -94,6 +111,7 @@ export function deriveOfficialCodeModes(name, source) {
     return replace(source, "c = a || i ? !0 : !s && void 0;",
       'c = typeof e.external_metadata?.is_ultracode_active === "boolean" ? e.external_metadata.is_ultracode_active : a || i ? !0 : !s && void 0;');
   if (name === composer) {
+    source = deriveOfficialCodeImageSelection(source);
     source = replace(source, "    await Ea(),\n    u.current?.flushHasText());",
       '    Y.type !== "local" && (await Ea()),\n    u.current?.flushHasText());');
     source = replace(source,

@@ -319,7 +319,7 @@ func parseAttachments(raw json.RawMessage, where string) (*AttachmentsPatch, err
 	if err != nil {
 		return nil, err
 	}
-	if err := o.only("max_megabytes", "types"); err != nil {
+	if err := o.only("max_megabytes", "types", "code_types"); err != nil {
 		return nil, err
 	}
 	a := &AttachmentsPatch{}
@@ -340,6 +340,13 @@ func parseAttachments(raw json.RawMessage, where string) (*AttachmentsPatch, err
 			return nil, err
 		}
 		a.Types = &list
+	}
+	if v, ok := o.get("code_types"); ok {
+		list, err := decodeStringList(v, o.path("code_types"), true)
+		if err != nil {
+			return nil, err
+		}
+		a.CodeTypes = &list
 	}
 	return a, nil
 }

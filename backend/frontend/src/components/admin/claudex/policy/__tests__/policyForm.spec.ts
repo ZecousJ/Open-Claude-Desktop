@@ -193,8 +193,8 @@ describe('validatePatch: attachments', () => {
     expect(rules({ attachments: { max_megabytes: -1 } })).toEqual([['attachments.max_megabytes', 'out_of_range']])
   })
 
-  it('only knows the 30 built-in file types; an empty list turns attachments off', () => {
-    expect(ATTACHMENT_TYPES).toHaveLength(30)
+  it('only knows the built-in Chat file types; an empty list turns attachments off', () => {
+    expect(ATTACHMENT_TYPES).toHaveLength(32)
     expect(rules({ attachments: { types: [] } })).toEqual([])
     expect(rules({ attachments: { types: [...ATTACHMENT_TYPES] } })).toEqual([])
     expect(rules({ attachments: { types: ['png', 'exe'] } })).toEqual([['attachments.types.1', 'unknown_type']])
@@ -321,7 +321,7 @@ describe('applyPatch: merge rules', () => {
     expect(merged.links.help).toBe('https://help.example')
     expect(merged.links.plans).toBe('https://plans.example')
     expect(merged.links.learn_more).toEqual([{ label: 'B', url: 'https://b.example' }])
-    expect(merged.attachments).toEqual({ max_megabytes: 10, types: ['png'] })
+    expect(merged.attachments).toEqual({ max_megabytes: 10, types: ['png'], code_types: ['png'] })
     expect(merged.remote_image_domains).toEqual(['cdn.example.com'])
     // The base is never changed.
     expect(BUILTIN_POLICY.incognito).toBe(true)
@@ -335,7 +335,7 @@ describe('applyPatch: merge rules', () => {
       scheduled_tasks: { enabled: false, max_tasks: 5 }
     })
     expect(builtin.permission_modes).toEqual(['auto', 'manual', 'acceptEdits', 'plan'])
-    expect(builtin.attachments).toEqual({ max_megabytes: 10, types: ['png', 'txt'] })
+    expect(builtin.attachments).toEqual({ max_megabytes: 10, types: ['png', 'txt'], code_types: ['png', 'txt'] })
     expect(builtin.usage_banner.warn_percent).toBe(75)
     expect(builtin.scheduled_tasks).toEqual({ enabled: false, max_tasks: 5 })
     expect(builtinFromResolved(null)).toEqual(BUILTIN_POLICY)
@@ -450,7 +450,7 @@ describe('validateUpdateRequest', () => {
   })
 
   it('covers every editor item', () => {
-    expect(POLICY_ITEMS).toHaveLength(47)
+    expect(POLICY_ITEMS).toHaveLength(48)
   })
 })
 
@@ -598,5 +598,18 @@ describe('plan_label null (explicit "no label" the server accepts)', () => {
     expect(loaded).toEqual({ plan_label: null })
     expect(validatePatch(loaded)).toEqual([])
     expect(cleanPatch(loaded)).toEqual({ plan_label: null })
+  })
+})
+
+
+describe('Code file type policy', () => {
+  it('supports arbitrary Code extensions, wildcard and empty restrictions', () => {
+    expect(rules({ attachments: { code_types: ['*'] } })).toEqual([])
+    expect(rules({ attachments: { code_types: ['svg', 'dwg', 'custom'] } })).toEqual([])
+    expect(rules({ attachments: { code_types: [] } })).toEqual([])
+    expect(rules({ attachments: { code_types: ['../file'] } })).toEqual([['attachments.code_types.0', 'unknown_type']])
+    const policy = applyPatch(BUILTIN_POLICY, { attachments: { types: ['png'], code_types: ['custom'] } })
+    expect(policy.attachments.types).toEqual(['png'])
+    expect(policy.attachments.code_types).toEqual(['custom'])
   })
 })

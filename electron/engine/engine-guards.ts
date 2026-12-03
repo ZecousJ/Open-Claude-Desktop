@@ -154,7 +154,7 @@ export function assertPolicy(this: Engine, input: SendInput) {
       file.name,
       file.size,
       policy,
-      input.mode === "code" ? "session" : "chat",
+      (existing?.mode ?? input.mode) === "code" ? "session" : "chat",
     );
     if (refusal) throw new Error(refusal);
   }

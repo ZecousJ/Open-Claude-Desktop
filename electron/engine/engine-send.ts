@@ -48,7 +48,7 @@ import { isContextLimitError, retryCause } from "../../shared/turn-errors";
 import { HIWONDER_KNOWLEDGE_SERVER } from "../../shared/knowledge-api";
 import { preference } from "../../shared/settings-extras";
 import { researchPolicyOf } from "../../shared/client-policy";
-import type { Conversation, Attachment, CodeEffort } from "../../shared/types";
+import { onThisMachine, type Conversation, type Attachment, type CodeEffort } from "../../shared/types";
 import { sessionRepositoryOf } from "../../shared/session-git";
 import {
   failSetup,
@@ -64,7 +64,9 @@ import {
   newConversation,
   assertNewConversationIdAvailable,
 } from "./new-conversation";
-import { transient, turnInput } from "./engine-support";
+import { resolveOwnedCodeAttachment } from "./composer-files";
+import { stageRemoteCodeAttachments } from "./remote-code-attachments";
+import { assertLocalFileReferences, transient, turnInput } from "./engine-support";
 import type { Engine } from "./engine";
 import { prepareSkillInvocation, retrySkillSelection } from "./skill-invocation";
 import { parseSkillReferences, type SkillReference } from "../../shared/skill-references";
@@ -172,6 +174,12 @@ export async function send(
   let projectConversation = input.conversationId
     ? this.store.conversation(input.conversationId)
     : undefined;
+  const localFilePaths = (projectConversation?.mode ?? input.mode) === "code" &&
+    !this.launcher && onThisMachine(this.environment);
+  assertLocalFileReferences(input.attachments, localFilePaths || (projectConversation?.mode ?? input.mode) === "code" && !!this.launcher?.attachmentDirectory);
+  if (input.attachments.some(file => file.kind === "file"))
+    input = { ...input, attachments: input.attachments.map(file => file.kind === "file"
+      ? resolveOwnedCodeAttachment(this.store.root, file, this.policy()) : file) };
   const previousTurn = retryTurnId
     ? projectConversation?.turns.find(turn => turn.id === retryTurnId)
     : undefined;
@@ -957,8 +965,17 @@ export async function send(
     checkCurrent();
     if (skillInvocation && displayTurn)
       displayTurn.skillInvocations = skillInvocation.identities;
+    const toolFilePaths = mode === "code" && this.launcher?.attachmentDirectory
+      ? await stageRemoteCodeAttachments({
+          storeRoot: this.store.root, conversationId: c.id, attachments: input.attachments,
+          policy: this.policy(), directory: this.launcher.attachmentDirectory(), rpc,
+          current: () => { checkCurrent(); checkProject(); return this.rpc === rpc; },
+        })
+      : undefined;
     const userInput = await turnInput(options.codeSendText ?? input.text, input.attachments, {
       inlineImages: !!this.launcher,
+      localFilePaths,
+      toolFilePaths,
       inlineText,
     });
     checkCurrent();

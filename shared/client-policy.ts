@@ -27,8 +27,15 @@ export const permissionModeTitles: Record<PermissionMode, string> = {
 
 /** File types the attachment picker offers; the operator may narrow the list. */
 export const imageAttachmentTypes = ["png", "jpg", "jpeg", "webp", "gif"];
-/** Documents: their text is read out and given to the model like a text file. */
-export const documentAttachmentTypes = ["pdf", "docx", "pptx", "xlsx"];
+/** Formats with a geometric summary in addition to the original file. */
+export const meshAttachmentTypes = ["stl", "obj"] as const;
+export const documentAttachmentTypes = [
+  "pdf",
+  "docx",
+  "pptx",
+  "xlsx",
+  ...meshAttachmentTypes,
+];
 export const attachmentTypes = [
   ...imageAttachmentTypes,
   ...documentAttachmentTypes,
@@ -59,7 +66,19 @@ export const builtInAttachmentBytes = {
   image: 20 * 1024 * 1024,
   text: 2 * 1024 * 1024,
   document: 30 * 1024 * 1024,
+  file: 30 * 1024 * 1024,
 };
+
+/** Code keeps unknown file formats as references to their original bytes. */
+export function codeAttachmentKind(extension: string) {
+  return attachmentTypes.includes(extension.toLowerCase())
+    ? attachmentKind(extension)
+    : "file";
+}
+
+export const codeAttachmentTypesOf = (
+  policy: Pick<ClientPolicy, "attachments">,
+) => policy.attachments.codeTypes ?? policy.attachments.types;
 
 /** What kind of attachment a file of this extension is. */
 export function attachmentKind(
@@ -211,6 +230,9 @@ export interface ClientPolicy {
     maxBytes: number | null;
     /** Allowed extensions, lower case; empty turns attachments off. */
     types: string[];
+    /** Code extensions; "*" permits every format, including extensionless files.
+     * Absent: Code follows types, preserving policies from older services. */
+    codeTypes?: string[];
   };
   links: {
     help?: string;
@@ -290,7 +312,11 @@ export const openPolicy: ClientPolicy = {
   externalLinks: true,
   trustedLinkDomains: [],
   connectors: null,
-  attachments: { maxBytes: null, types: [...attachmentTypes] },
+  attachments: {
+    maxBytes: null,
+    types: [...attachmentTypes],
+    codeTypes: ["*"],
+  },
   links: { learnMore: [] },
   usageBanner: { warnPercent: 80 },
   planLabel: null,

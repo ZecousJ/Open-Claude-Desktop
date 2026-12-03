@@ -1,3 +1,4 @@
+import { assertLocalFileReferences } from "../../engine/engine-support";
 import { createCodeTasks } from "./code-tasks";
 import {createCodeRewind, codeRewindMark} from './code-rewind';
 import { createCodeFork } from "./code-history";
@@ -99,6 +100,7 @@ import { codeDirectories } from "../../workspace/code-additional-folder";
 import { officialContextUsage } from "../../../shared/official-code-context";
 import {
   codeComposerFileReferences,
+  stripCodeAttachmentMarkers,
   queuedCodeComposerText,
   storeCodeAttachments,
   storedAttachmentImage,
@@ -372,11 +374,21 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
     caller: NativeHost["caller"],
     message: string,
     target: string,
+    selectedPaths: string[] = [],
   ) => {
     const references = codeComposerFileReferences(message);
     if (!caller || !references.length) return undefined;
-    return (budget: number) =>
-      host.takeCodeComposerAttachments(caller, references, budget, target);
+    return (budget: number) => {
+      const picked = host.takeCodeComposerAttachments(caller, references, budget, target);
+      selectedPaths.push(...picked.flatMap(file => file.path ? [file.path] : []));
+      return picked.map(({ name, data }) => ({ name, data }));
+    };
+  };
+  const sentText = (entry: Pick<QueuedCodeMessage, "message" | "sendText" | "selectedPaths">) =>
+    stripCodeAttachmentMarkers(entry.sendText ?? entry.message, entry.selectedPaths ?? []);
+  const sentSkills = (entry: Pick<QueuedCodeMessage, "message" | "sendText" | "selectedPaths" | "skillReferences">) => {
+    const removed = (entry.sendText ?? entry.message).length - sentText(entry).length;
+    return entry.skillReferences?.map(ref => ({ ...ref, start: ref.start - removed, end: ref.end - removed }));
   };
   const messageIds = new Map<string, Map<string, string>>();
   const commandReceipts = new Map<string, Map<string, CommandReceipt>>();
@@ -391,7 +403,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       throw Error("The saved message receipt limit has been reached.");
     rows.set(entry.uuid, {
       inputHash: inputHash(entry.message),
-      payloadHash: inputHash(entry.sendText ?? entry.message),
+      payloadHash: inputHash(sentText(entry)),
       ...(entry.requestHash ? { requestHash: entry.requestHash } : {}),
     });
     commandReceipts.set(id, rows);
@@ -658,7 +670,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
     entry: QueuedCodeMessage,
     parentUuid: string | null,
   ) => {
-    const text = queuedCodeComposerText(entry.message, entry.attachments ?? []);
+    const text = queuedCodeComposerText(entry.message, entry.attachments ?? [], entry.selectedPaths);
     const offset = text.length - entry.message.length;
     return {
     type: "user" as const,
@@ -732,7 +744,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
           item.type === "userMessage" &&
           (item.clientId === entry.messageId ||
             (entry.messageId === undefined &&
-              item.text === (entry.sendText ?? entry.message))),
+              item.text === sentText(entry))),
       ),
     );
   };
@@ -749,7 +761,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       }
       if (entry.state === "submitting") {
         if (entry.delivery === "steer") {
-          const text = entry.sendText ?? entry.message;
+          const text = sentText(entry);
           const ids = messageIds.get(c.id) ?? new Map<string, string>();
           const matches = c.turns.flatMap((turn) =>
             turn.items.flatMap((item) => {
@@ -775,7 +787,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
             unknownSteers.some(
               (other) =>
                 other !== entry &&
-                (other.sendText ?? other.message) === text &&
+                sentText(other) === text &&
                 !other.beforeItems?.includes(match.id),
             )
           )
@@ -790,7 +802,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
             (!turn.id.startsWith("pending-") || turn.status !== "inProgress") &&
             (!turn.undispatchedCodeSendUuid || turn.undispatchedCodeSendUuid === entry.uuid) &&
             !entry.before?.includes(turn.id) &&
-            turn.prompt === (entry.sendText ?? entry.message),
+            turn.prompt === sentText(entry),
         );
         const proven = matches.filter(
           (turn) => turn.undispatchedCodeSendUuid === entry.uuid,
@@ -851,6 +863,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
         await localCall(
           "officialRestoreCodeAttachments",
           entry.attachments.map((a) => a.id),
+          { surface: "code" },
         );
       if (cancellations.get(c.id) !== cancellation) return;
       setQueue(
@@ -866,8 +879,8 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
         conversationId: c.id,
         continueCodeSession: true,
         mode: "code",
-        text: entry.sendText ?? entry.message,
-        ...(entry.skillReferences?.length ? { skillReferences: entry.skillReferences } : {}),
+        text: sentText(entry),
+        ...(entry.skillReferences?.length ? { skillReferences: sentSkills(entry) } : {}),
         attachments: entry.attachments?.map((a) => ({ id: a.id })) ?? [],
         providerId: c.providerId,
         model: c.model,
@@ -881,7 +894,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
           (turn) =>
             (!turn.id.startsWith("pending-") || turn.status === "inProgress") &&
             !before.has(turn.id) &&
-            turn.prompt === (entry.sendText ?? entry.message),
+            turn.prompt === sentText(entry),
         );
       if (updated?.id === c.id) reconcileQueued(updated);
       if (entry.command && !accepted)
@@ -918,6 +931,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
         await localCall(
           "officialRestoreCodeAttachments",
           entry.attachments.map((a) => a.id),
+          { surface: "code" },
         );
       if (cancellations.get(c.id) !== cancellation)
         throw Error("The Code message was cancelled before dispatch.");
@@ -942,7 +956,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       const result = (await localCall(
         "steerTurn",
         c.id,
-        entry.sendText ?? entry.message,
+        sentText(entry),
         entry.attachments?.map((a) => a.id) ?? [],
       )) as { messageId?: string; conversation?: Conversation } | null;
       if (entry.command && !result?.messageId)
@@ -1103,7 +1117,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
             (turn) =>
               turn.status === "inProgress" &&
               !entry.before?.includes(turn.id) &&
-              turn.prompt === (entry.sendText ?? entry.message),
+              turn.prompt === sentText(entry),
           )) ||
         entry.requiresConfirmation ||
         ["interrupted", "failed"].includes(c.turns.at(-1)?.status ?? "")),
@@ -2039,11 +2053,12 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       : await prepareCommand(info.message, { cwd: info.cwd }, skillReferences);
     const sendSkills = prepared.command ? prepared.skillReferences ?? [] : skillReferences;
     if (start.cancelledBeforeDispatch) throw new CodeSendCancelled();
+    const selectedPaths: string[] = [];
     const fileAttachments = await storeCodeAttachments(
       localCall,
       info.images,
       info.attachments,
-      selectedFiles(caller, info.message, "new"),
+      selectedFiles(caller, info.message, "new", selectedPaths),
     );
     if (start.cancelledBeforeDispatch) throw new CodeSendCancelled();
     const c = (await localCall("send", {
@@ -2053,8 +2068,8 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       ...(!environment && remoteControlAtStart !== undefined ? {
         codeRemoteControlAtStart: remoteControlAtStart,
       } : {}),
-      text: prepared.sendText ?? prepared.message,
-      ...(sendSkills.length ? { skillReferences: sendSkills } : {}),
+      text: sentText({ ...prepared, selectedPaths }),
+      ...(sendSkills.length ? { skillReferences: sentSkills({ ...prepared, selectedPaths, skillReferences: sendSkills }) } : {}),
       cwd: info.cwd,
       ...(environment ? { environment } : {}),
       attachments: fileAttachments.map((a) => ({ id: a.id })),
@@ -2451,6 +2466,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
         throw Error(`/${name} is unavailable in this local Code session.`);
       stagingAttachments.add(c.id);
       const cancellation = cancellations.get(c.id);
+      const selectedPaths: string[] = [];
       let fileAttachments: import("../../../shared/types").Attachment[];
       let prepared: PreparedNativeCommand = { message };
       try {
@@ -2470,13 +2486,14 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
           localCall,
           images,
           attachments,
-          selectedFiles(caller, message, id),
+          selectedFiles(caller, message, id, selectedPaths),
         );
       } finally {
         if (stillCurrent()) stagingAttachments.delete(c.id);
       }
       if (cancellations.get(c.id) !== cancellation)
         throw Error("The Code message was cancelled before dispatch.");
+      assertLocalFileReferences(fileAttachments, !c.cloudHosted);
       // Do not let a newer same-text send be mistaken for an older unknown
       // dispatch during history reconciliation. Resolve/take back held input first.
       const holdsInput = queueFor(c.id).some(
@@ -2484,8 +2501,8 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
           entry.requiresConfirmation ||
           (entry.state === "submitting" &&
             (!isRunning ||
-              (entry.sendText ?? entry.message) ===
-                (prepared.sendText ?? prepared.message))),
+              sentText(entry) ===
+                sentText({ ...prepared, selectedPaths }))),
       );
       const shouldQueue =
         (!!prepared.command && !isRunning) ||
@@ -2505,6 +2522,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
             state: "queued",
             createdAt: Date.now(),
             ...(fileAttachments.length ? { attachments: fileAttachments } : {}),
+            ...(selectedPaths.length ? { selectedPaths } : {}),
             ...(holdsInput
               ? { requiresConfirmation: true }
               : {}),
@@ -2548,6 +2566,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
             state: "queued",
             createdAt: Date.now(),
             ...(fileAttachments.length ? { attachments: fileAttachments } : {}),
+            ...(selectedPaths.length ? { selectedPaths } : {}),
             ...(steeringGates ? { steeringGates } : {}),
           });
           emitQueuedMessage(c, uuid, message);
@@ -2566,14 +2585,15 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
             before: c.turns.map((turn) => turn.id),
             createdAt: Date.now(),
             ...(fileAttachments.length ? { attachments: fileAttachments } : {}),
+            ...(selectedPaths.length ? { selectedPaths } : {}),
           },
         ]);
         const updated = (await localCall("send", {
           conversationId: c.id,
           ...(marks?.personSent === true && !prepared.command && offerable(c) ? {} : { continueCodeSession: true }),
           mode: "code",
-          text: message,
-          ...(skillReferences.length && !prepared.command ? { skillReferences } : {}),
+          text: sentText({ ...prepared, selectedPaths }),
+          ...(skillReferences.length && !prepared.command ? { skillReferences: sentSkills({ ...prepared, selectedPaths, skillReferences }) } : {}),
           attachments: fileAttachments.map((a) => ({ id: a.id })),
           providerId: c.providerId,
           model: c.model,
@@ -2733,6 +2753,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
         const files = await localCall(
           "officialRestoreCodeAttachments",
           documents.map((file) => file.id),
+          { surface: "code" },
         ) as typeof documents;
         if (files.length === documents.length && files.every((file, index) => file.path === documents[index].path))
           host.grantQueuedCodeAttachments(caller, files.map((file) => file.path), id);

@@ -36,7 +36,7 @@ func TestResolveEmptyDocumentIsBuiltin(t *testing.T) {
 	  "incognito":true,"web_search":true,"web_search_default":false,"voice":true,"local_mcp_editing":true,"developer_mode_enabled":true,"desktop_extensions_enabled":true,"developer_mcp_enabled":true,
 	  "remote_images":true,"remote_image_domains":null,"external_links":true,"trusted_link_domains":[],
 	  "connectors":null,
-	  "attachments":{"max_bytes":null,"types":["png","jpg","jpeg","webp","gif","pdf","docx","pptx","xlsx","txt","md","csv","ts","tsx","js","jsx","py","json","yaml","yml","html","css","rs","go","java","c","cpp","xml","toml","log"]},
+	  "attachments":{"max_bytes":null,"types":["png","jpg","jpeg","webp","gif","pdf","docx","pptx","xlsx","stl","obj","txt","md","csv","ts","tsx","js","jsx","py","json","yaml","yml","html","css","rs","go","java","c","cpp","xml","toml","log"],"code_types":["*"]},
 	  "links":{"help":null,"plans":null,"apps":null,"get_more_usage":null,"usage_learn_more":null,"learn_more":[]},
 	  "usage_banner":{"warn_percent":80},"plan_label":null,
 	  "scheduled_tasks":{"enabled":true,"max_tasks":null},"approvals_always_allow":true,
@@ -362,4 +362,21 @@ func TestComputerUseIsOffByDefault(t *testing.T) {
 	require.True(t, r.Browser.Enabled)
 	require.Equal(t, []string{}, r.ComputerUse.DeniedApps)
 	require.Equal(t, []string{}, r.Browser.BlockedDomains)
+}
+
+func TestCodeAttachmentPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		code []string
+		chat []string
+	}{
+		{`{}`, []string{"*"}, AttachmentTypes},
+		{`{"defaults":{"attachments":{"types":["png"]}}}`, []string{"png"}, []string{"png"}},
+		{`{"defaults":{"attachments":{"types":[],"code_types":["*"]}}}`, []string{"*"}, []string{}},
+		{`{"defaults":{"attachments":{"code_types":["STL","svg","custom"]}}}`, []string{"stl", "svg", "custom"}, AttachmentTypes},
+	} {
+		r := doc(t, tc.raw).Resolve(nil, 0, "", Fallbacks{})
+		require.Equal(t, tc.code, r.Attachments.CodeTypes)
+		require.Equal(t, tc.chat, r.Attachments.Types)
+	}
 }

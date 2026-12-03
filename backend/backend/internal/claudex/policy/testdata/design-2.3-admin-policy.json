@@ -129,6 +129,8 @@
           "docx",
           "pptx",
           "xlsx",
+          "stl",
+          "obj",
           "txt",
           "md",
           "csv",
@@ -150,6 +152,9 @@
           "xml",
           "toml",
           "log"
+        ],
+        "code_types": [
+          "*"
         ]
       },
       "links": {

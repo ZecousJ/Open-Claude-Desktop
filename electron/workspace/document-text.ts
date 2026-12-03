@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
+import { meshSummary } from "./mesh-summary";
 import { epubText } from "./document-epub";
 
 /** The most text a document gives the model; the rest is cut with a note. */
@@ -297,6 +298,8 @@ async function pdfText(data: Buffer, options: ReadOptions) {
 }
 
 const readers: Record<string, DocumentReader> = {
+  stl: async data => meshSummary(data, "stl"),
+  obj: async data => meshSummary(data, "obj"),
   pptx: pptxText,
   docx: docxText,
   xlsx: xlsxText,
@@ -330,6 +333,7 @@ export async function documentTextData(
   try {
     text = await read(data, { mode: "model" });
   } catch {
+    if (extension === "stl" || extension === "obj") throw Error(`${path.basename(name)} could not be read as a 3D model.`);
     throw new Error(
       `${path.basename(name)} couldn't be read. It may be damaged or protected with a password.`,
     );

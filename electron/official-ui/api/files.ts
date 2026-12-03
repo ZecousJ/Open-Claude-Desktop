@@ -33,6 +33,7 @@ import { attachmentFileName } from "../../engine/composer-files";
 import { incognitoDraftId, incognitoUploadFolder } from "../../workspace/incognito-upload";
 import {
   attachmentKind,
+  codeAttachmentKind,
   attachmentTypes,
   builtInAttachmentBytes,
 } from "../../../shared/client-policy";
@@ -130,6 +131,8 @@ const mediaTypes: Record<string, string> = {
   html: "text/html",
   xml: "application/xml",
   doc: "application/msword",
+  stl: "model/stl",
+  obj: "model/obj",
   rtf: "application/rtf",
   odt: "application/vnd.oasis.opendocument.text",
   epub: "application/epub+zip",
@@ -583,6 +586,7 @@ export async function storeUpload(
   data: Uint8Array,
   type?: string,
   incognitoDraft?: string,
+  surface: "chat" | "code" = "chat",
 ): Promise<KnownFile> {
   const owner = ctx.account()?.id,
     activation = ctx.sessionIdentity?.(),
@@ -618,10 +622,10 @@ export async function storeUpload(
     throw new FileReadError(400, "Choose a valid attachment.");
   const normalizedName = attachmentFileName(name);
   const extension = path.extname(normalizedName).slice(1).toLowerCase(),
-    kind = attachmentKind(extension);
-  if (!attachmentTypes.includes(extension))
+    kind = surface === "code" ? codeAttachmentKind(extension) : attachmentKind(extension);
+  if (surface !== "code" && !attachmentTypes.includes(extension))
     throw new FileReadError(400, "This attachment type is not supported.");
-  if (data.byteLength > builtInAttachmentBytes[kind])
+  if (data.byteLength > (surface === "code" && kind !== "image" ? builtInAttachmentBytes.file : builtInAttachmentBytes[kind]))
     throw new FileReadError(
       413,
       "The attachment exceeds its file-type size limit.",
@@ -648,10 +652,10 @@ export async function storeUpload(
       image.height < 1
     )
       throw new FileReadError(400, "The attachment is not a readable image.");
-  } else if (extension === "pdf") {
+  } else if (surface !== "code" && extension === "pdf") {
     if (Buffer.from(data.subarray(0, 5)).toString("ascii") !== "%PDF-")
       throw new FileReadError(400, "The attachment has no valid PDF header.");
-  } else if (kind === "text") {
+  } else if (surface !== "code" && kind === "text") {
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
       if (text.includes("\0")) throw Error();
@@ -669,7 +673,7 @@ export async function storeUpload(
     "addAttachmentData",
     name,
     data,
-    ...(incognitoDraft ? [{ incognitoDraft }] : []),
+    ...(surface === "code" ? [{ surface: "code" }] : incognitoDraft ? [{ incognitoDraft }] : []),
   )) as Attachment;
   current();
   if (
@@ -825,6 +829,7 @@ export async function filesRoute(
             part.data,
             part.type,
             part.incognitoDraft,
+            codeUpload ? "code" : "chat",
           );
           check();
           return reply(res, uploadAnswer(upload[1], file));

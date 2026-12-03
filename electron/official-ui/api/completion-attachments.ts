@@ -1,4 +1,5 @@
 /** Exact REST producer attachments. Never interprets renderer metadata as a path or permission. */
+import type { Attachment } from "../../../shared/types";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { prepareDerivedTextAttachment } from "./derived-text-attachment";
@@ -50,7 +51,7 @@ export interface OwnedCompletionFile {
   id: string;
   name: string;
   size: number;
-  kind: "image" | "text" | "document";
+  kind: Attachment["kind"];
 }
 export type PreparedCompletionAttachment =
   | {
@@ -98,7 +99,7 @@ export function validateAttachmentCapability(
         .int()
         .min(1)
         .max(32 * 1024 * 1024),
-      ownedFileKinds: z.array(z.enum(["image", "text", "document"])).max(4),
+      ownedFileKinds: z.array(z.enum(["image", "text", "document", "file"])).max(4),
       extractedText: z.boolean(),
     })
     .strict()

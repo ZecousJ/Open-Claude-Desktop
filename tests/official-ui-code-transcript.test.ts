@@ -1011,3 +1011,38 @@ test("malformed summary is not coerced to display text; valid sections retain or
   assert.equal(malformed.rows.length, 2);
   assert.deepEqual(malformed.rows[1].claudexUnsupported, ["reasoning-summary"]);
 });
+
+test("Code renders attached marker paths once while keeping unrelated paths and message text", () => {
+  const c = conversation();
+  const file = { id: "mesh", name: "model.stl", path: "/owned/model.stl", kind: "document" as const, size: 134 };
+  const prompt = '@"/owned/model.stl" @"/other/model.stl" @"/work/models"\nKeep model.stl and @"/owned/model.stl" in this sentence.';
+  c.turns[0].prompt = prompt;
+  c.turns[0].attachments = [file];
+  c.turns[0].items.unshift({ id: "read", type: "commandExecution", command: "wc -c /owned/model.stl", status: "completed", text: "134 /owned/model.stl" });
+  const { rows } = convertCodeTranscript(c);
+  assert.equal(rows[0].message.content, '@"/other/model.stl" @"/work/models"\nKeep model.stl and @"/owned/model.stl" in this sentence.');
+  assert.deepEqual(rows[0].file_attachments, [{ file_uuid: "mesh", file_name: "model.stl", is_image: false }]);
+  assert.ok(rows.some(row => Array.isArray(row.message.content) && row.message.content.some(block => block.type === "tool_use")));
+  assert.equal(c.turns[0].prompt, prompt);
+});
+
+test("Code attachment display leaves same-name unselected paths untouched", () => {
+  const c = conversation();
+  c.turns[0].prompt = '@"/unselected/model.obj"\nDiscuss model.obj';
+  c.turns[0].attachments = [{ id: "attached", name: "model.obj", path: "/owned/model.obj", kind: "file", size: 4 }];
+  const [row] = convertCodeTranscript(c).rows;
+  assert.equal(row.message.content, c.turns[0].prompt);
+  assert.equal(row.file_attachments?.length, 1);
+});
+
+test("steered Code attachment markers use the same single display representation", () => {
+  const c = conversation();
+  c.turns[0].items.unshift({
+    id: "steer-with-file", type: "userMessage", steered: true, clientId: "client-file",
+    text: '@"/owned/input.bin"\nRead the next input.bin',
+    attachments: [{ id: "binary", name: "input.bin", path: "/owned/input.bin", kind: "file", size: 3 }],
+  });
+  const row = convertCodeTranscript(c).rows.find(row => row.uuid === "client-file");
+  assert.equal(row?.message.content, "Read the next input.bin");
+  assert.equal(row?.file_attachments?.length, 1);
+});

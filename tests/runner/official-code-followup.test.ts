@@ -433,8 +433,8 @@ test(
     }));
     handlers.set(
       "addAttachmentData",
-      (name, data) =>
-        storeOfficialAttachments(ctx as never, [{ name, data }])[0],
+      (name, data, options?: { surface?: "code" }) =>
+        storeOfficialAttachments(ctx as never, [{ name, data }], options?.surface === "code" ? "session" : "chat")[0],
     );
     handlers.set("turnAttachment", (conversationId, id) => {
       const owned = ctx.store
@@ -2044,5 +2044,27 @@ test(
         assert.deepEqual(sent.filter((id) => id === eventId), [eventId]);
       });
     }
+    await t.test("generic Code uploads reach the Runner engine as original account-owned bytes", async () => {
+      const bytes = Buffer.from([0, 255, 128, 42, 0]);
+      const form = new FormData();
+      form.set("file", new Blob([bytes]), "drawing.dwg");
+      const upload = await fetch(uploadPath, { method: "POST", body: form });
+      assert.equal(upload.status, 200, await upload.clone().text());
+      const file = await upload.json();
+      const eventId = randomUUID();
+      const input = { events: [{ payload: {
+        ...event(eventId, "Inspect the original file", "cse_"),
+        file_attachments: [{ file_uuid: file.file_uuid, file_name: "drawing.dwg", is_image: false }],
+      } }] };
+      attachmentsAllowed = false;
+      assert.equal((await post(v2, input)).status, 400);
+      attachmentsAllowed = true;
+      assert.equal((await post(v2, input)).status, 200);
+      const sent = ctx.store.conversation(original.id).turns.find(turn => turn.officialCodeEventId === eventId);
+      assert.ok(sent);
+      assert.equal(sent.attachments[0].kind, "file");
+      assert.deepEqual(fs.readFileSync(sent.attachments[0].path), bytes);
+      assert.equal(sent.attachments[0].path, path.join(ctx.store.root, "attachments", file.file_uuid, "drawing.dwg"));
+    });
   },
 );

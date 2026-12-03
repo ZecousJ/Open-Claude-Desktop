@@ -302,7 +302,7 @@ const headerChecks: [string, (value: string) => boolean][] = [
 ];
 /** Every attachment type the policy knows (design 2.3). */
 const allAttachmentTypes =
-  "png jpg jpeg webp gif pdf docx pptx xlsx txt md csv ts tsx js jsx py json yaml yml html css rs go java c cpp xml toml log".split(
+  "png jpg jpeg webp gif pdf docx pptx xlsx stl obj txt md csv ts tsx js jsx py json yaml yml html css rs go java c cpp xml toml log".split(
     " ",
   );
 const publicClaudexRoutes = new Set([
@@ -534,7 +534,7 @@ export class MockSub2Api {
       external_links: true,
       trusted_link_domains: [],
       connectors: null,
-      attachments: { max_bytes: null, types: allAttachmentTypes },
+      attachments: { max_bytes: null, types: allAttachmentTypes, code_types: ["*"] },
       links: {
         help: (settings.doc_url as string | undefined) || null,
         plans: purchase,

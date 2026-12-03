@@ -2,6 +2,8 @@ import {
   attachmentTypes,
   builtInAttachmentBytes,
   attachmentKind,
+  codeAttachmentKind,
+  codeAttachmentTypesOf,
   sameList,
 } from "./client-policy";
 import type { ClientUpdate, ClientPolicy, McpMap } from "./client-policy";
@@ -114,7 +116,7 @@ export function allowedMcpServers(
 
 /** The extension, lower case, without the dot. */
 export const extensionOf = (name: string) =>
-  /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
 
 /**
  * Why an attachment may not be sent, or undefined when it may. The
@@ -130,12 +132,17 @@ export function attachmentRefusal(
   surface: "chat" | "session" = "chat",
 ): string | undefined {
   const extension = extensionOf(name);
-  if (!attachmentTypes.includes(extension))
+  const code = surface === "session";
+  const types = code ? codeAttachmentTypesOf(policy) : policy.attachments.types;
+  if (!code && !attachmentTypes.includes(extension))
     return `“${name}” can’t be attached in this ${surface} yet — this file type isn’t supported here. You can paste its contents into the message instead.`;
-  if (!policy.attachments.types.includes(extension))
+  if (!types.includes(extension) && !(code && types.includes("*")))
     return `${name} can't be attached: your administrator doesn't allow this file type.`;
-  const kind = attachmentKind(extension);
-  const builtIn = builtInAttachmentBytes[kind];
+  const kind = code ? codeAttachmentKind(extension) : attachmentKind(extension);
+  const builtIn =
+    code && kind !== "image"
+      ? builtInAttachmentBytes.file
+      : builtInAttachmentBytes[kind];
   const limit = Math.min(builtIn, policy.attachments.maxBytes ?? builtIn);
   if (size > limit) {
     if (kind === "image" && limit >= 1048576)

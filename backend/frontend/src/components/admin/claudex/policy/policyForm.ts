@@ -45,6 +45,8 @@ export const ATTACHMENT_TYPES: readonly string[] = [
   'docx',
   'pptx',
   'xlsx',
+  'stl',
+  'obj',
   'txt',
   'md',
   'csv',
@@ -112,6 +114,7 @@ export const POLICY_ITEMS = [
   'connectors',
   'attachments.max_megabytes',
   'attachments.types',
+  'attachments.code_types',
   'links.help',
   'links.plans',
   'links.apps',
@@ -169,7 +172,7 @@ export interface FullPolicy {
   external_links: boolean
   trusted_link_domains: string[]
   connectors: ConnectorRule[] | null
-  attachments: { max_megabytes: number | null; types: string[] }
+  attachments: { max_megabytes: number | null; types: string[]; code_types: string[] }
   links: {
     help: string | null
     plans: string | null
@@ -217,7 +220,7 @@ export const BUILTIN_POLICY: FullPolicy = {
   external_links: true,
   trusted_link_domains: [],
   connectors: null,
-  attachments: { max_megabytes: null, types: [...ATTACHMENT_TYPES] },
+  attachments: { max_megabytes: null, types: [...ATTACHMENT_TYPES], code_types: ['*'] },
   links: {
     help: null,
     plans: null,
@@ -401,6 +404,8 @@ function normalizeItem(item: PolicyItem, value: unknown): unknown {
       const list = stringList(value).map((v) => v.toLowerCase())
       return ATTACHMENT_TYPES.filter((type) => list.includes(type))
     }
+    case 'attachments.code_types':
+      return [...new Set(stringList(value).map((v) => v.trim().toLowerCase().replace(/^\./, '')))]
     case 'browser.blocked_domains':
     case 'computer_use.denied_apps':
       return stringList(value)
@@ -484,6 +489,8 @@ function cleanItem(item: PolicyItem, value: unknown): unknown {
     case 'research.max_searches_per_turn':
     case 'computer_use.max_actions_per_turn':
       return numberOrNull(value)
+    case 'attachments.code_types':
+      return [...new Set(stringList(value).map((v) => v.trim().toLowerCase().replace(/^\./, '')))]
     case 'browser.blocked_domains':
       return cleanDomains(value)
     case 'computer_use.denied_apps':
@@ -559,7 +566,10 @@ export function builtinFromResolved(resolved: Partial<ResolvedPolicy> | null | u
     out.attachments.max_megabytes = bytes === null ? null : Math.round((bytes / MEGABYTE) * 1000) / 1000
     if (Array.isArray(src.attachments.types)) {
       out.attachments.types = normalizeItem('attachments.types', src.attachments.types) as string[]
+      out.attachments.code_types = [...out.attachments.types]
     }
+    if (Array.isArray(src.attachments.code_types))
+      out.attachments.code_types = normalizeItem('attachments.code_types', src.attachments.code_types) as string[]
   }
   if (isObject(src.links)) {
     for (const key of ['help', 'plans', 'apps', 'get_more_usage', 'usage_learn_more'] as const) {
@@ -618,6 +628,8 @@ export function builtinFromResolved(resolved: Partial<ResolvedPolicy> | null | u
  */
 export function applyPatch(base: FullPolicy, patch: PolicyPatch): FullPolicy {
   const out = clone(base)
+  if (patch.attachments?.types && !patch.attachments.code_types)
+    out.attachments.code_types = [...patch.attachments.types]
   for (const item of POLICY_ITEMS) {
     if (hasItem(patch, item)) setItem(out, item, getItem(patch, item))
   }
@@ -867,6 +879,14 @@ export function validatePatch(patch: PolicyPatch): PolicyIssue[] {
     ;(Array.isArray(list) ? list : []).forEach((type, i) => {
       if (!ATTACHMENT_TYPES.includes(type as string))
         issues.push({ field: `attachments.types.${i}`, rule: 'unknown_type' })
+    })
+  }
+
+  if (hasItem(p, 'attachments.code_types')) {
+    const list = getItem(p, 'attachments.code_types')
+    ;(Array.isArray(list) ? list : []).forEach((type, i) => {
+      if (typeof type !== 'string' || (type !== '*' && !/^[a-z0-9][a-z0-9_+-]{0,31}$/.test(type)))
+        issues.push({ field: `attachments.code_types.${i}`, rule: 'unknown_type' })
     })
   }
 

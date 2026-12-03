@@ -45,6 +45,19 @@
         "json",
         "py",
         "ts"
+      ],
+      "code_types": [
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "gif",
+        "txt",
+        "md",
+        "csv",
+        "json",
+        "py",
+        "ts"
       ]
     },
     "links": {

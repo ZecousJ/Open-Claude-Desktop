@@ -22,7 +22,7 @@ const attachment = z.object({
       (name) => path.basename(name) === name && name !== "." && name !== "..",
     ),
   size: z.number().int().nonnegative(),
-  kind: z.enum(["image", "text", "document"]),
+  kind: z.enum(["image", "text", "document", "file"]),
   sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   retainOnCancel: z.literal(true).optional(),
 });

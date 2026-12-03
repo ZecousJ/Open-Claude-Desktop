@@ -47,6 +47,9 @@ export class WslLauncher implements EngineLauncher {
     relay: Awaited<ReturnType<typeof startWslGateway>>;
   };
   private activeEngine?: string;
+  attachmentDirectory() {
+    return this.runtime?.layout?.attachments;
+  }
 
   constructor(private readonly options: WslLauncherOptions) {
     this.environment = { kind: "wsl", distro: options.distro };

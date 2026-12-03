@@ -36,7 +36,11 @@ export interface PolicyPatch {
   remoteImages?: boolean;
   externalLinks?: boolean;
   connectors?: ConnectorRule[] | null;
-  attachments?: { maxMegabytes?: number | null; types?: string[] };
+  attachments?: {
+    maxMegabytes?: number | null;
+    types?: string[];
+    codeTypes?: string[];
+  };
   links?: {
     help?: string | null;
     plans?: string | null;
@@ -251,7 +255,11 @@ function parsePatch(raw: unknown, where: string): PolicyPatch {
   }
   if ("attachments" in value) {
     const attachments = record(value.attachments, `${where}.attachments`);
-    only(attachments, ["maxMegabytes", "types"], `${where}.attachments`);
+    only(
+      attachments,
+      ["maxMegabytes", "types", "codeTypes"],
+      `${where}.attachments`,
+    );
     patch.attachments = {};
     if ("maxMegabytes" in attachments) {
       const mb = attachments.maxMegabytes;
@@ -275,6 +283,32 @@ function parsePatch(raw: unknown, where: string): PolicyPatch {
       patch.attachments.types = attachmentTypes.filter((type) =>
         lower.includes(type),
       );
+    }
+    if ("codeTypes" in attachments) {
+      const types = attachments.codeTypes;
+      if (!Array.isArray(types))
+        fail(`${where}.attachments.codeTypes`, "must be a list");
+      patch.attachments.codeTypes = [
+        ...new Set(
+          types.map((type) => {
+            if (typeof type !== "string")
+              fail(
+                `${where}.attachments.codeTypes`,
+                "must contain extensions or *",
+              );
+            const extension = type.trim().replace(/^\./, "").toLowerCase();
+            if (
+              extension !== "*" &&
+              !/^[a-z0-9][a-z0-9_+-]{0,31}$/.test(extension)
+            )
+              fail(
+                `${where}.attachments.codeTypes`,
+                "must contain extensions or *",
+              );
+            return extension;
+          }),
+        ),
+      ];
     }
   }
   if ("links" in value) {
@@ -444,8 +478,12 @@ function apply(
       patch.attachments.maxMegabytes === null
         ? null
         : Math.round(patch.attachments.maxMegabytes * 1024 * 1024);
-  if (patch.attachments?.types)
+  if (patch.attachments?.types) {
     next.attachments.types = patch.attachments.types;
+    next.attachments.codeTypes = patch.attachments.types;
+  }
+  if (patch.attachments?.codeTypes)
+    next.attachments.codeTypes = patch.attachments.codeTypes;
   for (const key of ["help", "plans", "apps"] as const)
     if (patch.links?.[key] !== undefined) {
       if (patch.links[key]) next.links[key] = patch.links[key]!;

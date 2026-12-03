@@ -188,6 +188,7 @@ const rows = computed(() => {
             .join(', ')
   const maxBytes = policy.attachments?.max_bytes
   const types = policy.attachments?.types ?? []
+  const codeTypes = policy.attachments?.code_types ?? types
   const links = policy.links ?? ({} as ResolvedPolicy['links'])
   const learnMore = (links.learn_more ?? []).map((link) => `${link.label} (${link.url})`).join(', ')
   const editor = 'admin.claudexPolicy.editor'
@@ -248,6 +249,11 @@ const rows = computed(() => {
       key: 'types',
       label: t(`${editor}.attachmentTypes`),
       value: types.length ? types.join(', ') : t('admin.claudexPolicy.preview.attachmentsOff')
+    },
+    {
+      key: 'code_types',
+      label: t(`${editor}.codeAttachmentTypes`),
+      value: codeTypes.length ? codeTypes.join(', ') : t('admin.claudexPolicy.preview.attachmentsOff')
     },
     { key: 'help', label: t(`${editor}.links.help`), value: linkValue(links.help) },
     { key: 'plans', label: t(`${editor}.links.plans`), value: linkValue(links.plans) },

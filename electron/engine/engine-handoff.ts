@@ -13,12 +13,14 @@ import {
   connectorAllowed,
   updateRefusal,
 } from "../../shared/client-policy-rules";
-import type { Attachment, Conversation, Turn } from "../../shared/types";
+import { onThisMachine, type Attachment, type Conversation, type Turn } from "../../shared/types";
 import type { SteerResult } from "../../shared/composer-api";
 import { isOutboxTurn } from "../ssh/outbox";
 import { WorkflowAgentRequest, WorkflowThreadListener } from "./engine-types";
 import { sideChatInstructions, sideContextFull } from "./side-chat-model";
-import { steerMissedTurn, turnInput } from "./engine-support";
+import { resolveOwnedCodeAttachment } from "./composer-files";
+import { stageRemoteCodeAttachments } from "./remote-code-attachments";
+import { assertLocalFileReferences, steerMissedTurn, turnInput } from "./engine-support";
 import type { OfficialCodeSteer } from "../../shared/official-code-followup";
 import type { Engine } from "./engine";
 import { beginCodeInterrupt, codeSendStartFor } from "./code-send-start";
@@ -400,9 +402,13 @@ export async function steerTurn(
   const policy = this.policy();
   if (policy.update?.state === "required")
     throw new Error(updateRefusal(policy.update));
+  const localFilePaths = c.mode === "code" && !this.launcher && onThisMachine(this.environment);
+  assertLocalFileReferences(attachments, localFilePaths || c.mode === "code" && !!this.launcher?.attachmentDirectory);
+  attachments = attachments.map(file => file.kind === "file"
+    ? resolveOwnedCodeAttachment(this.store.root, file, policy) : file);
   for (const file of attachments) {
     if (file.github && connectorAllowed(policy, "github")) continue;
-    const refusal = attachmentRefusal(file.name, file.size, policy);
+    const refusal = attachmentRefusal(file.name, file.size, policy, c.mode === "code" ? "session" : "chat");
     if (refusal) throw new Error(refusal);
   }
   const turn = c.turns.at(-1);
@@ -419,7 +425,19 @@ export async function steerTurn(
     return null;
   const messageId = "steer-" + randomUUID();
   const threadId = c.threadId;
+  const rpc = this.rpc;
+  const toolFilePaths = c.mode === "code" && this.launcher?.attachmentDirectory
+    ? await stageRemoteCodeAttachments({
+        storeRoot: this.store.root, conversationId: c.id, attachments, policy,
+        directory: this.launcher.attachmentDirectory(), rpc,
+        current: () => this.rpc === rpc && c.threadId === threadId && c.turns.at(-1) === turn &&
+          turn.status === "inProgress" && (!officialCode || officialCode.current()) &&
+          (!officialCowork || officialCowork.current()),
+      })
+    : undefined;
   const input = await turnInput(text, attachments, {
+    localFilePaths,
+    toolFilePaths,
     inlineImages: !!this.launcher,
   });
   if (officialCode && !officialCode.current()) return null;

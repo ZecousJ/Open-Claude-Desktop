@@ -326,7 +326,9 @@ export class NativeHost {
   ) {
     const scope = this.selectedFileScope(window, targetSession, "epitaxy");
     const selected = this.attachmentSelections.matchingPaths(window, paths, scope);
-    return selected.length ? this.attachmentSelections.take(window, selected, budget, scope) : [];
+    return selected.length
+      ? this.attachmentSelections.take(window, selected, budget, scope).map((file, index) => ({ ...file, path: selected[index] }))
+      : [];
   }
 
   grantQueuedCodeAttachments(window: BrowserWindow, paths: string[], targetSession: string) {

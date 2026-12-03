@@ -66,6 +66,8 @@ export async function materializeSideQuestionAttachments(
     > = [];
     if (message.text) content.push({ type: "input_text", text: message.text });
     for (const file of message.attachments) {
+      if (file.kind === "file")
+        throw Error("This file requires a Code session with access to its original bytes.");
       const previous = proofs.get(file.id);
       if (previous && JSON.stringify(previous.file) !== JSON.stringify(file))
         throw Error("The side-question attachment identity is ambiguous.");

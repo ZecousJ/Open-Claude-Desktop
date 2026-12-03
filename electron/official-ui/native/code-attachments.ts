@@ -72,14 +72,26 @@ export function codeComposerFileReferences(text: string) {
 const codeComposerFilePrefix = (text: string) =>
   /^(?:@"[^"\r\n]+" ?)+(?=\r?\n|$)/.exec(text)?.[0];
 
-export function queuedCodeComposerText(text: string, files: Attachment[]) {
+/** Remove only leading composer markers whose exact files were attached. */
+export function stripCodeAttachmentMarkers(text: string, paths: readonly string[]) {
+  const prefix = codeComposerFilePrefix(text);
+  if (!prefix || !paths.length) return text;
+  const attached = new Set(paths);
+  const markers = [...prefix.matchAll(/@"([^"\r\n]+)"/g)];
+  const kept = markers.filter(([, file]) => !attached.has(file));
+  if (kept.length === markers.length) return text;
+  const body = text.slice(prefix.length).replace(/^\r?\n/, "");
+  return kept.length ? kept.map(([marker]) => marker).join(" ") + "\n" + body : body;
+}
+
+export function queuedCodeComposerText(text: string, files: Attachment[], selectedPaths: readonly string[] = []) {
   const prefix = codeComposerFilePrefix(text);
   const documents = files.filter((file) => file.kind !== "image");
   if (!documents.length) return text;
-  const names = new Set(documents.map((file) => file.name));
+  const paths = new Set([...selectedPaths, ...documents.map((file) => file.path)]);
   const previous = prefix
     ? [...prefix.matchAll(/@"([^"\r\n]+)"/g)]
-        .filter(([, file]) => !names.has(path.basename(file)))
+        .filter(([, file]) => !paths.has(file))
         .map(([ref]) => ref)
     : [];
   return [
@@ -116,6 +128,7 @@ export async function storeCodeAttachments(
   images: unknown,
   files: unknown,
   selected?: (budget: number) => Array<{ name: string; data: Uint8Array }>,
+  surface: "code" | "chat" = "code",
 ): Promise<Attachment[]> {
   const pictures = z
       .array(image)
@@ -135,8 +148,7 @@ export async function storeCodeAttachments(
     (n, f) => n + decodedSize(f.base64),
     0,
   );
-  if (bytes > limit)
-    throw Error("Combined attachments exceed 64 MB.");
+  if (bytes > limit) throw Error("Combined attachments exceed 64 MB.");
   const picked = selected?.(limit - bytes) ?? [];
   if (pictures.length + documents.length + picked.length > 12)
     throw Error("Attach at most 12 files.");
@@ -152,5 +164,7 @@ export async function storeCodeAttachments(
     ...picked,
   ];
   if (!payload.length) return [];
-  return (await call("officialStoreCodeAttachments", payload)) as Attachment[];
+  return (await call("officialStoreCodeAttachments", payload, {
+    surface,
+  })) as Attachment[];
 }

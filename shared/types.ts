@@ -260,7 +260,7 @@ export interface Attachment {
   id: string;
   name: string;
   path: string;
-  kind: "image" | "text" | "document";
+  kind: "image" | "text" | "document" | "file";
   size: number;
 }
 export interface GeneratedFile {

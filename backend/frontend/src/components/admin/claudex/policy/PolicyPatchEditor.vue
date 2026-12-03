@@ -365,6 +365,18 @@
           />
         </PolicyItemRow>
         <PolicyItemRow
+          :label="t('admin.claudexPolicy.editor.codeAttachmentTypes')"
+          :hint="t('admin.claudexPolicy.editor.codeAttachmentTypesHint')"
+          :inherited="isInherited('attachments.code_types')"
+          :inherit-hint="inheritHint"
+          :error="itemError('attachments.code_types')"
+          test-id="policy-item-attachments.code_types"
+          @update:inherited="setInherited('attachments.code_types', $event)"
+        >
+          <input type="text" class="input w-full font-mono" :value="view.attachments.code_types.join(', ')"
+            data-testid="policy-code-types" @input="setCodeTypes($event)" />
+        </PolicyItemRow>
+        <PolicyItemRow
           :label="t('admin.claudexPolicy.editor.attachmentTypes')"
           :inherited="isInherited('attachments.types')"
           :inherit-hint="inheritHint"
@@ -1167,6 +1179,12 @@ function removeConnector(index: number): void {
 }
 
 // Attachments
+
+function setCodeTypes(event: Event): void {
+  const target = event.target
+  if (target instanceof HTMLInputElement)
+    setValue('attachments.code_types', target.value.split(/[\s,]+/).filter(Boolean))
+}
 
 function toggleType(type: string, checked: boolean): void {
   const list = new Set(view.value.attachments.types)

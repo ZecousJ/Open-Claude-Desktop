@@ -1,4 +1,5 @@
 import test from "node:test";
+import type { Conversation } from "../shared/types";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -55,7 +56,6 @@ test("official image and file wire payloads store original bytes and reject malf
     for (const files of [
       [{ name: "bad.txt", base64: "!!" }],
       [{ name: "lost.txt", base64: "", readFailed: true }],
-      [{ name: "bad.exe", base64: "YQ==" }],
     ])
       await assert.rejects(storeCodeAttachments(f.call, [], files));
     assert.equal(
@@ -173,7 +173,10 @@ test("Code attachments survive queued restart, reach send once, and appear in th
       "Attached request",
       [{ base64: png, mimeType: "image/png" }],
       [],
-      [{ name: "notes.txt", base64: "aGVsbG8=" }],
+      [
+        { name: "notes.txt", base64: "aGVsbG8=" },
+        { name: "bundle.custom", base64: "AP8A" },
+      ],
       "later",
       {},
       "attached-uuid",
@@ -187,7 +190,12 @@ test("Code attachments survive queued restart, reach send once, and appear in th
     c.turns[0].status = "completed";
     await call("sendSteeredNow", "attached-uuid");
     assert.equal(sends, 1);
-    assert.equal(c.turns.at(-1).attachments.length, 2);
+    assert.equal(c.turns.at(-1).attachments.length, 3);
+    assert.equal(c.turns.at(-1).attachments[2].kind, "file");
+    assert.deepEqual(
+      fs.readFileSync(c.turns.at(-1).attachments[2].path),
+      Buffer.from([0, 255, 0]),
+    );
     const rows = await call("getTranscript");
     assert.ok(rows.some((r: any) => r.uuid === "attached-uuid"));
     assert.ok(JSON.stringify(rows).includes(png));
@@ -202,13 +210,16 @@ test("Code attachments survive queued restart, reach send once, and appear in th
 
 test("a selected Code document can be taken back from the queue and sent again", async (t) => {
   const fixtureRoot = fs.realpathSync(os.tmpdir());
-  const root = fs.mkdtempSync(path.join(fixtureRoot, "code-selected-document-"));
+  const root = fs.mkdtempSync(
+    path.join(fixtureRoot, "code-selected-document-"),
+  );
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const selected = path.join(root, "selected.txt");
-  const unselected = path.join(root, "unselected.txt");
+  const unselected = path.join(root, "other", "selected.txt");
+  fs.mkdirSync(path.dirname(unselected));
   fs.writeFileSync(selected, "selected bytes");
   fs.writeFileSync(unselected, "unselected bytes");
-  const c = {
+  const c: Conversation = {
     id: "session",
     title: "Selected document",
     mode: "code",
@@ -217,10 +228,17 @@ test("a selected Code document can be taken back from the queue and sent again",
     model: "m",
     createdAt: 1,
     updatedAt: 1,
-    turns: [{
-      id: "base", prompt: "base", attachments: [], items: [],
-      status: "inProgress", createdAt: 1,
-    }],
+    pinned: false, archived: false,
+    turns: [
+      {
+        id: "base",
+        prompt: "base",
+        attachments: [],
+        items: [],
+        status: "inProgress",
+        createdAt: 1,
+      },
+    ],
   };
   const account = { owner: "owner", activation: {} };
   const window = {};
@@ -232,9 +250,11 @@ test("a selected Code document can be taken back from the queue and sent again",
   const ipc = new Map<string, (...args: any[]) => unknown>();
   const native = new Map<string, (...args: any[]) => unknown>();
   registerOfficialAttachmentHandlers((name, fn) => ipc.set(name, fn), {
-    store: { root }, selectedAttachments, policy: () => openPolicy,
+    store: { root },
+    selectedAttachments,
+    policy: () => openPolicy,
   } as never);
-  registerExperimentalCodeSessions({
+  const attach = () => registerExperimentalCodeSessions({
     caller: window,
     ctx: {
       account: () => ({ id: account.owner }),
@@ -248,40 +268,72 @@ test("a selected Code document can be taken back from the queue and sent again",
       onEvent: () => () => {},
       log() {},
     },
-    takeCodeComposerAttachments(caller: object, files: string[], budget: number, target: string) {
+    takeCodeComposerAttachments(
+      caller: object,
+      files: string[],
+      budget: number,
+      target: string,
+    ) {
       assert.equal(target, sessionId);
       const authorized = grants.matchingPaths(caller, files, scope);
-      return grants.take(caller, authorized, budget, scope);
+      return grants.take(caller, authorized, budget, scope).map((file, index) => ({ ...file, path: authorized[index] }));
     },
-    grantQueuedCodeAttachments(caller: object, files: string[], target: string) {
+    grantQueuedCodeAttachments(
+      caller: object,
+      files: string[],
+      target: string,
+    ) {
       assert.equal(target, sessionId);
       grants.grant(caller, files, scope);
     },
     on: (name: string, fn: (...args: any[]) => unknown) => native.set(name, fn),
     emit() {},
   } as never);
+  attach();
   const call = async (name: string, ...args: any[]) =>
     native.get("LocalSessions." + name)!(sessionId, ...args);
   const send = (message: string, uuid: string) =>
-    call("sendMessage", message, [], [], [], "later", {}, uuid);
+    call("sendMessage", message, [], [], [], "later", {}, uuid,
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      { skillReferences: [{ kind: "local", name: "fixture", start: message.indexOf("/fixture"), end: message.indexOf("/fixture") + 8 }] });
 
-  await send(`@"${selected}" @"${unselected}"\nInspect both paths`, "first");
+  await send(`@"${selected}" @"${unselected}"\nInspect /fixture and both paths`, "first");
   const [first] = selectedAttachments.values();
   assert.equal(selectedAttachments.size, 1);
   assert.equal(first.name, "selected.txt");
   assert.equal(fs.readFileSync(first.path, "utf8"), "selected bytes");
   assert.deepEqual(grants.matchingPaths(window, [selected], scope), []);
 
-  const rows = await call("getTranscript") as CodeTranscriptRow[];
+  const rows = (await call("getTranscript")) as CodeTranscriptRow[];
   const queued = rows.find((row) => row.uuid === "first");
-  const composerText = `@"${first.path}" @"${unselected}"\nInspect both paths`;
+  const composerText = `@"${first.path}" @"${unselected}"\nInspect /fixture and both paths`;
   assert.equal(queued?.message.content, composerText);
   assert.equal(await call("cancelQueuedMessage", "first"), true);
-  assert.deepEqual(grants.matchingPaths(window, [first.path], scope), [first.path]);
+  assert.deepEqual(grants.matchingPaths(window, [first.path], scope), [
+    first.path,
+  ]);
 
   await send(composerText, "second");
   assert.equal(selectedAttachments.size, 2);
   const second = [...selectedAttachments.values()].at(-1);
   assert.equal(fs.readFileSync(second.path, "utf8"), "selected bytes");
   assert.deepEqual(grants.matchingPaths(window, [first.path], scope), []);
+  selectedAttachments.clear();
+  attach();
+  c.turns[0].status = "completed";
+  let sends = 0;
+  ipc.set("send", (input) => {
+    sends++;
+    assert.equal(input.text, `@"${unselected}"\nInspect /fixture and both paths`);
+    assert.equal(input.text.slice(input.skillReferences[0].start, input.skillReferences[0].end), "/fixture");
+    c.turns.push({ id: "sent", prompt: input.text, attachments: input.attachments.map((file: { id: string }) => selectedAttachments.get(file.id)), status: "completed", items: [{ id: "read", type: "commandExecution", command: "cat selected.txt", status: "completed", text: "selected bytes" }], createdAt: 2 });
+    return structuredClone(c);
+  });
+  await call("sendSteeredNow", "second");
+  assert.equal(sends, 1);
+  const sent = ((await call("getTranscript")) as CodeTranscriptRow[]).find(row => row.uuid === "second");
+  assert.equal(sent?.message.content, `@"${unselected}"\nInspect /fixture and both paths`);
+  assert.deepEqual(sent?.file_attachments?.map(file => file.file_name), ["selected.txt"]);
+  await send(composerText, "second");
+  assert.equal(sends, 1);
 });

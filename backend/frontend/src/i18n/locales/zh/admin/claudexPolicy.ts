@@ -108,6 +108,8 @@ export default {
       maxMegabytes: '单个文件上限（MB）',
       maxMegabytesHint: '大于 0 且不超过 20。留空使用内置上限（图片 20 MB，文本 2 MB）。',
       maxMegabytesPlaceholder: '内置上限',
+      codeAttachmentTypes: 'Code 文件类型',
+      codeAttachmentTypesHint: '用逗号分隔扩展名；* 允许所有文件，包括无扩展名文件。留空关闭 Code 附件。未单独设置 Code 时，文件类型限制同样适用于 Code。',
       attachmentTypes: '文件类型',
       selectAll: '全选',
       clearAll: '清空',

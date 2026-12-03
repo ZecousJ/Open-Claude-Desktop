@@ -68,6 +68,7 @@ export async function launch(
     throw new LaunchError(message, false, code);
   }
   connection.setStatus({ state: "starting" });
+  this.remoteAttachmentDirectory = layout.attachments;
 
   const gateway = gatewayAddress(input.gatewayUrl);
   const browserPort = this.options.browserPort?.();

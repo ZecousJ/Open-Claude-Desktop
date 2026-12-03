@@ -111,6 +111,15 @@ describe('PolicyPatchEditor', () => {
     expect(patch.attachments).not.toHaveProperty('max_megabytes')
   })
 
+  it('edits independent Code file extensions and can disable them', async () => {
+    const wrapper = mountEditor()
+    await uninherit(wrapper, 'attachments.code_types')
+    await wrapper.get('[data-testid="policy-code-types"]').setValue('svg, custom')
+    expect(lastPatch(wrapper).attachments).toEqual({ code_types: ['svg', 'custom'] })
+    await wrapper.get('[data-testid="policy-code-types"]').setValue('')
+    expect(lastPatch(wrapper).attachments).toEqual({ code_types: [] })
+  })
+
   it('switches permission modes between one list and a list per platform, each needing a mode', async () => {
     const wrapper = mountEditor()
     await uninherit(wrapper, 'permission_modes')

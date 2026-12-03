@@ -1341,6 +1341,7 @@ function buildSchemas() {
       attachments: z.object({
         max_bytes: count.nullable(),
         types: z.array(z.unknown()).nullable(),
+        code_types: z.array(z.string()).optional(),
       }),
       links: z.object({
         help: link,
@@ -1417,6 +1418,9 @@ function buildSchemas() {
                 .slice(0, 200),
         attachments: {
           maxBytes: wire.attachments.max_bytes,
+          ...(wire.attachments.code_types
+            ? { codeTypes: wire.attachments.code_types }
+            : {}),
           types: attachmentTypes.filter((type) =>
             (wire.attachments.types ?? []).includes(type),
           ),

@@ -63,7 +63,7 @@ function validAttachment(value: unknown): value is Attachment {
     typeof a.id === "string" &&
     typeof a.name === "string" &&
     typeof a.path === "string" &&
-    (a.kind === "image" || a.kind === "text" || a.kind === "document") &&
+    (a.kind === "image" || a.kind === "text" || a.kind === "document" || a.kind === "file") &&
     typeof a.size === "number"
   );
 }

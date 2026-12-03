@@ -351,6 +351,25 @@ func checkTypes(list []string, where string) ([]string, error) {
 	return out, nil
 }
 
+// Code accepts arbitrary extensions and "*" for every format, including no suffix.
+var codeExtensionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_+-]{0,31}$`)
+
+func checkCodeTypes(list []string, where string) ([]string, error) {
+	out := make([]string, 0, len(list))
+	seen := map[string]bool{}
+	for i, raw := range list {
+		t := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), ".")
+		if t != "*" && !codeExtensionPattern.MatchString(t) {
+			return nil, invalid(index(where, i), RuleUnknownType)
+		}
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
 // checkMegabytes accepts (0, 20] megabytes that come to at least one byte:
 // a limit that rounds to max_bytes 0 would block every attachment, which is
 // what an empty types list is for.
@@ -511,6 +530,13 @@ func checkPatch(p Patch, where string) (Patch, error) {
 				return Patch{}, err
 			}
 			a.Types = &list
+		}
+		if a.CodeTypes != nil {
+			list, err := checkCodeTypes(*a.CodeTypes, join(at, "code_types"))
+			if err != nil {
+				return Patch{}, err
+			}
+			a.CodeTypes = &list
 		}
 		out.Attachments = &a
 	}
@@ -714,6 +740,8 @@ func dropField(p *Patch, where, field string) bool {
 			a.MaxMegabytes = Nullable[float64]{}
 		case strings.HasPrefix(sub, "types"):
 			a.Types = nil
+		case strings.HasPrefix(sub, "code_types"):
+			a.CodeTypes = nil
 		default:
 			return false
 		}

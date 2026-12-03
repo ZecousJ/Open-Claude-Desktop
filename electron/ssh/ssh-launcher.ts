@@ -35,6 +35,10 @@ export class SshLauncher implements EngineLauncher {
   browserForward: { port: number; localPort: number } | undefined;
   runtime: LauncherRuntime | undefined;
   currentEngine: string | undefined;
+  attachmentDirectory() {
+    return this.remoteAttachmentDirectory;
+  }
+  remoteAttachmentDirectory: string | undefined;
   get remoteExecutionId() {
     return this.currentEngine;
   }

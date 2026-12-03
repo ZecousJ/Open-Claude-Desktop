@@ -1,4 +1,5 @@
 import "../../../shared/code-rewind";
+import { stripCodeAttachmentMarkers } from "./code-attachments";
 import { codeAgentTranscript } from "./code-agent-transcript";
 /**
  * Converts Claudex Code turns into the official LocalSessions transcript
@@ -603,7 +604,7 @@ export function convertCodeTranscript(
       ? turn.items.find((item) => item.type === "commandExecution" && item.source === "userShell")
       : undefined;
     const prompt = turn.shell ? shellTranscriptText(turn, userShell) : turn.officialCodeDisplayText ?? turn.prompt;
-    const uploaded=attachmentTranscript(prompt,turn.attachments,imageData);
+    const uploaded=attachmentTranscript(stripCodeAttachmentMarkers(prompt, turn.attachments.map(file => file.path)),turn.attachments,imageData);
     if (turn.attachments.some((a) => !a.name || !a.id)) {
       unsupported.add("attachments");
       turnWarnings.push("attachments");
@@ -847,7 +848,7 @@ export function convertCodeTranscript(
       const steer = codeSteerTranscriptInput(turn, item);
       if (steer) {
         const { uuid, text, attachments } = steer;
-        const uploaded = attachmentTranscript(text, attachments, imageData);
+        const uploaded = attachmentTranscript(stripCodeAttachmentMarkers(text, attachments.map(file => file.path)), attachments, imageData);
         if (attachments.some(({ name, id }) => !name || !id)) {
           unsupported.add("attachments");
           turnWarnings.push("attachments");

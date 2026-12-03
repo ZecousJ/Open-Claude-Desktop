@@ -51,6 +51,8 @@ export interface PolicyAttachmentsPatch {
   max_megabytes?: number | null
   /** Allowed extensions; empty turns attachments off. */
   types?: string[]
+  /** Code extensions; * includes every format and extensionless files. */
+  code_types?: string[]
 }
 
 /** Every field is optional: a missing field inherits. */
@@ -157,7 +159,7 @@ export interface ResolvedPolicy {
   external_links: boolean
   trusted_link_domains: string[]
   connectors: ConnectorRule[] | null
-  attachments: { max_bytes: number | null; types: string[] }
+  attachments: { max_bytes: number | null; types: string[]; code_types?: string[] }
   links: {
     help: string | null
     plans: string | null

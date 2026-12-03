@@ -369,8 +369,8 @@ export function registerComposerHandlers(handle: IpcHandle, ctx: AppContext) {
     (name: unknown, data: unknown, options: unknown) => {
       if (!(data instanceof Uint8Array) || data.byteLength > 64 * 1024 * 1024)
         throw new Error("This file can't be attached.");
-      const { pasted, incognitoDraft } = z
-        .object({ pasted: z.boolean().optional(), incognitoDraft: incognitoDraftId.optional() })
+      const { pasted, incognitoDraft, surface } = z
+        .object({ pasted: z.boolean().optional(), incognitoDraft: incognitoDraftId.optional(), surface: z.literal("code").optional() })
         .optional()
         .parse(options) ?? { pasted: false };
       const attachment = storeAttachment(
@@ -379,6 +379,7 @@ export function registerComposerHandlers(handle: IpcHandle, ctx: AppContext) {
         data,
         ctx.policy(),
         pasted,
+        surface === "code" ? "session" : "chat",
       );
       ctx.selectedAttachments.set(attachment.id, attachment);
       return attachment;

@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { AppContext, IpcHandle } from "../app/app-context";
 import { storeAttachment, attachmentFileName } from "../engine/composer-files";
 import { attachmentRefusal } from "../../shared/client-policy-rules";
-import { attachmentKind } from "../../shared/client-policy";
+import { attachmentKind, codeAttachmentKind } from "../../shared/client-policy";
 import type { Attachment } from "../../shared/types";
 
 const attachmentBytes = 64 * 1024 * 1024;
@@ -13,6 +13,7 @@ const attachmentBytes = 64 * 1024 * 1024;
 export function storeOfficialAttachments(
   ctx: Pick<AppContext, "store" | "policy" | "selectedAttachments">,
   raw: unknown,
+  surface: "chat" | "session" = "chat",
 ): Attachment[] {
   const inputs = z
     .array(
@@ -32,6 +33,7 @@ export function storeOfficialAttachments(
       attachmentFileName(f.name),
       f.data.length,
       ctx.policy(),
+      surface,
     );
     if (denied) throw Error(denied);
   }
@@ -39,7 +41,14 @@ export function storeOfficialAttachments(
     stored: Attachment[] = [];
   try {
     for (const f of inputs) {
-      const a = storeAttachment(root, f.name, f.data, ctx.policy());
+      const a = storeAttachment(
+        root,
+        f.name,
+        f.data,
+        ctx.policy(),
+        false,
+        surface,
+      );
       stored.push(a);
     }
     for (const a of stored) ctx.selectedAttachments.set(a.id, a);
@@ -98,7 +107,12 @@ function restoredImageDigest(file: string, expected: fs.BigIntStats) {
   }
 }
 
-export function readSavedAttachment(root: string, id: string, policy: ReturnType<AppContext["policy"]>) {
+export function readSavedAttachment(
+  root: string,
+  id: string,
+  policy: ReturnType<AppContext["policy"]>,
+  surface: "chat" | "session" = "chat",
+) {
   const directory = fs.realpathSync(path.join(root, "attachments"));
   const dir = path.join(directory, id);
   if (fs.realpathSync(dir) !== dir) throw Error("Attachment location changed.");
@@ -107,13 +121,22 @@ export function readSavedAttachment(root: string, id: string, policy: ReturnType
     throw Error("Saved attachment is missing or invalid.");
   const name = entries[0].name;
   const file = path.join(dir, name);
-  if (fs.realpathSync(file) !== file) throw Error("Attachment location changed.");
+  if (fs.realpathSync(file) !== file)
+    throw Error("Attachment location changed.");
   const stamp = fs.lstatSync(file, { bigint: true });
   if (!stamp.isFile()) throw Error("Saved attachment is missing or invalid.");
   const size = Number(stamp.size);
-  const denied = attachmentRefusal(name, size, policy);
+  const denied = attachmentRefusal(name, size, policy, surface);
   if (denied) throw Error(denied);
-  const attachment: Attachment = { id, name, path: file, size, kind: attachmentKind(path.extname(name).slice(1)) };
+  const attachment: Attachment = {
+    id,
+    name,
+    path: file,
+    size,
+    kind: (surface === "session" ? codeAttachmentKind : attachmentKind)(
+      path.extname(name).slice(1),
+    ),
+  };
   return { attachment, stamp };
 }
 
@@ -121,26 +144,46 @@ export function registerOfficialAttachmentHandlers(
   handle: IpcHandle,
   ctx: AppContext,
 ) {
-  handle("officialStoreCodeAttachments", (raw: unknown) =>
-    storeOfficialAttachments(ctx, raw),
+  handle(
+    "officialStoreCodeAttachments",
+    (raw: unknown, rawOptions?: unknown) => {
+      const options = z
+        .strictObject({ surface: z.enum(["code", "chat"]) })
+        .optional()
+        .parse(rawOptions);
+      return storeOfficialAttachments(
+        ctx,
+        raw,
+        options?.surface === "code" ? "session" : "chat",
+      );
+    },
   );
   handle(
     "officialRestoreCodeAttachments",
     (raw: unknown, rawOptions?: unknown) => {
       const ids = z.array(z.string().uuid()).max(12).parse(raw);
       const options = z
-        .strictObject({ hashImages: z.literal(true) })
+        .strictObject({
+          hashImages: z.literal(true).optional(),
+          surface: z.enum(["code", "chat"]).optional(),
+        })
         .optional()
         .parse(rawOptions);
-      const restored = ids.map(id => readSavedAttachment(ctx.store.root, id, ctx.policy()));
+      const restored = ids.map((id) =>
+        readSavedAttachment(
+          ctx.store.root,
+          id,
+          ctx.policy(),
+          options?.surface === "code" ? "session" : "chat",
+        ),
+      );
       if (
-        options &&
         restored.reduce((total, row) => total + row.attachment.size, 0) >
-          attachmentBytes
+        attachmentBytes
       )
         throw Error("Combined attachments exceed 64 MB.");
       const result = restored.map(({ attachment, stamp }) =>
-        options && attachment.kind === "image"
+        options?.hashImages && attachment.kind === "image"
           ? {
               ...attachment,
               imageSha256: restoredImageDigest(attachment.path, stamp),

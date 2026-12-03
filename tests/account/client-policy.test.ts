@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   browserHostBlocked,
   browserPolicyOf,
+  codeAttachmentTypesOf,
   computerUsePolicyOf,
   lockedPolicy,
   modeAllowed,
@@ -425,4 +426,15 @@ test("service managed-device extension flags retain independent values", () => {
   assert.equal(policy.desktopExtensionsEnabled, false);
   assert.equal(policy.developerMcpEnabled, true);
   assert.equal(parsePolicy(wirePolicy).desktopExtensionsEnabled, undefined);
+});
+
+
+test("Code file policy preserves explicit wildcard, arbitrary extensions and legacy restrictions", () => {
+  const legacy = parsePolicy(wirePolicy);
+  assert.deepEqual(codeAttachmentTypesOf(legacy), legacy.attachments.types);
+  const current = parsePolicy({ ...wirePolicy, attachments: { ...wirePolicy.attachments, code_types: ["*", "custom"] } });
+  assert.deepEqual(codeAttachmentTypesOf(current), ["*", "custom"]);
+  assert.deepEqual(current.attachments.types, legacy.attachments.types);
+  const disabled = parsePolicy({ ...wirePolicy, attachments: { ...wirePolicy.attachments, code_types: [] } });
+  assert.deepEqual(codeAttachmentTypesOf(disabled), []);
 });

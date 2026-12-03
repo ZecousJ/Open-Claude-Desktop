@@ -56,6 +56,8 @@ export interface EngineLauncher {
   waiting(): boolean;
   /** Where a conversation sent without a folder runs on the host (its home). */
   defaultCwd?(): Promise<string | undefined>;
+  /** Account attachment staging directory on the running host. */
+  attachmentDirectory?(): string | undefined;
   /**
    * Codex's workspace trust of a folder there: its real path, its Codex
    * project root and the `.codex` files that load once that is trusted.

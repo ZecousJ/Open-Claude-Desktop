@@ -599,7 +599,7 @@ function attachmentAvailable(ctx: WebAppContext, file: Attachment) {
   const root = fs.realpathSync(path.join(ctx.store.root, "attachments"));
   const expected = path.join(root, file.id, file.name);
   return (
-    !attachmentRefusal(file.name, file.size, ctx.policy()) &&
+    !attachmentRefusal(file.name, file.size, ctx.policy(), "session") &&
     fs.realpathSync(file.path) === expected &&
     fs.statSync(expected).size === file.size
   );
@@ -1975,14 +1975,14 @@ async function drainQueuedCode(dispatcher: Dispatcher, frame: CallFrame, ctx: We
       officialCodeEventId: z.string().uuid(), officialCodeInputHash: z.string().regex(/^[a-f0-9]{64}$/),
       prompt: z.string().max(200_000), modelText: z.string().max(200_000).optional(), attachments: z.array(z.object({
         id: z.string().uuid(), name: z.string().min(1).max(500).refine(name => path.basename(name) === name),
-        path: z.string().max(4096), kind: z.enum(["image", "text", "document"]),
+        path: z.string().max(4096), kind: z.enum(["image", "text", "document", "file"]),
         size: z.number().int().nonnegative().max(30 * 1024 * 1024),
       })).min(1).max(12), officialCodeAttachmentHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(12), queueState: z.literal("queued"),
     }).passthrough().parse(queued);
     const root = fs.realpathSync(path.join(store.root, "attachments"));
     if (queued.officialCodeAttachmentHashes?.length !== queued.attachments.length) throw Error("Attachment unavailable");
     for (const [index, attachment] of queued.attachments.entries()) {
-      if (attachmentRefusal(attachment.name, attachment.size, ctx.policy())) throw Error("Attachment unavailable");
+      if (attachmentRefusal(attachment.name, attachment.size, ctx.policy(), "session")) throw Error("Attachment unavailable");
       const expected = path.join(root, attachment.id, path.basename(attachment.name));
       if (fs.realpathSync(attachment.path) !== expected || fs.statSync(expected).size !== attachment.size ||
           hashOf(fs.readFileSync(expected)) !== queued.officialCodeAttachmentHashes[index])
