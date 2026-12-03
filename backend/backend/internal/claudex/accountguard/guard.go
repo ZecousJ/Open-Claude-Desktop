@@ -9,10 +9,10 @@
 // with temp_unschedulable_until, never the last account a group could use.
 //
 // A paused account, and one the service itself marked as broken (status
-// error, e.g. a 401), is then probed with its own key: a one-word request
-// straight to its upstream, every minute at first and twice as rarely after
-// each failure (hourly at most; every ten minutes for a broken one). Two
-// answers in a row schedule it again. The guard's state lives in
+// error, e.g. a 401), is then probed through its own upstream connection,
+// every minute at first and twice as rarely after each failure (hourly at
+// most; every ten minutes for a broken one). Three answers in a row
+// schedule it again. The guard's state lives in
 // accounts.extra.claudex_guard; an account an administrator paused
 // (schedulable off, status active) is never touched.
 //
@@ -229,8 +229,9 @@ WHERE id = $1 AND status = 'active' AND schedulable AND NOT (COALESCE(extra, '{}
 // probeAll probes the accounts the guard holds whose turn has come.
 func (c *Component) probeAll(ctx context.Context, db *sql.DB, now time.Time) {
 	rows, err := db.QueryContext(ctx, `
-SELECT id, name, platform, status, schedulable, COALESCE(temp_unschedulable_reason, ''),
-  COALESCE(credentials->>'base_url', ''), COALESCE(credentials->>'api_key', ''),
+SELECT id, name, platform, type, status, schedulable, COALESCE(temp_unschedulable_reason, ''),
+  CASE WHEN type <> 'oauth' THEN COALESCE(credentials->>'base_url', '') ELSE '' END,
+  CASE WHEN type <> 'oauth' THEN COALESCE(credentials->>'api_key', '') ELSE '' END,
   COALESCE(credentials->'model_mapping', '{}'::jsonb), extra->'claudex_guard'
 FROM accounts WHERE deleted_at IS NULL AND COALESCE(extra, '{}'::jsonb) ? 'claudex_guard'`)
 	if err != nil {
@@ -248,7 +249,7 @@ FROM accounts WHERE deleted_at IS NULL AND COALESCE(extra, '{}'::jsonb) ? 'claud
 	for rows.Next() {
 		var h held
 		var mapping, rawState []byte
-		if rows.Scan(&h.t.id, &h.name, &h.t.platform, &h.status, &h.schedulable, &h.tempReason, &h.t.baseURL, &h.t.apiKey, &mapping, &rawState) != nil {
+		if rows.Scan(&h.t.id, &h.name, &h.t.platform, &h.t.accountType, &h.status, &h.schedulable, &h.tempReason, &h.t.baseURL, &h.t.apiKey, &mapping, &rawState) != nil {
 			continue
 		}
 		var m map[string]any
@@ -273,7 +274,7 @@ FROM accounts WHERE deleted_at IS NULL AND COALESCE(extra, '{}'::jsonb) ? 'claud
 		if now.Before(h.st.NextProbe) {
 			continue
 		}
-		err := probe(ctx, c.client, h.t)
+		err := c.probeAccount(ctx, h.t)
 		if err == errNoModel {
 			// Nothing to ask with: an hour's pause, then back by itself.
 			if h.st.Kind == "degraded" && now.Sub(h.st.Since) >= maxProbeGap {

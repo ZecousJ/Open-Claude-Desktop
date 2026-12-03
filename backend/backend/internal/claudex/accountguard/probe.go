@@ -12,17 +12,51 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 const probeTimeout = 60 * time.Second
 
 // target is what a probe needs of an account.
 type target struct {
-	id       int64
-	platform string
-	baseURL  string
-	apiKey   string
-	models   []string // the account's model mapping keys
+	id          int64
+	platform    string
+	accountType string
+	baseURL     string
+	apiKey      string
+	models      []string // the account's model mapping keys
+}
+
+func (c *Component) probeAccount(ctx context.Context, t target) error {
+	if t.accountType != service.AccountTypeOAuth {
+		return probe(ctx, c.client, t)
+	}
+	if c.env.AccountTests == nil {
+		return errNoModel
+	}
+	return probeOAuth(ctx, t, c.env.AccountTests.RunTestBackground)
+}
+
+func probeOAuth(ctx context.Context, t target, run func(context.Context, int64, string) (*service.ScheduledTestResult, error)) error {
+	model := probeModel(t.platform, t.models)
+	if model == "" && len(t.models) > 0 {
+		return errNoModel
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	started := time.Now()
+	result, err := run(ctx, t.id, model)
+	if err != nil {
+		return err
+	}
+	if result.Status != "success" {
+		return fmt.Errorf("OAuth account test failed: %s", clip(result.ErrorMessage, 160))
+	}
+	if strings.TrimSpace(result.ResponseText) == "" {
+		return errors.New("OAuth account test returned no text")
+	}
+	return slowAnswer(nil, time.Since(started))
 }
 
 // probeModel picks a small chat model the account serves; "" when it serves

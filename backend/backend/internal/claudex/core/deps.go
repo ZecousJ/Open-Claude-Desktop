@@ -48,6 +48,7 @@ type Deps struct {
 	Channels         *service.ChannelService
 	// Gateway lists a group's models as /v1/models does (the catalog).
 	Gateway       *service.GatewayService
+	AccountTests  *service.AccountTestService
 	BillingCache  *service.BillingCacheService
 	PaymentConfig *service.PaymentConfigService
 	Payment       *service.PaymentService

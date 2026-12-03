@@ -345,6 +345,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		GroupRepo:        groupRepository,
 		Channels:         channelService,
 		Gateway:          gatewayService,
+		AccountTests:     accountTestService,
 		BillingCache:     billingCacheService,
 		PaymentConfig:    paymentConfigService,
 		Payment:          paymentService,
