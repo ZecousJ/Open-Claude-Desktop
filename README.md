@@ -2,9 +2,9 @@
 
 Claudex 是基于开源 Codex 执行引擎的桌面聊天与开发工作台。用**对话**梳理问题、整理材料或生成文档。切换到 **Code** 后，可以在选定的工作目录里读写文件、执行命令并查看结果。
 
-[立即在线体验](https://claudex.zecous.cn/) · [托管服务桌面版 0.0.90](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.90) · [0.0.91 Beta](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.91)
+[立即在线体验](https://claudex.zecous.cn/) · [托管服务桌面版 0.0.90](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.90) · [托管版 0.0.91 Beta](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.91)
 
-[下载本地版](https://github.com/ZecousJ/Open-Claude-Desktop/releases/latest) · [本地版使用手册](docs/local.md) · [完整版部署手册](docs/self-hosted.md) · [服务参数参考](docs/self-hosted-configuration.md)
+[本地版 0.0.91 Beta](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.91-local) · [本地版稳定版](https://github.com/ZecousJ/Open-Claude-Desktop/releases/latest) · [本地版使用手册](docs/local.md) · [完整版部署手册](docs/self-hosted.md) · [服务参数参考](docs/self-hosted-configuration.md)
 
 ## 使用方式
 
@@ -65,7 +65,7 @@ Claudex 是基于开源 Codex 执行引擎的桌面聊天与开发工作台。�
 
 ## 安装本地版
 
-1. 在 [GitHub Releases](https://github.com/ZecousJ/Open-Claude-Desktop/releases/latest) 下载对应平台的安装包。macOS 打开 DMG 后将 Claudex Local 拖入「应用程序」。Windows 运行安装程序。
+1. 在 [Claudex Local 0.0.91 Beta](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.91-local) 下载对应平台的安装包。macOS 打开 DMG 后将 Claudex Local 拖入「应用程序」。Windows 运行安装程序。
 2. 填写可访问的模型 API 地址，例如 `https://api.example.com/v1`，再填上游发放的 API 密钥和模型 ID。也可以填写完整的 `/v1/responses` 或 `/v1/chat/completions` 地址，客户端会识别协议。
 3. 进入工作区后，先发送一条消息验证模型连接。要用 Code 时，切换到 Code、选一个你信任的本地目录，再让它运行项目中的命令。
 

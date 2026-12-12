@@ -1,6 +1,6 @@
 # 本地版
 
-从 [GitHub Releases](https://github.com/ZecousJ/Open-Claude-Desktop/releases/latest) 下载带 **Local** 或 **本地版** 标识的包。打开 macOS DMG，将 Claudex Local 拖入「应用程序」。Windows 使用安装程序。查看发行说明确认对应系统和架构。
+从 [Claudex Local 0.0.91 Beta](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.91-local) 或[稳定版下载页](https://github.com/ZecousJ/Open-Claude-Desktop/releases/latest) 下载带 **Local** 标识的安装包。打开 macOS DMG，将 Claudex Local 拖入「应用程序」。Windows 使用安装程序。查看发行说明确认对应系统和架构。
 
 首次启动填写以下内容，点击「进入工作区」。连接页保存的模型是默认模型，API 提供模型列表时，可用的对话模型也会进入模型菜单。
 
