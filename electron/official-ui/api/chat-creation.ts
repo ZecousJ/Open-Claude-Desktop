@@ -16,6 +16,7 @@ export interface EmptyChatInput {
   provider: Provider;
   memoryDisabled: boolean;
   projectId?: string;
+  research?: boolean;
 }
 
 class ChatCreationConflict extends Error {
@@ -42,7 +43,9 @@ export async function persistEmptyChat(
   if (existing && (existing.mode !== "chat" || existing.incognito ||
       existing.title !== input.title || existing.model !== input.model ||
       existing.projectId !== input.projectId ||
-      existing.providerId !== input.provider.id || !!existing.memoryDisabled !== input.memoryDisabled))
+      existing.providerId !== input.provider.id ||
+      !!existing.memoryDisabled !== input.memoryDisabled ||
+      !!existing.research !== !!input.research))
     throw new ChatCreationConflict("That conversation already exists.");
   const conversation = existing ?? (() => {
     const { cwd, environment } = workspace();
@@ -56,6 +59,7 @@ export async function persistEmptyChat(
         model: input.model,
         projectId: input.projectId,
         memoryDisabled: input.memoryDisabled ? true : undefined,
+        ...(input.research ? { research: true } : {}),
       }, input.provider, cwd, store.settings),
       title: input.title,
       titleSetByUser: !!input.title,
@@ -76,7 +80,10 @@ const creation = z.object({
   uuid: z.string().uuid(),
   name: z.string().max(512),
   model: z.string().min(1).max(256),
-  compass_mode: z.null().optional(),
+  include_conversation_preferences: z.boolean().optional(),
+  compass_mode: z.literal("advanced").nullable().optional(),
+  paprika_mode: z.enum(["extended"]).nullable().optional(),
+  tool_search_mode: z.enum(["on", "off"]).nullable().optional(),
   chat_memory_mode: z.enum(["enabled", "disabled"]).optional(),
   project_uuid: z.string().uuid().nullable().optional(),
   is_temporary: z.literal(false).optional(),
@@ -98,7 +105,7 @@ export async function emptyChatRoute(
   try {
     const parsed = creation.safeParse(await readBoundedJson(req, 4096));
     if (!parsed.success) return reply(res, { error: "Unsupported Chat creation options." }, 400);
-    const { uuid, name, model, chat_memory_mode, project_uuid } = parsed.data;
+    const { uuid, name, model, compass_mode, chat_memory_mode, project_uuid } = parsed.data;
     const save = queue.tail.then(async () => {
       if (!current()) throw new ChatCreationConflict("The account changed.");
       const catalog = await ctx.modelCatalog();
@@ -112,9 +119,10 @@ export async function emptyChatRoute(
       const conversation = await ctx.createEmptyChat!({
         id: uuid, title: name, model, provider, memoryDisabled: chat_memory_mode === "disabled",
         projectId: project_uuid ?? undefined,
+        ...(compass_mode === "advanced" ? { research: true } : {}),
       });
       if (!current()) throw new ChatCreationConflict("The account changed.");
-      return reply(res, conversationRow(conversation));
+      return reply(res, conversationRow(conversation, ctx));
     });
     queue.tail = save.then(() => {}, () => {});
     return await save;

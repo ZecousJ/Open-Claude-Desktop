@@ -8,6 +8,8 @@ import {
   resolveConversationId,
 } from "./conversations";
 import {
+  chatLeafTurn,
+  isChatMessageTurn,
   replyVersions,
   promptVersions,
   responseGroup,
@@ -30,14 +32,14 @@ export async function selectStoredChatLeaf(
   const authors = conversation.sessionAuthors;
   if (authors && (authors.ownerAccountUuid !== owner || authors.viewerAccountUuid !== owner))
     return "unavailable";
-  const has = (turn: Turn) => assistantMessageId(turn) === assistantId;
-  const active = conversation.turns.at(-1);
+  const has = (turn: Turn) => isChatMessageTurn(turn) && assistantMessageId(turn) === assistantId;
+  const active = chatLeafTurn(conversation.turns);
   const activeLeaf = active && has(active) ? active : undefined;
   const branches = activeLeaf ? [] : (conversation.savedBranches ?? []).filter(
     (branch) => branch.turns.some(has),
   );
   const branch = branches.length === 1 ? branches[0] : undefined;
-  const leaf = activeLeaf ?? branch?.turns.at(-1);
+  const leaf = activeLeaf ?? (branch && chatLeafTurn(branch.turns));
   if (!leaf || !has(leaf) || (branch && conversation.turns.some(has))) return undefined;
   const target: ChatLeafTarget = {
     conversationCreatedAt: conversation.createdAt,
@@ -49,11 +51,13 @@ export async function selectStoredChatLeaf(
   if (ctx.isCloudConversation?.(id)) {
     // Older desktop cloud bridges expose only the group selectors.
     if (branch) {
-      const split = conversation.turns.findIndex(
-        (turn, index) => branch.turns[index] && branch.turns[index].id !== turn.id,
+      const activeTurns = conversation.turns.filter(isChatMessageTurn);
+      const savedTurns = branch.turns.filter(isChatMessageTurn);
+      const split = activeTurns.findIndex(
+        (turn, index) => savedTurns[index] && savedTurns[index].id !== turn.id,
       );
       if (split === -1) return undefined;
-      const ours = conversation.turns[split], theirs = branch.turns[split];
+      const ours = activeTurns[split], theirs = savedTurns[split];
       const reply = responseGroup(ours) === responseGroup(theirs);
       const selected = (reply ? replyVersions : promptVersions)(conversation, ours)
         .find((version) => version.turnId === theirs.id);

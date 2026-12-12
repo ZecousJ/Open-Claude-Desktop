@@ -4,20 +4,11 @@ import { spawnSync } from "node:child_process";
 
 /** The helper holds a machine-wide mutex and flushes the current-user hive
  * before reporting success. Only hashes and opaque operation IDs cross stdin. */
-const script = String.raw`
+export const windowsReceiptPowerShellScript = String.raw`
 $ErrorActionPreference = 'Stop'
 $inputText = [Console]::In.ReadToEnd()
 $arg = ConvertFrom-Json $inputText
 if ($arg.scope -notmatch '^[a-f0-9]{64}$' -or $arg.payload -notmatch '^[a-f0-9]{64}$' -or $arg.candidate -notmatch '^[a-f0-9-]{36}$') { throw 'Invalid receipt request' }
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-public static class ClaudexReceiptRegistry {
-  [DllImport("advapi32.dll", SetLastError=true)]
-  public static extern int RegFlushKey(SafeRegistryHandle key);
-}
-'@
 $mutex = New-Object System.Threading.Mutex($false, ('Global\ClaudexRestReceipt-' + $arg.scope))
 $locked = $false
 $key = $null
@@ -58,8 +49,7 @@ try {
   if ($names.Count + [int]$arg.legacySlots + $missing.Count -gt [int]$arg.capacity) { [Console]::Out.Write('{"status":"capacity"}'); return }
   foreach ($name in $missing) { $key.SetValue($name, ($arg.payload + ':' + $chosen), [Microsoft.Win32.RegistryValueKind]::String) }
   if ($missing.Count -gt 0) {
-    $status = [ClaudexReceiptRegistry]::RegFlushKey($key.Handle)
-    if ($status -ne 0) { throw 'Receipt flush failed' }
+    $key.Flush()
   }
   [Console]::Out.Write((@{status=$(if($fresh){'fresh'}else{'existing'});operationId=$chosen} | ConvertTo-Json -Compress))
 } finally {
@@ -68,6 +58,10 @@ try {
   $mutex.Dispose()
 }
 `;
+const encodedReceiptScript = Buffer.from(
+  windowsReceiptPowerShellScript,
+  "utf16le",
+).toString("base64");
 export interface WindowsReceiptInput {
   scope: string;
   payload: string;
@@ -98,10 +92,15 @@ export function reserveWindowsReceipt(
   );
   if (!fs.existsSync(executable))
     throw Error("Windows receipt helper is unavailable.");
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
   const child = spawnSync(
     executable,
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+      encodedReceiptScript,
+    ],
     {
       input: JSON.stringify({
         ...input,

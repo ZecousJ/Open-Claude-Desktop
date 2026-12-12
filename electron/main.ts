@@ -1,5 +1,7 @@
 import { localEdition } from "./app/edition";
 import { allowQuickEntryDictationShortcut } from "./app/quick-access";
+import { enableNativeDiffAccelerator } from "./native/claudex-native";
+enableNativeDiffAccelerator();
 import { openOfficialWindowSettings } from "./official-ui/native/app-menu";
 import { readDesktopPreferences, writeDesktopPreferences, type DesktopPreferences } from "./store/desktop-preferences";
 import { NativeExtensionHost } from "./connectors/native-extension-host";
@@ -30,6 +32,7 @@ import {
   renewDeviceLinkId,
 } from "./remote-control/device-identity";
 import { preference } from "../shared/settings-extras";
+import { codeSettingsUpdate } from "../shared/official-code-settings";
 import { readChatGitHub } from "./git/chat-github";
 import { applyHardwareAccelerationPreference } from "./support/troubleshooting";
 import { desktopCredentialStorage } from "./account/desktop-credential-storage";
@@ -41,6 +44,7 @@ import {
   BrowserWindow,
   safeStorage,
   protocol,
+  session,
   webContents,
   type WebContents,
 } from "electron";
@@ -80,16 +84,78 @@ import { type AccountLifecycle } from "./remote/host";
 import { mainState } from "./app/main-state";
 import { deactivateAccount, activateAccount } from "./app/account-lifecycle";
 import { startApp } from "./app/start-app";
-import { notifyOfficialConnectorAuthentication, refreshOfficialConnector } from "./official-ui/window";
+import {
+  getOfficialArtifactAppLaunchDeps,
+  isAuthorizedMcpAppViewUrl,
+  notifyOfficialConnectorAuthentication,
+  refreshOfficialConnector,
+} from "./official-ui/window";
+import { launchArtifactAppFromArgs } from "./artifacts/artifact-app-window";
+import {
+  mcpAppPartition,
+  registerMcpAppProtocol,
+} from "./official-ui/native/mcp-app-views";
 import { createDesktopCloudCode } from "./official-ui/api/desktop-cloud-code";
 import { registerAppWindow, loadRenderer } from "./app/app-window-registry";
 import { openQuickEntry } from "./app/quick-entry-launch";
 import { allowedFolder } from "./app/main-folders";
 protocol.registerSchemesAsPrivileged([
   { scheme: "claudex-preview", privileges: { standard: true, secure: true } },
+  {
+    scheme: "claude-mcp-app",
+    privileges: { standard: true, secure: true, supportFetchAPI: true },
+  },
+  {
+    scheme: "cowork-artifact-read",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
   // The window's own interface (docs/desktop-ui-hot-update.md).
   uiSchemePrivileges,
 ]);
+
+/**
+ * Parse `--artifact-app=<id>` or `--artifact-app <id>` from process argv for
+ * standalone Artifact App launches (18.35363.2 `artifactAppWindow` parity).
+ */
+export function parseArtifactAppArg(argv: readonly string[] = process.argv): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith("--artifact-app=")) {
+      const value = arg.slice("--artifact-app=".length).trim();
+      if (value && /^[A-Za-z0-9._:-]{1,128}$/.test(value)) return value;
+    } else if (arg === "--artifact-app" && i + 1 < argv.length) {
+      const value = argv[i + 1].trim();
+      if (value && /^[A-Za-z0-9._:-]{1,128}$/.test(value)) return value;
+    }
+  }
+  return undefined;
+}
+
+export const initialArtifactAppId = parseArtifactAppArg(process.argv);
+type ArtifactAppLauncher = (appId: string, argv: readonly string[]) => Promise<boolean> | boolean;
+let artifactAppLauncher: ArtifactAppLauncher | undefined;
+
+export function registerArtifactAppLauncher(launcher: ArtifactAppLauncher | undefined) {
+  artifactAppLauncher = launcher;
+}
+
+export async function dispatchArtifactAppArg(argv: readonly string[] = process.argv): Promise<boolean> {
+  const appId = parseArtifactAppArg(argv);
+  if (!appId || !artifactAppLauncher) return false;
+  return Boolean(await artifactAppLauncher(appId, argv));
+}
+
+registerArtifactAppLauncher(async (_appId, argv) => {
+  const deps = await getOfficialArtifactAppLaunchDeps();
+  if (!deps) return false;
+  const result = await launchArtifactAppFromArgs(argv, deps);
+  return result.launched;
+});
 export const artifactPreviews = new ArtifactPreviews();
 // A link in a pop-out opens only after the main window confirms it (R-1061).
 export const artifactPopouts = new ArtifactPopouts(artifactPreviews, (url) => {
@@ -101,6 +167,18 @@ export const artifactPopouts = new ArtifactPopouts(artifactPreviews, (url) => {
 });
 export const dirname = path.dirname(fileURLToPath(import.meta.url));
 app.setName(localEdition ? "Claudex Local" : "Claudex Self-Hosted");
+if (process.platform === "win32" && typeof app.setAppUserModelId === "function") {
+  app.setAppUserModelId(localEdition ? "dev.openclaudex.local" : "dev.openclaudex.full");
+}
+const proxyBypass = app.commandLine
+  .getSwitchValue("proxy-bypass-list")
+  .split(";")
+  .map((entry) => entry.trim())
+  .filter(Boolean);
+if (!proxyBypass.includes("<-loopback>")) {
+  proxyBypass.push("<-loopback>");
+  app.commandLine.appendSwitch("proxy-bypass-list", proxyBypass.join(";"));
+}
 if (process.env.CLAUDEX_DATA_DIR)
   app.setPath("userData", path.resolve(process.env.CLAUDEX_DATA_DIR));
 let deviceDesktopPreferences: DesktopPreferences | undefined;
@@ -124,18 +202,21 @@ export const desktopCredentials = desktopCredentialStorage(
 startNativeCrashes(crashReporter, app.getName(), app.getVersion());
 // Native JS stacks (desktop 2.37337.1, index.pre.js:14814, 14999).
 export const captureSessionStacks = (target: Electron.Session) => {
-  target.webRequest.onHeadersReceived((details, callback) => {
-    const headers = { ...details.responseHeaders };
-    const key =
-      Object.keys(headers).find(
-        (name) => name.toLowerCase() === "document-policy",
-      ) ?? "Document-Policy";
-    headers[key] = [
-      ...(headers[key] ?? []),
-      "include-js-call-stacks-in-crash-reports",
-    ];
-    callback({ responseHeaders: headers });
-  });
+  target.webRequest.onHeadersReceived(
+    { urls: ["*://*/*"], types: ["mainFrame", "subFrame"] },
+    (details, callback) => {
+      const headers = { ...details.responseHeaders };
+      const key =
+        Object.keys(headers).find(
+          (name) => name.toLowerCase() === "document-policy",
+        ) ?? "Document-Policy";
+      headers[key] = [
+        ...(headers[key] ?? []),
+        "include-js-call-stacks-in-crash-reports",
+      ];
+      callback({ responseHeaders: headers });
+    },
+  );
 };
 app.on("session-created", captureSessionStacks);
 const crashFeatures = app.commandLine
@@ -194,11 +275,14 @@ export const cloudSync = createCloudSync({
   applyCodeSettings: (store, patch) => {
     if (mainState.accountRetirement.accountRetiring || !mainState.activeAccount || mainState.store !== store)
       return;
-    const { codeBranchPrefix, prAutoArchive } = patch;
-    if ((codeBranchPrefix === undefined || mainState.store.settings.codeBranchPrefix === codeBranchPrefix) &&
-        (prAutoArchive === undefined || mainState.store.settings.prAutoArchive === prAutoArchive))
+    const update = codeSettingsUpdate(mainState.store.settings, patch);
+    const entries = Object.entries(update).filter(([, value]) => value !== undefined);
+    if (
+      entries.length === 0 ||
+      entries.every(([key, value]) => (mainState.store.settings as unknown as Record<string, unknown>)[key] === value)
+    )
       return;
-    const next = { ...mainState.store.settings, ...patch };
+    const next = { ...mainState.store.settings, ...update };
     mainState.store.write("settings.json", next);
     mainState.store.settings = next;
     sendSettings();
@@ -1002,4 +1086,24 @@ app.on("web-contents-created", (_event, contents) => {
 });
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
-else startApp();
+else {
+  app.on("second-instance", (_event, commandLine) => {
+    void dispatchArtifactAppArg(commandLine).catch((error) => {
+      console.error("Artifact app launch failed:", error);
+    });
+  });
+  startApp();
+  void app.whenReady().then(() => {
+    registerMcpAppProtocol(
+      session.fromPartition(mcpAppPartition),
+      isAuthorizedMcpAppViewUrl,
+    );
+  }).catch((error) => {
+    console.error("MCP App protocol registration failed:", error);
+  });
+  if (initialArtifactAppId) {
+    void app.whenReady().then(() => dispatchArtifactAppArg(process.argv)).catch((error) => {
+      console.error("Initial artifact app launch failed:", error);
+    });
+  }
+}

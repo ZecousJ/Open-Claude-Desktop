@@ -49,6 +49,7 @@ export class RemoteAccounts {
   readonly parked: ParkedSessions;
   private readonly addingFile: string;
   private known: KnownAccount[] = [];
+  private serviceKinds: Record<string, "claudex"> = {};
   private settings?: { value: PublicSettings; at: number };
   signedOutReason?: AuthStatus["signedOutReason"];
   restorePending = false;
@@ -93,6 +94,17 @@ export class RemoteAccounts {
             ...(item.ended === true ? { ended: true } : {}),
             ...(Number.isFinite(item.usedAt) ? { usedAt: item.usedAt } : {}),
           }));
+      const kinds = (parsed as { serviceKinds?: unknown })?.serviceKinds;
+      if (kinds && typeof kinds === "object" && !Array.isArray(kinds)) {
+        for (const [url, value] of Object.entries(kinds as Record<string, unknown>)) {
+          if (typeof url === "string" && value === "claudex") {
+            this.serviceKinds[url] = "claudex";
+          }
+        }
+        if (this.serviceKinds[baseUrl] === "claudex") {
+          this.kind = "claudex";
+        }
+      }
     } catch {
       this.known = [];
     }
@@ -117,9 +129,19 @@ export class RemoteAccounts {
     try {
       await this.client.claudexRelease();
       this.kind = "claudex";
+      if (this.serviceKinds[this.baseUrl] !== "claudex") {
+        this.serviceKinds[this.baseUrl] = "claudex";
+        if (this.known.length > 0) {
+          try { this.writeRegistry(); } catch {}
+        }
+      }
     } catch (error) {
       if (error instanceof Sub2ApiError && error.status === 404) {
         this.kind = "legacy";
+        if (this.serviceKinds[this.baseUrl]) {
+          delete this.serviceKinds[this.baseUrl];
+          try { this.writeRegistry(); } catch {}
+        }
         return this.kind;
       }
       // An answer outside the contract still comes from a Claudex service.
@@ -127,6 +149,13 @@ export class RemoteAccounts {
       return "claudex";
     }
     return this.kind;
+  }
+  resetServiceKind() {
+    this.kind = undefined;
+    if (this.serviceKinds[this.baseUrl]) {
+      delete this.serviceKinds[this.baseUrl];
+      try { this.writeRegistry(); } catch {}
+    }
   }
   profileRoot(accountId: string) {
     if (!this.known.some((item) => item.id === accountId))
@@ -196,7 +225,17 @@ export class RemoteAccounts {
     const temporary = `${this.registry}.tmp`;
     fs.writeFileSync(
       temporary,
-      JSON.stringify({ version: 1, accounts: this.known }, null, 2),
+      JSON.stringify(
+        {
+          version: 1,
+          accounts: this.known,
+          ...(Object.keys(this.serviceKinds).length
+            ? { serviceKinds: this.serviceKinds }
+            : {}),
+        },
+        null,
+        2,
+      ),
       { mode: 0o600 },
     );
     fs.renameSync(temporary, this.registry);

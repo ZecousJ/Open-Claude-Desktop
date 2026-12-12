@@ -1,18 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-// @ts-expect-error Pinned official settings component.
-import { GG as Section } from "./shared-1-B16QIYNI.js";
-// @ts-expect-error Pinned official controls.
+// @ts-expect-error Pinned official components via semantic barrel.
 import {
-  tw as Button,
-  Ef as TextInput,
-  uR as Skeleton,
-} from "./shared-frame-DH1u5uQk.js";
-// @ts-expect-error Pinned official data table.
-import { t as DataTable } from "./ce802b15a-CA_45z3b.js";
-// @ts-expect-error Pinned official selection menu.
-import { t as Dropdown } from "./c323610d7-C6-KSPO9.js";
-// @ts-expect-error Pinned official usage meter.
-import { t as Progress } from "./c17c9c40b-CQVGk63d.js";
+  Section,
+  Button,
+  TextInput,
+  Skeleton,
+} from "./claudex-official-exports.js";
+// @ts-expect-error Pinned official components via semantic barrel.
+import {
+  DataTable,
+  Dropdown,
+  Progress,
+} from "./claudex-official-usage-exports.js";
 import {
   useUsageActivity,
   type UsageActivityClient,

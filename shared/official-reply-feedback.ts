@@ -22,4 +22,6 @@ export const legacyReplyFeedbackTypes = new Map<string, number>([
   ["sc/false_positive", 19], ["flag/art-file", 20], ["flag/art-broken", 21],
   ["flag/art-generic", 22], ["flag/art-brand", 23], ["flag/art-unwanted", 24],
   ["flag/art-overedit", 25], ["flag/art-no-load", 26], ["flag/art-slow", 27], ["flag/art-cutoff", 28],
+  ["flag/art-audio", 30], ["flag/art-pacing", 31], ["flag/art-footage", 32],
+  ["flag/art-unclear", 33], ["flag/art-wordy", 34],
 ]);

@@ -14,6 +14,9 @@ export interface SessionRecord {
   userId: number;
   email: string;
   refreshToken: string;
+  /** Optional encrypted access token cache to avoid redundant refresh RTTs on quick restarts. */
+  accessToken?: string;
+  accessExpiresAt?: number;
 }
 
 function validRecord(value: unknown): value is SessionRecord {
@@ -28,7 +31,11 @@ function validRecord(value: unknown): value is SessionRecord {
     typeof data.email === "string" &&
     typeof data.refreshToken === "string" &&
     data.refreshToken.length > 0 &&
-    data.refreshToken.length <= 1000
+    data.refreshToken.length <= 1000 &&
+    (data.accessToken === undefined ||
+      (typeof data.accessToken === "string" && data.accessToken.length <= 4096)) &&
+    (data.accessExpiresAt === undefined ||
+      (typeof data.accessExpiresAt === "number" && Number.isFinite(data.accessExpiresAt)))
   );
 }
 
@@ -195,7 +202,24 @@ export class RemoteSession {
     tokens?: TokenPair,
     private now: () => number = Date.now,
   ) {
-    if (tokens) this.accept(tokens);
+    if (tokens) {
+      this.accept(tokens);
+    } else if (
+      typeof record.accessToken === "string" &&
+      record.accessToken.length > 0 &&
+      typeof record.accessExpiresAt === "number" &&
+      record.accessExpiresAt > this.now() + refreshMarginMs
+    ) {
+      this.accessToken = record.accessToken;
+      this.accessExpiresAt = record.accessExpiresAt;
+    }
+  }
+  hasFreshAccessToken() {
+    return (
+      this.state === "active" &&
+      this.accessToken.length > 0 &&
+      this.now() < this.accessExpiresAt - refreshMarginMs
+    );
   }
   get accountId() {
     return this.record.accountId;
@@ -213,7 +237,12 @@ export class RemoteSession {
   private accept(tokens: TokenPair) {
     this.accessToken = tokens.accessToken;
     this.accessExpiresAt = this.now() + tokens.expiresIn * 1000;
-    this.record = { ...this.record, refreshToken: tokens.refreshToken };
+    this.record = {
+      ...this.record,
+      refreshToken: tokens.refreshToken,
+      accessToken: this.accessToken,
+      accessExpiresAt: this.accessExpiresAt,
+    };
   }
   /**
    * Called when the service ended this session: CLAUDEX_SESSION_REVOKED on
@@ -252,6 +281,8 @@ export class RemoteSession {
     if (this.state !== "detached") throw Error("This account is no longer open.");
     this.accessToken = "";
     this.accessExpiresAt = 0;
+    const { accessToken: _a, accessExpiresAt: _e, ...stripped } = this.record;
+    this.record = stripped;
     return { ...this.record };
   }
   /** One refresh at a time; concurrent callers share it. */
@@ -279,7 +310,12 @@ export class RemoteSession {
         check();
         const next = await this.client.refresh(this.record.refreshToken);
         check();
-        const record = { ...this.record, refreshToken: next.refreshToken };
+        const record: SessionRecord = {
+          ...this.record,
+          refreshToken: next.refreshToken,
+          accessToken: next.accessToken,
+          accessExpiresAt: this.now() + next.expiresIn * 1000,
+        };
         if (this.file.persistent) this.file.save(record);
         this.accept(next);
         if (this.authUnavailable) {

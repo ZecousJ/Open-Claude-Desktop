@@ -53,4 +53,5 @@ export const mainOnlyPreferences: ReadonlySet<string> = new Set([
   "simulatorAccessibilityAutomationAsserted",
   "simulatorAppAccessibilityAsserted",
   "ancientJournal",
+  "releaseChannel",
 ]);

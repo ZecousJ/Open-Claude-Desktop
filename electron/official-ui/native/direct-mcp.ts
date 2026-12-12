@@ -3,6 +3,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod";
 import type { MessagePortMain } from "electron";
+import {
+  mergeSpawnEnv,
+  prepareCrossPlatformSpawn,
+} from "../../../shared/win32-spawn";
 
 const serverMap = z.record(z.string(), z.unknown());
 const launchConfig = z.object({
@@ -125,11 +129,19 @@ export function createDirectMcpBridge(options: DirectMcpBridgeOptions) {
 
   const connect = (serverName: string, port: MessagePortMain) => {
     const spec: LaunchConfig = configuredLaunch(serverName);
-    const child = spawn(spec.command, spec.args, {
+    const prepared = prepareCrossPlatformSpawn(spec.command, spec.args, {
       cwd: spec.cwd,
-      env: { ...process.env, ...spec.env },
+      env: mergeSpawnEnv(process.env, spec.env),
+    });
+    const child = spawn(prepared.command, prepared.args, {
+      cwd: prepared.cwd,
+      env: prepared.env,
       stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
+      windowsHide: prepared.windowsHide,
+      shell: prepared.shell,
+      ...(prepared.windowsVerbatimArguments
+        ? { windowsVerbatimArguments: true }
+        : {}),
     });
     const session: Session = {
       uuid: randomUUID(),

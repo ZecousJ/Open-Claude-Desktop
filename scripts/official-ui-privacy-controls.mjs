@@ -1,4 +1,7 @@
-export const privacyControlsAsset = "cc5f29bb3-BXhX9Yk_.js";
+import fs from "node:fs";
+import path from "node:path";
+
+export const privacyControlsAsset = "cc5f29bb3-CRxYv_xG.js";
 export const privacyControlsChinese = {
   "claudex.privacy.storage": "本机会话保存在此电脑上。云端会话和同步数据由你的 Claudex 服务保存。模型请求适用接收方的数据政策。",
   "claudex.privacy.location": "将服务提供的大致位置（城市、地区和国家或地区）添加到对话和 Cowork 的模型请求中。",
@@ -11,15 +14,7 @@ export const privacyControlsChinese = {
   "claudex.privacy.feedback.excerpt": "已附上对话摘录",
 };
 
-export function derivePrivacyControls(source) {
-  const replace = (before, after) => {
-    if (source.split(before).length !== 2)
-      throw Error("Pinned privacy controls anchor did not match: " + before.slice(0, 120));
-    source = source.replace(before, after);
-  };
-  replace(
-    "function Aa() {",
-    `function claudexPrivacyPath(org, action) {
+const claudexPrivacyComponents = `function claudexPrivacyPath(org, action) {
   return "/api/organizations/" + org + "/__claudex/privacy/" + action;
 }
 async function claudexPrivacyRequest(org, action, options) {
@@ -28,202 +23,233 @@ async function claudexPrivacyRequest(org, action, options) {
   return response.json();
 }
 const claudexReportingLabel = { defaultMessage: "Help improve Claudex", id: "claudex.privacy.reporting" };
-function ClaudexReporting({ org, status, queryKey }) {
-  const intl = J(), client = at();
-  const [pending, setPending] = o(false), [failed, setFailed] = o(false);
+function ClaudexReporting({ org, status, onUpdated }) {
+  const intl = te();
+  const [pending, setPending] = i(false);
+  const [failed, setFailed] = i(false);
   async function save(consented) {
     setPending(true);
     setFailed(false);
     try {
       const reporting = await claudexPrivacyRequest(org, "reporting", {
-        method: "PUT", headers: { "Content-Type": "application/json" },
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ consented }),
       });
-      client.setQueryData(queryKey, (current) => ({ ...current, reporting }));
+      onUpdated(reporting);
     } catch {
       setFailed(true);
     } finally {
       setPending(false);
     }
   }
-  return g(De, {
-    label: g(q, claudexReportingLabel),
-    description: l(u, { children: [
-      g(q, { defaultMessage: "Allow error reports and reply feedback to be sent to your Claudex service. Error reports contain no prompts. A conversation excerpt is sent only when you choose to include it with feedback.", id: "claudex.privacy.reporting.description" }),
-      failed && g("p", { role: "alert", children: g(q, { defaultMessage: "The reporting preference could not be saved. Try again.", id: "claudex.privacy.reporting.error" }) }),
-    ] }),
-    control: g(P, { checked: status.consented, disabled: pending, onCheckedChange: save, "aria-label": intl.formatMessage(claudexReportingLabel) }),
-  });
-}
-const claudexFeedbackLabel = { defaultMessage: "Your feedback", id: "05vLZxGUnU" };
-const claudexWithdrawLabel = { defaultMessage: "Withdraw", id: "PXAur5" };
-function ClaudexFeedback({ onBack, org }) {
-  const intl = J(), queryClient = at(), back = s(null);
-  const queryKey = ["claudex-privacy-feedback", org];
-  const { data, isPending, isFetchingNextPage, hasNextPage, fetchNextPage, error } = I(
-    claudexPrivacyPath(org, "feedback"),
-    { queryKey, pageParamName: "cursor", nextPageField: "nextCursor", staleTime: 0, meta: { noToast: true } },
-  );
-  const [selected, setSelected] = o(null), [pending, setPending] = o(false), [failed, setFailed] = o(false);
-  const rows = data?.pages.flatMap((page) => page.items) ?? [];
-  async function withdraw() {
-    if (!selected || pending) return;
-    setPending(true);
-    setFailed(false);
-    try {
-      await claudexPrivacyRequest(org, "feedback/" + encodeURIComponent(selected.id), { method: "DELETE" });
-      setSelected(null);
-      await queryClient.invalidateQueries({ queryKey });
-      back.current?.focus();
-    } catch {
-      setFailed(true);
-    } finally {
-      setPending(false);
-    }
-  }
-  return l(Sn, {
-    onBack, backButtonRef: back, title: g(q, claudexFeedbackLabel),
-    description: g(q, { defaultMessage: "Review reply feedback sent to your Claudex service.", id: "claudex.privacy.feedback.scope" }),
-    children: [
-      isPending && g("p", { role: "status", children: g(q, { defaultMessage: "Loading…", id: "T4VxQN" }) }),
-      error && g(_n, { children: g(q, { defaultMessage: "Couldn’t load your feedback. Refresh and try again.", id: "LzYyLD" }) }),
-      !isPending && !error && rows.length === 0 && g(_n, { children: g(q, { defaultMessage: "No feedback found", id: "fdz8ZP" }) }),
-      g("ul", { className: "divide-y", children: rows.map((item) => l("li", {
-        className: "flex items-start justify-between gap-md py-4",
-        children: [
-          l("div", { className: "min-w-0 break-words", children: [
-            g("p", { children: intl.formatDate(item.createdAt) + " · " + intl.formatMessage(item.rating === "up"
-              ? { defaultMessage: "Thumbs up", id: "pOkBLE" } : { defaultMessage: "Thumbs down", id: "eaAnDM" }) }),
-            item.categories.length > 0 && g("p", { children: item.categories.join(", ") }),
-            item.comment && g("p", { children: item.comment }),
-            item.hasExcerpt && g("p", { children: g(q, { defaultMessage: "Conversation excerpt included", id: "claudex.privacy.feedback.excerpt" }) }),
-          ] }),
-          g(O, { variant: "secondary", onClick: () => { setFailed(false); setSelected(item); }, children: g(q, claudexWithdrawLabel) }),
-        ],
-      }, item.id)) }),
-      hasNextPage && g(O, { variant: "secondary", busy: isFetchingNextPage, onClick: () => fetchNextPage(), children: g(q, { defaultMessage: "Show more", id: "aWpBzjCXKS" }) }),
-      g(E, {
-        open: !!selected,
-        onOpenChange: (open) => { if (!open && !pending) setSelected(null); },
-        title: g(q, { defaultMessage: "Withdraw feedback?", id: "m+44xo" }),
-        description: l(u, { children: [
-          g(q, { defaultMessage: "Withdrawing removes feedback you’ve given.", id: "oofKLI" }),
-          failed && g("p", { role: "alert", children: g(q, { defaultMessage: "Feedback couldn’t be withdrawn. Try again.", id: "AzN2SI" }) }),
-        ] }),
-        confirmLabel: g(q, claudexWithdrawLabel), confirmVariant: "danger",
-        closeOnConfirm: false, onConfirm: withdraw,
+  return o("div", "flex items-start justify-between gap-md py-md border-t border-alpha-1", s(
+    o("div", "flex flex-col gap-xs min-w-0", s(
+      o("p", "text-body font-medium text-primary", a(F, claudexReportingLabel)),
+      o("p", "text-body text-secondary", a(F, {
+        defaultMessage: "Allow error reports and reply feedback to be sent to your Claudex service. Error reports contain no prompts. A conversation excerpt is sent only when you choose to include it with feedback.",
+        id: "claudex.privacy.reporting.description",
+      })),
+      failed && a("p", {
+        role: "alert",
+        className: "text-footnote text-danger",
+        children: a(F, { defaultMessage: "The reporting preference could not be saved. Try again.", id: "claudex.privacy.reporting.error" }),
       }),
-    ],
-  });
+    )),
+    a("input", {
+      type: "checkbox",
+      checked: !!status.consented,
+      disabled: pending,
+      "aria-label": intl.formatMessage(claudexReportingLabel),
+      onChange: (event) => void save(event.target.checked),
+    }),
+  ));
 }
-function useClaudexPrivacyStatus(privacy, org, queryKey) {
-  return ct({
-    queryKey,
-    queryFn: () => claudexPrivacyRequest(org, "status"),
-    enabled: !!privacy && !!org,
-    meta: { noToast: true },
-  });
+function ClaudexPrivacyUploads({ org }) {
+  const intl = te();
+  const [state, setState] = i({ loading: true, items: [], partial: false, failed: false, busyId: null });
+  u(() => {
+    let active = true;
+    void claudexPrivacyRequest(org, "uploads").then(
+      (page) => {
+        if (!active) return;
+        setState({ loading: false, items: Array.isArray(page?.items) ? page.items : [], partial: !!(page?.skipped || page?.truncated), failed: false, busyId: null });
+      },
+      () => {
+        if (active) setState((prev) => ({ ...prev, loading: false, failed: true }));
+      },
+    );
+    return () => { active = false; };
+  }, s(org));
+  async function remove(item) {
+    setState((prev) => ({ ...prev, busyId: item.id, failed: false }));
+    try {
+      await claudexPrivacyRequest(org, "uploads/" + encodeURIComponent(item.id), { method: "DELETE" });
+      setState((prev) => ({ ...prev, busyId: null, items: prev.items.filter((row) => row.id !== item.id) }));
+    } catch {
+      setState((prev) => ({ ...prev, busyId: null, failed: true }));
+    }
+  }
+  return o("section", "flex flex-col gap-sm py-md border-t border-alpha-1", s(
+    o("h3", "text-body font-medium text-primary", a(F, { defaultMessage: "Uploaded files", id: "claudex.privacy.export.files" })),
+    o("p", "text-body text-secondary", a(F, {
+      defaultMessage: "Only attachment copies on this computer are listed. Deleting a copy leaves any text already extracted into a conversation.",
+      id: "claudex.privacy.uploads.scope",
+    })),
+    state.partial && a("p", { role: "status", className: "text-footnote text-secondary", children: a(F, { defaultMessage: "Some attachment copies could not be listed.", id: "claudex.privacy.uploads.partial" }) }),
+    !state.loading && state.items.length > 0 && o("ul", "divide-y border-t border-alpha-1", state.items.map((item) => a("li", {
+      className: "flex items-center justify-between gap-md py-sm",
+      children: s(
+        o("div", "min-w-0", s(
+          o("p", "text-body text-primary truncate", item.name),
+          o("p", "text-footnote text-secondary", item.uploadedAt == null ? "—" : intl.formatDate(item.uploadedAt)),
+        )),
+        a("button", {
+          type: "button",
+          className: "text-footnote underline text-danger",
+          disabled: state.busyId === item.id,
+          onClick: () => void remove(item),
+          children: a(F, { defaultMessage: "Delete", id: "K3r6DQ" }),
+        }),
+      ),
+    }, item.id))),
+  ));
 }
-function Aa() {
-  const { account: privacyAccount, activeOrganization: privacyOrganization } = W();
-  const privacyOrg = privacyOrganization?.uuid;
-  const nativePrivacy = privacyAccount?.claudex_native_privacy;
-  const privacy = nativePrivacy?.organization_uuid === privacyOrg ? nativePrivacy : undefined;
-  const privacyQueryKey = ["claudex-privacy-status", privacyOrg];
-  const { data: privacyStatus, isPending: privacyPending } = useClaudexPrivacyStatus(privacy, privacyOrg, privacyQueryKey);
-  const reporting = privacyStatus?.reporting;
-  const showReporting = reporting?.diagnostics || reporting?.feedback;`,
-  );
-  replace("    c = !e || i,", "    c = privacy?.location_metadata && (!e || i),");
-  replace(
-    "    { show: A, isPending: j } = Ut(e, E),\n    M = Ht(e, E),",
-    "    A = !!privacy && !!privacyOrg, j = A && privacyPending,\n    M = A && !j && privacyStatus?.feedback !== false,",
-  );
-  replace("  let ht = c || x,", "  let ht = c || showReporting,");
-  replace(
-    "                            children: [c && g(Fa, {}), x && g(Ia, {})],",
-    "                            children: [c && g(Fa, {}), showReporting && g(ClaudexReporting, { org: privacyOrg, status: reporting, queryKey: privacyQueryKey })],",
-  );
-  replace("              ? g(vr, { onBack: Ze })", "              ? g(ClaudexFeedback, { onBack: Ze, org: privacyOrg })");
-  const intro = source.indexOf("function ja({ claudeGroveEnabled: e })");
-  const afterIntro = source.indexOf("function Ma(", intro);
-  if (intro === -1 || afterIntro === -1)
-    throw Error("Pinned privacy introduction did not match.");
-  source = source.slice(0, intro) + `function ja() {
-  return l("div", { className: "flex flex-col gap-sm mb-xl", children: [
-    g("h2", { className: "text-heading-semibold text-primary", children: g(q, { defaultMessage: "Privacy", id: "cXBJ7U" }) }),
-    g("p", { className: "text-body text-secondary", children: g(q, {
-      defaultMessage: "Local sessions are stored on this computer. Your Claudex service stores cloud sessions and synced data. Model requests follow the data policies of the provider that receives them.",
-      id: "claudex.privacy.storage",
-    }) }),
-  ] });
+function ClaudexPrivacyFeedback({ org }) {
+  const intl = te();
+  const [state, setState] = i({ loading: true, items: [], failed: false, busyId: null });
+  u(() => {
+    let active = true;
+    void claudexPrivacyRequest(org, "feedback").then(
+      (page) => {
+        if (!active) return;
+        setState({ loading: false, items: Array.isArray(page?.items) ? page.items : [], failed: false, busyId: null });
+      },
+      () => {
+        if (active) setState((prev) => ({ ...prev, loading: false, failed: true }));
+      },
+    );
+    return () => { active = false; };
+  }, s(org));
+  async function withdraw(item) {
+    setState((prev) => ({ ...prev, busyId: item.id, failed: false }));
+    try {
+      await claudexPrivacyRequest(org, "feedback/" + encodeURIComponent(item.id), { method: "DELETE" });
+      setState((prev) => ({ ...prev, busyId: null, items: prev.items.filter((row) => row.id !== item.id) }));
+    } catch {
+      setState((prev) => ({ ...prev, busyId: null, failed: true }));
+    }
+  }
+  return o("section", "flex flex-col gap-sm py-md border-t border-alpha-1", s(
+    o("h3", "text-body font-medium text-primary", a(F, { defaultMessage: "Your feedback", id: "05vLZxGUnU" })),
+    o("p", "text-body text-secondary", a(F, { defaultMessage: "Review reply feedback sent to your Claudex service.", id: "claudex.privacy.feedback.scope" })),
+    state.failed && a("p", { role: "alert", className: "text-footnote text-danger", children: a(F, { defaultMessage: "Couldn’t load your feedback. Refresh and try again.", id: "LzYyLD" }) }),
+    !state.loading && !state.failed && state.items.length === 0 && o("p", "text-footnote text-secondary", a(F, { defaultMessage: "No feedback found", id: "fdz8ZP" })),
+    state.items.length > 0 && o("ul", "divide-y border-t border-alpha-1", state.items.map((item) => a("li", {
+      className: "flex items-start justify-between gap-md py-sm",
+      children: s(
+        o("div", "min-w-0 break-words", s(
+          o("p", "text-body text-primary", intl.formatDate(item.createdAt) + " · " + intl.formatMessage(item.rating === "up"
+            ? { defaultMessage: "Thumbs up", id: "pOkBLE" }
+            : { defaultMessage: "Thumbs down", id: "eaAnDM" })),
+          Array.isArray(item.categories) && item.categories.length > 0 && o("p", "text-footnote text-secondary", item.categories.join(", ")),
+          item.comment && o("p", "text-body text-secondary", item.comment),
+          item.hasExcerpt && o("p", "text-footnote text-secondary", a(F, { defaultMessage: "Conversation excerpt included", id: "claudex.privacy.feedback.excerpt" })),
+        )),
+        a("button", {
+          type: "button",
+          className: "text-footnote underline text-danger",
+          disabled: state.busyId === item.id,
+          onClick: () => void withdraw(item),
+          children: a(F, { defaultMessage: "Withdraw", id: "PXAur5" }),
+        }),
+      ),
+    }, item.id))),
+  ));
 }
-` + source.slice(afterIntro);
-  replace(
-    '        "Allow Claudex to use coarse location metadata (city/region) to improve product experiences. <a>Learn more</a>.",\n      id: "kqcCIk",',
-    '        "Include the approximate city, region, and country from your Claudex service in Chat and Cowork model requests.",\n      id: "claudex.privacy.location",',
-  );
-  replace(
-    "`/api/organizations/${t}/account/files?limit=${ra}`",
-    'claudexPrivacyPath(t, "uploads")',
-  );
-  replace(
-    '      queryKey: [ie, { orgUuid: t }],\n      staleTime: 0,\n      pageParamName: "cursor",\n      nextPageField: "next_cursor",',
-    '      queryKey: [ie, { orgUuid: t }],\n      staleTime: 0,\n      pageParamName: "cursor",\n      nextPageField: "nextCursor",',
-  );
-  const uploadDelete = source.indexOf("function ua(e, t) {");
-  const afterUploadDelete = source.indexOf("function da() {", uploadDelete);
-  if (uploadDelete === -1 || afterUploadDelete === -1)
-    throw Error("Pinned uploaded file deletion did not match.");
-  source = source.slice(0, uploadDelete) +
-    'function ua(org, id) { return claudexPrivacyPath(org, "uploads/" + encodeURIComponent(id)); }\n' +
-    source.slice(afterUploadDelete);
-  const uploadInvalidate = source.indexOf("function fa() {", uploadDelete);
-  const afterUploadInvalidate = source.indexOf("var pa =", uploadInvalidate);
-  if (uploadInvalidate === -1 || afterUploadInvalidate === -1)
-    throw Error("Pinned uploaded file invalidation did not match.");
-  source = source.slice(0, uploadInvalidate) + `function fa() {
-  const { activeOrganization } = W(), client = at();
-  return () => client.invalidateQueries({ queryKey: [ie, { orgUuid: activeOrganization?.uuid }] });
+function ClaudexPrivacyPage() {
+  const { account, activeOrganization } = g();
+  const org = activeOrganization?.uuid;
+  const nativePrivacy = account?.claudex_native_privacy;
+  const privacy = nativePrivacy?.organization_uuid === org ? nativePrivacy : void 0;
+  const [status, setStatus] = i(null);
+  u(() => {
+    if (!privacy || !org) {
+      setStatus(null);
+      return;
+    }
+    let active = true;
+    void claudexPrivacyRequest(org, "status").then(
+      (data) => { if (active) setStatus(data); },
+      () => { if (active) setStatus(null); },
+    );
+    return () => { active = false; };
+  }, s(!!privacy, org));
+  const reporting = status?.reporting;
+  const showReporting = !!(reporting?.diagnostics || reporting?.feedback);
+  return o("div", "flex flex-col gap-md", s(
+    o("div", "flex flex-col gap-sm mb-md", s(
+      o("h2", "text-heading-semibold text-primary", a(F, { defaultMessage: "Privacy", id: "cXBJ7U" })),
+      o("p", "text-body text-secondary", a(F, {
+        defaultMessage: "Local sessions are stored on this computer. Your Claudex service stores cloud sessions and synced data. Model requests follow the data policies of the provider that receives them.",
+        id: "claudex.privacy.storage",
+      })),
+    )),
+    showReporting && org && a(ClaudexReporting, {
+      org,
+      status: reporting,
+      onUpdated: (nextReporting) => setStatus((prev) => ({ ...(prev ?? {}), reporting: nextReporting })),
+    }),
+    privacy && org && a(ClaudexPrivacyUploads, { org }),
+    privacy && org && status?.feedback !== false && a(ClaudexPrivacyFeedback, { org }),
+  ));
 }
-` + source.slice(afterUploadInvalidate);
-  replace(
-    "    m = b(() => a?.pages.flatMap((e) => e.files) ?? [], [a]),",
-    `    m = b(() => a?.pages.flatMap((page) => page.items.map((item) => ({
-      file_uuid: item.id, file_name: item.name, size_bytes: item.bytes, created_at: item.uploadedAt,
-      surface: item.surface, project: null, conversation_uuids: item.locations.map((location) => location.conversationId),
-      conversation_names: Object.fromEntries(item.locations.map((location) => [location.conversationId, location.title])),
-    }))) ?? [], [a]),`,
+`;
+
+export function isPrivacyControlsChunk(source) {
+  return (
+    typeof source === "string" &&
+    source.includes('"export-data-row"') &&
+    source.includes('"uploaded-files"') &&
+    source.includes('a(Ie,{})')
   );
-  replace(
-    '            "Deleting a file removes it from storage. Text already extracted into a chat isn’t removed. To fully remove it, delete the chat.",\n          id: "3JFHhB",',
-    '            "Only attachment copies on this computer are listed. Deleting a copy leaves any text already extracted into a conversation.",\n          id: "claudex.privacy.uploads.scope",',
-  );
-  replace(
-    "      (c || N.length > 0 || d) &&",
-    `      a?.pages.some((page) => page.skipped || page.truncated) &&
-        g("p", { role: "status", children: g(q, { defaultMessage: "Some attachment copies could not be listed.", id: "claudex.privacy.uploads.partial" }) }),
-      (c || N.length > 0 || d) &&`,
-  );
-  replace(
-    "        N.length === 0 &&\n        !d &&",
-    "        N.length === 0 &&\n        M.size === 0 &&\n        !d &&",
-  );
-  replace(
-    '            children: n.formatDate(e.created_at, {',
-    '            children: e.created_at == null ? "—" : n.formatDate(e.created_at, {',
-  );
-  replace(
-    "    return e.surface === \"project\"",
-    '    return e.surface === "code" ? g(k, { variant: "neutral", children: g(q, { defaultMessage: "Code", id: "h2vipu" }) }) : e.surface === "project"',
-  );
-  replace(
-    '                children: g(A, {\n                  className: "block truncate text-body text-secondary",\n                  title: e.name ?? void 0,\n                  render: g($e, {\n                    href:\n                      e.sessionId === null ? `/chat/${e.conversationUuid}` : `/code/${e.sessionId}`,\n                    webBehavior: "new-tab",\n                    desktopBehavior: "navigate",\n                    rel: "noopener noreferrer",\n                  }),',
-    '                children: g("span", { className: "block truncate text-body text-secondary", title: e.name ?? void 0,',
-  );
-  replace(
-    '    i = `${t}/public/artifacts/${e.published_artifact_uuid}`,',
-    '    i = e.url ?? `${t}/public/artifacts/${e.published_artifact_uuid}`,',
-  );
-  return source;
+}
+
+export function derivePrivacyControls(source) {
+  const anchor = 't(b,o("div","pb-xl max-md:pb-lg",a(Ie,{})))';
+  if (source.split(anchor).length !== 2) {
+    throw Error("Pinned privacy controls anchor did not match.");
+  }
+  const fnAnchor = "function ze(){";
+  if (source.split(fnAnchor).length !== 2) {
+    throw Error("Pinned privacy controls component anchor did not match.");
+  }
+  return source
+    .replace(fnAnchor, claudexPrivacyComponents + fnAnchor)
+    .replace(anchor, 't(b,o("div","pb-xl max-md:pb-lg",a(ClaudexPrivacyPage,{})))');
+}
+
+export function applyPrivacyControls(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const directory = fs.realpathSync(dirOrIndex);
+    const files = fs.readdirSync(directory).filter((name) => name.endsWith(".js"));
+    const matched = files.filter((name) =>
+      isPrivacyControlsChunk(fs.readFileSync(path.join(directory, name), "utf8")),
+    );
+    if (matched.length !== 1) {
+      throw Error(`Expected unique privacy-controls chunk, found ${matched.length}`);
+    }
+    const target = path.join(directory, matched[0]);
+    fs.writeFileSync(target, derivePrivacyControls(fs.readFileSync(target, "utf8")));
+    return { file: matched[0] };
+  }
+  const matched = [];
+  for (const [name, source] of dirOrIndex.entries()) {
+    if (isPrivacyControlsChunk(source)) matched.push(name);
+  }
+  if (matched.length !== 1) {
+    throw Error(`Expected unique privacy-controls chunk, found ${matched.length}`);
+  }
+  dirOrIndex.set(matched[0], derivePrivacyControls(dirOrIndex.get(matched[0])));
+  return { file: matched[0] };
 }

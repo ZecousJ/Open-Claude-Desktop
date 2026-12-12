@@ -59,7 +59,7 @@ async function list(
 }
 function originalSelectorPath(query: string) {
   const file =
-    ".restore/archive-extracted/claude-frontend-4.4212.0/dist/assets/v1/shared-m-2-DfdOu-fU.js";
+    "build/official-ui/ui/assets/v1/shared-18-Bt3NXvw5.js";
   const source = fs.readFileSync(file, "utf8");
   const ast = ts.createSourceFile(
     file,
@@ -68,17 +68,13 @@ function originalSelectorPath(query: string) {
     true,
     ts.ScriptKind.JS,
   );
-  const node = ast.statements.find(
-    (n: any) => ts.isFunctionDeclaration(n) && n.name?.text === "Fr",
+  const functions = ast.statements.filter(node =>
+    ts.isFunctionDeclaration(node) && ["RK", "LK"].includes(node.name?.text ?? ""),
   );
-  assert.ok(node);
-  const producer = vm.runInNewContext("(" + node.getText(ast) + ")", {
-    URLSearchParams,
-    X4: (v: string) => v.toLowerCase(),
-    fd: "projects",
-    uD: 1,
-    Yp: 1,
-  });
+  const producer = vm.runInNewContext(
+    functions.map(node => node.getText(ast)).join("\n") + "\nRK",
+    { URLSearchParams },
+  );
   return producer(organizationUuid(owner), owner, {
     limit: 30,
     offset: 0,
@@ -90,7 +86,7 @@ function originalSelectorPath(query: string) {
 }
 test("original selector searchQuery no-match request returns empty data/count", async () => {
   const path = originalSelectorPath("No matching synthetic project");
-  assert.match(path, /searchQuery=no\+matching\+synthetic\+project/);
+  assert.equal(new URL(path, "http://fixture.invalid").searchParams.get("searchQuery"), "No matching synthetic project");
   const data = await list(
     new URL(path, "http://fixture.invalid").search.slice(1),
   );

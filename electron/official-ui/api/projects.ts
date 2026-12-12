@@ -16,7 +16,9 @@ import type { Project } from "../../../shared/types";
 import { projectTemplateInput, sameProjectCreation } from "../../../shared/project-creation";
 import { projectKnowledgeCapacityCode } from "../../../shared/project-knowledge-errors";
 import { builtInAttachmentBytes } from "../../../shared/client-policy";
-import { ScopedMap } from "./scope";
+import { ScopedMap, inAdapterScope, newAdapterScope } from "./scope";
+import { flushState, readState, writeState } from "./state";
+import { z } from "zod";
 import { isOfficialUiProjectMetadataUpdate, isOfficialUiProjectCreation, isOfficialUiProjectDeletion, isOfficialUiProjectMemoryUpdate, officialUiProjectKnowledgeMutation, officialUiProjectTextRequestMaxBytes, officialUiProjectUploadMaxBytes, officialUiRequestLimit } from "../../../shared/official-ui-web";
 import { canDeleteOwnedChatProject, isEditablePrivateChatProject, ownedProjectCapabilities, type ProjectMetadataPatch } from "../../../shared/project-access";
 import {
@@ -50,6 +52,451 @@ import { convertOfficeDocument, OfficeRuntimeUnavailable } from "../../workspace
 
 const iso = (ms: number | undefined) => new Date(ms ?? 0).toISOString();
 const maxProjectInstructionsLength = 100_000;
+const PROJECT_TAGS_STATE_KEY = "project-tags";
+const PROJECT_TAGS_RPC_BASE =
+  "/claudeai-rpc/anthropic.claudeai_content.v1.ProjectTagsService/";
+const MAX_TAGS_PER_PROJECT = 20;
+const MAX_TAG_VALUE_LENGTH = 128;
+const TAG_KEY_RE = /^[a-z0-9][a-z0-9_.-]{0,63}$/i;
+
+export interface ProjectTagKey {
+  key_id: string;
+  name: string;
+  kind: "PROJECT_TAG_KEY_KIND_OPEN" | "PROJECT_TAG_KEY_KIND_LIST";
+  prompt_on_new_project: boolean;
+  archived: boolean;
+}
+
+export interface ProjectTagSlot {
+  key: ProjectTagKey;
+  value?: string;
+  updated_at?: string;
+}
+
+export interface ProjectContinuationRecord {
+  project_uuid: string;
+  conversation_uuid: string;
+  source_conversation_uuid?: string;
+  handoff_summary?: string;
+  cost_code?: string;
+  tags: Record<string, string>;
+  metadata: Record<string, string | number | boolean>;
+  continued_at: string;
+}
+
+interface StoredProjectExtras {
+  tags: Record<string, { value: string; updatedAt: string }>;
+  metadata: Record<string, string | number | boolean>;
+  continuations: ProjectContinuationRecord[];
+}
+
+interface ProjectTagsStoreState {
+  keys: Record<string, ProjectTagKey>;
+  projects: Record<string, StoredProjectExtras>;
+}
+
+const DEFAULT_COST_CODE_KEY: ProjectTagKey = {
+  key_id: "cost_code",
+  name: "Cost code",
+  kind: "PROJECT_TAG_KEY_KIND_OPEN",
+  prompt_on_new_project: false,
+  archived: false,
+};
+
+function defaultProjectTagsState(): ProjectTagsStoreState {
+  return {
+    keys: { cost_code: { ...DEFAULT_COST_CODE_KEY } },
+    projects: {},
+  };
+}
+
+function loadProjectTagsState(ctx: AdapterContext): ProjectTagsStoreState {
+  const owner = ctx.account()?.id;
+  if (!owner) return defaultProjectTagsState();
+  const scope = newAdapterScope(
+    owner,
+    ctx.stateDirectory?.(),
+    ctx.sessionIdentity?.(),
+  );
+  return inAdapterScope(scope, () => {
+    const raw = readState<Partial<ProjectTagsStoreState>>(
+      PROJECT_TAGS_STATE_KEY,
+      defaultProjectTagsState(),
+    );
+    const keys: Record<string, ProjectTagKey> = {
+      cost_code: { ...DEFAULT_COST_CODE_KEY },
+      ...(raw.keys && typeof raw.keys === "object" ? raw.keys : {}),
+    };
+    const projects: Record<string, StoredProjectExtras> =
+      raw.projects && typeof raw.projects === "object" ? { ...raw.projects } : {};
+    return { keys, projects };
+  });
+}
+
+function saveProjectTagsState(
+  ctx: AdapterContext,
+  state: ProjectTagsStoreState,
+) {
+  const owner = ctx.account()?.id;
+  if (!owner) return;
+  const scope = newAdapterScope(
+    owner,
+    ctx.stateDirectory?.(),
+    ctx.sessionIdentity?.(),
+  );
+  inAdapterScope(scope, () => {
+    writeState(PROJECT_TAGS_STATE_KEY, () => state);
+    flushState(PROJECT_TAGS_STATE_KEY);
+  });
+}
+
+function projectTagLimits() {
+  return {
+    max_tags_per_project: MAX_TAGS_PER_PROJECT,
+    max_value_length: MAX_TAG_VALUE_LENGTH,
+  };
+}
+
+function projectSlotsFor(
+  state: ProjectTagsStoreState,
+  projectId: string,
+): ProjectTagSlot[] {
+  const entry = state.projects[projectId];
+  const assigned = entry?.tags ?? {};
+  const keyIds = new Set<string>([
+    ...Object.keys(state.keys),
+    ...Object.keys(assigned),
+  ]);
+  const slots: ProjectTagSlot[] = [];
+  for (const keyId of keyIds) {
+    const key =
+      state.keys[keyId] ?? {
+        key_id: keyId,
+        name: keyId === "cost_code" ? "Cost code" : keyId,
+        kind: "PROJECT_TAG_KEY_KIND_OPEN" as const,
+        prompt_on_new_project: false,
+        archived: false,
+      };
+    const tag = assigned[keyId];
+    slots.push({
+      key,
+      ...(tag ? { value: tag.value, updated_at: tag.updatedAt } : {}),
+    });
+  }
+  return slots;
+}
+
+function projectExtrasSummary(ctx: AdapterContext, projectId: string) {
+  const state = loadProjectTagsState(ctx);
+  const entry = state.projects[projectId];
+  if (!entry) return undefined;
+  const tagMap: Record<string, string> = {};
+  for (const [k, v] of Object.entries(entry.tags ?? {})) {
+    if (typeof v?.value === "string") tagMap[k] = v.value;
+  }
+  const hasTags = Object.keys(tagMap).length > 0;
+  const hasMetadata = Object.keys(entry.metadata ?? {}).length > 0;
+  const hasContinuations = (entry.continuations?.length ?? 0) > 0;
+  if (!hasTags && !hasMetadata && !hasContinuations) return undefined;
+  return {
+    ...(hasTags ? { tags: tagMap } : {}),
+    ...(tagMap.cost_code !== undefined ? { cost_code: tagMap.cost_code } : {}),
+    ...(hasMetadata ? { metadata: entry.metadata } : {}),
+    ...(hasContinuations
+      ? { last_continuation: entry.continuations[entry.continuations.length - 1] }
+      : {}),
+  };
+}
+
+function applyProjectTagChanges(
+  state: ProjectTagsStoreState,
+  projectId: string,
+  changes: Array<{ keyId: string; value: string | null }>,
+): ProjectTagSlot[] {
+  const current: StoredProjectExtras = state.projects[projectId]
+    ? {
+        tags: { ...state.projects[projectId].tags },
+        metadata: { ...state.projects[projectId].metadata },
+        continuations: [...(state.projects[projectId].continuations ?? [])],
+      }
+    : { tags: {}, metadata: {}, continuations: [] };
+  const nowIso = new Date().toISOString();
+
+  for (const change of changes) {
+    if (!TAG_KEY_RE.test(change.keyId)) {
+      throw new RequestBodyError(400, "Choose a valid project tag key.");
+    }
+    if (change.value === null) {
+      delete current.tags[change.keyId];
+    } else {
+      const trimmed = change.value.trim();
+      if (!trimmed || trimmed.length > MAX_TAG_VALUE_LENGTH) {
+        throw new RequestBodyError(
+          400,
+          `Project tag values must be 1 to ${MAX_TAG_VALUE_LENGTH} characters.`,
+        );
+      }
+      if (
+        !Object.hasOwn(current.tags, change.keyId) &&
+        Object.keys(current.tags).length >= MAX_TAGS_PER_PROJECT
+      ) {
+        throw new RequestBodyError(
+          400,
+          `A project can have at most ${MAX_TAGS_PER_PROJECT} tags.`,
+        );
+      }
+      if (!state.keys[change.keyId]) {
+        state.keys[change.keyId] = {
+          key_id: change.keyId,
+          name: change.keyId === "cost_code" ? "Cost code" : change.keyId,
+          kind: "PROJECT_TAG_KEY_KIND_OPEN",
+          prompt_on_new_project: false,
+          archived: false,
+        };
+      }
+      current.tags[change.keyId] = { value: trimmed, updatedAt: nowIso };
+    }
+  }
+  state.projects[projectId] = current;
+  return projectSlotsFor(state, projectId);
+}
+
+const tagChangeSchema = z.object({
+  keyId: z.string().min(1).max(64).optional(),
+  key_id: z.string().min(1).max(64).optional(),
+  value: z.string().max(MAX_TAG_VALUE_LENGTH).nullable().optional(),
+  remove: z.boolean().optional(),
+  change: z
+    .union([
+      z.object({ case: z.literal("remove"), value: z.literal(true) }),
+      z.object({
+        case: z.literal("value"),
+        value: z.string().max(MAX_TAG_VALUE_LENGTH),
+      }),
+    ])
+    .optional(),
+});
+
+const continueProjectSchema = z.object({
+  conversation_uuid: z.string().min(1).max(128).optional(),
+  conversation_id: z.string().min(1).max(128).optional(),
+  source_conversation_uuid: z.string().min(1).max(128).optional(),
+  title: z.string().max(200).optional(),
+  handoff_summary: z.string().max(4000).optional(),
+  create_new: z.boolean().optional(),
+  cost_code: z.string().max(MAX_TAG_VALUE_LENGTH).nullable().optional(),
+  tags: z.record(z.string(), z.string().max(MAX_TAG_VALUE_LENGTH).nullable()).optional(),
+  metadata: z
+    .record(
+      z.string(),
+      z.union([z.string().max(500), z.number().finite(), z.boolean(), z.null()]),
+    )
+    .optional(),
+});
+
+/**
+ * Connect RPC route for official 18.35363.2 `ProjectTagsService`:
+ * - `GetProjectTags`
+ * - `ListProjectTagKeys`
+ * - `SearchProjectTagValues`
+ * - `UpdateProjectTags`
+ */
+export async function projectTagsRpcRoute(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  p: string,
+  ctx: AdapterContext,
+): Promise<boolean> {
+  if (!p.startsWith(PROJECT_TAGS_RPC_BASE)) return false;
+  const rpcMethod = p.slice(PROJECT_TAGS_RPC_BASE.length);
+  if (
+    ![
+      "GetProjectTags",
+      "ListProjectTagKeys",
+      "SearchProjectTagValues",
+      "UpdateProjectTags",
+    ].includes(rpcMethod)
+  ) {
+    return false;
+  }
+  if ((req.method ?? "GET") !== "POST") {
+    return reply(res, { code: "unimplemented", message: "Use POST." }, 405);
+  }
+  const account = ctx.account();
+  const activation = ctx.sessionIdentity?.();
+  if (!account || ctx.isCurrent?.() === false) {
+    return reply(res, { code: "unauthenticated", message: "Sign in first." }, 401);
+  }
+  const expectedOrg = organizationUuid(account.id);
+  const headerOrg =
+    typeof req.headers["x-organization-uuid"] === "string"
+      ? req.headers["x-organization-uuid"]
+      : undefined;
+
+  let body: Record<string, unknown>;
+  try {
+    body = await readBoundedJson(req, 64 * 1024);
+  } catch (error) {
+    return reply(
+      res,
+      {
+        code: "invalid_argument",
+        message: error instanceof Error ? error.message : "Invalid JSON body.",
+      },
+      error instanceof RequestBodyError ? error.status : 400,
+    );
+  }
+  if (
+    ctx.isCurrent?.() === false ||
+    ctx.account()?.id !== account.id ||
+    ctx.sessionIdentity?.() !== activation
+  ) {
+    return reply(
+      res,
+      { code: "aborted", message: "The account changed during this request." },
+      409,
+    );
+  }
+
+  const bodyOrg =
+    (typeof body.organizationUuid === "string" && body.organizationUuid) ||
+    (typeof body.organization_uuid === "string" && body.organization_uuid) ||
+    headerOrg;
+  if (bodyOrg && bodyOrg !== expectedOrg) {
+    return reply(res, { code: "not_found", message: "Organization not found." }, 404);
+  }
+
+  const state = loadProjectTagsState(ctx);
+  if (rpcMethod === "ListProjectTagKeys") {
+    return reply(res, {
+      keys: Object.values(state.keys),
+      limits: projectTagLimits(),
+    });
+  }
+  if (rpcMethod === "SearchProjectTagValues") {
+    const keyId =
+      (typeof body.keyId === "string" && body.keyId) ||
+      (typeof body.key_id === "string" && body.key_id) ||
+      "";
+    const prefix =
+      typeof body.prefix === "string" ? body.prefix.toLowerCase() : "";
+    const pageSize = Math.min(
+      Math.max(
+        1,
+        Number(body.pageSize ?? body.page_size ?? 50) || 50,
+      ),
+      200,
+    );
+    const values = new Set<string>();
+    for (const project of Object.values(state.projects)) {
+      const assigned = project.tags?.[keyId]?.value;
+      if (assigned && (!prefix || assigned.toLowerCase().startsWith(prefix))) {
+        values.add(assigned);
+      }
+    }
+    const list = [...values]
+      .sort()
+      .slice(0, pageSize)
+      .map((value) => ({ value_id: value, value }));
+    return reply(res, { values: list, next_page_token: "", nextPageToken: "" });
+  }
+
+  const projectId =
+    (typeof body.projectUuid === "string" && body.projectUuid) ||
+    (typeof body.project_uuid === "string" && body.project_uuid) ||
+    (typeof body.projectId === "string" && body.projectId) ||
+    (typeof body.project_id === "string" && body.project_id) ||
+    "";
+  if (!projectId) {
+    return reply(
+      res,
+      { code: "invalid_argument", message: "Project identifier is required." },
+      400,
+    );
+  }
+  const allProjects = ((await ctx.snapshot()).projects ?? []).filter(
+    (x) => (x.kind ?? "chat") === "chat",
+  );
+  const project = allProjects.find((x) => x.id === projectId);
+  if (!project) {
+    return reply(res, { code: "not_found", message: "Project not found." }, 404);
+  }
+
+  if (rpcMethod === "GetProjectTags") {
+    return reply(res, {
+      slots: projectSlotsFor(state, projectId),
+      can_edit: !ctx.readOnly && isEditablePrivateChatProject(project),
+      canEdit: !ctx.readOnly && isEditablePrivateChatProject(project),
+      limits: projectTagLimits(),
+    });
+  }
+
+  // UpdateProjectTags
+  if (ctx.readOnly || !isEditablePrivateChatProject(project)) {
+    return reply(
+      res,
+      {
+        code: "permission_denied",
+        message: "Project tags cannot be edited on this host.",
+      },
+      ctx.readOnly ? 501 : 403,
+    );
+  }
+  const rawChanges = Array.isArray(body.changes) ? body.changes : [];
+  if (rawChanges.length > MAX_TAGS_PER_PROJECT * 2) {
+    return reply(
+      res,
+      { code: "invalid_argument", message: "Too many project tag changes." },
+      400,
+    );
+  }
+  const normalizedChanges: Array<{ keyId: string; value: string | null }> = [];
+  for (const item of rawChanges) {
+    const parsed = tagChangeSchema.safeParse(item);
+    if (!parsed.success) {
+      return reply(
+        res,
+        { code: "invalid_argument", message: "Invalid project tag change." },
+        400,
+      );
+    }
+    const keyId = parsed.data.keyId ?? parsed.data.key_id ?? "";
+    if (!keyId) {
+      return reply(
+        res,
+        { code: "invalid_argument", message: "Tag key_id is required." },
+        400,
+      );
+    }
+    if (parsed.data.change?.case === "remove" || parsed.data.remove === true || parsed.data.value === null) {
+      normalizedChanges.push({ keyId, value: null });
+    } else if (parsed.data.change?.case === "value") {
+      normalizedChanges.push({ keyId, value: parsed.data.change.value });
+    } else if (typeof parsed.data.value === "string") {
+      normalizedChanges.push({ keyId, value: parsed.data.value });
+    } else {
+      return reply(
+        res,
+        { code: "invalid_argument", message: "Choose a tag value or remove flag." },
+        400,
+      );
+    }
+  }
+  try {
+    const slots = applyProjectTagChanges(state, projectId, normalizedChanges);
+    saveProjectTagsState(ctx, state);
+    return reply(res, { slots, limits: projectTagLimits() });
+  } catch (error) {
+    return reply(
+      res,
+      {
+        code: "invalid_argument",
+        message: error instanceof Error ? error.message : "Invalid project tag update.",
+      },
+      error instanceof RequestBodyError ? error.status : 400,
+    );
+  }
+}
 const nativeProjectOperations = {
   createChat: true,
   deleteProject: true,
@@ -417,6 +864,15 @@ export async function multipartKnowledgeFile(
   };
 }
 
+export function projectKnowledgeStats(bytes: number, limit: number) {
+  return {
+    use_project_knowledge_search: false,
+    knowledge_size: bytes,
+    max_knowledge_size: limit,
+    percentage_used: limit ? Math.min(100, Math.ceil((bytes / limit) * 100)) : 0,
+  };
+}
+
 export async function projectsRoute(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -492,6 +948,9 @@ async function projectRoute(
   expectedKnowledge?: ProjectFileExpectation,
 ): Promise<boolean> {
   const method = req.method ?? "GET";
+  if (p.startsWith(PROJECT_TAGS_RPC_BASE)) {
+    return projectTagsRpcRoute(req, res, p, ctx);
+  }
   const m =
     /^\/api\/organizations\/([^/]+)\/(projects_v2|projects)(?:\/([^/]+))?(?:\/(.+))?$/.exec(
       p,
@@ -527,9 +986,11 @@ async function projectRoute(
     isOfficialUiProjectDeletion(method, p) ? ctx.deleteProject : undefined;
   const updateMemory = !url.search && isOfficialUiProjectMemoryUpdate(method, p);
   const originalDelete = method === "DELETE" && collection === "projects" && !!projectId && !rest && !url.search;
+  const continueRequest = method === "POST" && !!projectId && rest === "continue" && !url.search;
   const knowledgeMutation = ctx.allowProjectKnowledgeChanges && !url.search && officialUiProjectKnowledgeMutation(method, p);
   if (ctx.readOnly && method !== "GET" && !updateMetadata && !createProject && !deleteProject && !knowledgeMutation &&
-      !(updateMemory && ctx.authorizeProjectMemoryUpdate))
+      !(updateMemory && ctx.authorizeProjectMemoryUpdate) &&
+      !(continueRequest && ctx.allowConversationProjectMove))
     return reply(
       res,
       {
@@ -562,8 +1023,11 @@ async function projectRoute(
     editKnowledge: ctx.allowProjectKnowledgeChanges === true,
     editInstructions: !!ctx.updateProjectMetadata && isEditablePrivateChatProject(project),
   } : undefined);
-  const visibleProjectRow = (project: Project, details?: ProjectKnowledge) =>
-    projectRow(project, owner, details, access(project));
+  const visibleProjectRow = (project: Project, details?: ProjectKnowledge) => ({
+    ...projectRow(project, owner, details, access(project)),
+    ...(projectExtrasSummary(ctx, project.id) ?? {}),
+    claudex_local_cowork: !!ctx.isCloudProject && !ctx.isCloudProject(project.id) && isEditablePrivateChatProject(project),
+  });
   const projects = async (fresh = false) =>
     ((await ctx.snapshot(fresh)).projects ?? []).filter(
       (x) => (x.kind ?? "chat") === "chat",
@@ -868,6 +1332,11 @@ async function projectRoute(
         currentDoc();
         throw new ProjectPreviewError(503, "Project deletion could not be confirmed. Check the project list before retrying.");
       }
+      const tagState = loadProjectTagsState(ctx);
+      if (tagState.projects[projectId]) {
+        delete tagState.projects[projectId];
+        saveProjectTagsState(ctx, tagState);
+      }
       await ctx.snapshot(true).catch(() => undefined);
       currentDoc();
       return empty(res);
@@ -910,6 +1379,66 @@ async function projectRoute(
       const { capabilities: _c, creationReceipt: _r, ...saved } = next;
       await ctx.call("saveProject", saved);
       current();
+      const hasExtrasPatch =
+        Object.hasOwn(body, "cost_code") ||
+        Object.hasOwn(body, "tags") ||
+        Object.hasOwn(body, "metadata");
+      if (hasExtrasPatch) {
+        const tagState = loadProjectTagsState(ctx);
+        const changes: Array<{ keyId: string; value: string | null }> = [];
+        if (Object.hasOwn(body, "cost_code")) {
+          if (body.cost_code !== null && typeof body.cost_code !== "string") {
+            throw new RequestBodyError(400, "Cost code must be a string or null.");
+          }
+          changes.push({
+            keyId: "cost_code",
+            value: body.cost_code as string | null,
+          });
+        }
+        if (Object.hasOwn(body, "tags")) {
+          if (!body.tags || typeof body.tags !== "object" || Array.isArray(body.tags)) {
+            throw new RequestBodyError(400, "Project tags must be an object map.");
+          }
+          for (const [k, v] of Object.entries(body.tags as Record<string, unknown>)) {
+            if (v !== null && typeof v !== "string") {
+              throw new RequestBodyError(400, "Project tag values must be strings or null.");
+            }
+            changes.push({ keyId: k, value: v as string | null });
+          }
+        }
+        if (changes.length > 0) {
+          applyProjectTagChanges(tagState, projectId, changes);
+        }
+        if (Object.hasOwn(body, "metadata")) {
+          if (!body.metadata || typeof body.metadata !== "object" || Array.isArray(body.metadata)) {
+            throw new RequestBodyError(400, "Project metadata must be an object.");
+          }
+          const entry = tagState.projects[projectId] ?? {
+            tags: {},
+            metadata: {},
+            continuations: [],
+          };
+          const nextMeta = { ...entry.metadata };
+          for (const [k, v] of Object.entries(body.metadata as Record<string, unknown>)) {
+            if (!TAG_KEY_RE.test(k)) {
+              throw new RequestBodyError(400, "Choose valid project metadata keys.");
+            }
+            if (v === null) {
+              delete nextMeta[k];
+            } else if (
+              typeof v === "string" ||
+              (typeof v === "number" && Number.isFinite(v)) ||
+              typeof v === "boolean"
+            ) {
+              nextMeta[k] = typeof v === "string" ? v.slice(0, 500) : v;
+            } else {
+              throw new RequestBodyError(400, "Choose primitive project metadata values.");
+            }
+          }
+          tagState.projects[projectId] = { ...entry, metadata: nextMeta };
+        }
+        saveProjectTagsState(ctx, tagState);
+      }
       await ctx.snapshot(true);
       current();
       const details = await knowledge(projectId).catch(() => undefined);
@@ -1249,12 +1778,7 @@ async function projectRoute(
   // Knowledge size and search (the project view's capacity bar).
   if (rest === "kb/stats") {
     const k = await knowledge(projectId);
-    return reply(res, {
-      use_project_knowledge_search: false,
-      knowledge_size: k.bytes,
-      max_knowledge_size: k.limit,
-      percentage_used: k.limit ? Math.round((k.bytes / k.limit) * 100) : 0,
-    });
+    return reply(res, projectKnowledgeStats(k.bytes, k.limit));
   }
   // Knowledge re-sync (shared-m-2 AV): Claudex knowledge is always current.
   if (rest === "sync")
@@ -1281,5 +1805,157 @@ async function projectRoute(
   }
   if (rest === "activity_v2")
     return reply(res, { data: [], pagination: { has_more: false } });
+  // Projects continuous workflow: continue an existing conversation in this project
+  // or spawn a linked continuation while preserving tags, cost_code, and metadata.
+  if (rest === "continue" && method === "POST") {
+    currentDoc();
+    if (!isEditablePrivateChatProject(project)) {
+      throw new ProjectPreviewError(
+        403,
+        "You do not have permission to continue conversations in this project.",
+      );
+    }
+    const rawBody = await readProjectJson(req, ctx);
+    currentDoc();
+    const parsed = continueProjectSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new RequestBodyError(
+        400,
+        "Choose a valid project continuation request.",
+      );
+    }
+    const input = parsed.data;
+    const targetConvId = input.conversation_uuid ?? input.conversation_id;
+    let conversation = targetConvId
+      ? await ctx.loadConversation(targetConvId)
+      : undefined;
+    currentDoc();
+
+    if (targetConvId && !input.create_new) {
+      if (!conversation || conversation.incognito) {
+        return reply(
+          res,
+          { error: { type: "not_found_error", message: "Conversation not found." } },
+          404,
+        );
+      }
+      if (conversation.projectId !== projectId) {
+        try {
+          await ctx.call("moveConversationToProject", conversation.id, projectId);
+        } catch {
+          await ctx.call("saveConversation", { ...conversation, projectId });
+        }
+        currentDoc();
+        conversation =
+          (await ctx.loadConversation(conversation.id)) ?? {
+            ...conversation,
+            projectId,
+          };
+      }
+    } else {
+      const nextTitle = input.title?.trim() || `${project.name} continuation`;
+      if (ctx.createEmptyChat) {
+        const settings = ctx.settings();
+        const provider =
+          settings.providers?.find((p) => p.id === settings.activeProviderId) ??
+          settings.providers?.[0];
+        const model = provider?.model ?? provider?.models?.[0] ?? "";
+        if (provider && model) {
+          conversation = await ctx.createEmptyChat({
+            id: randomUUID(),
+            title: nextTitle,
+            model,
+            provider,
+            memoryDisabled: false,
+            projectId,
+          });
+        } else {
+          conversation = (await ctx.call("createConversation", {
+            mode: "chat",
+            title: nextTitle,
+            projectId,
+          })) as typeof conversation;
+        }
+      } else {
+        conversation = (await ctx.call("createConversation", {
+          mode: "chat",
+          title: nextTitle,
+          projectId,
+        })) as typeof conversation;
+      }
+      currentDoc();
+    }
+    if (!conversation) {
+      throw new ProjectPreviewError(
+        503,
+        "The project continuation conversation could not be created.",
+      );
+    }
+
+    const tagState = loadProjectTagsState(ctx);
+    const tagChanges: Array<{ keyId: string; value: string | null }> = [];
+    if (input.cost_code !== undefined) {
+      tagChanges.push({ keyId: "cost_code", value: input.cost_code });
+    }
+    if (input.tags) {
+      for (const [k, v] of Object.entries(input.tags)) {
+        tagChanges.push({ keyId: k, value: v });
+      }
+    }
+    if (tagChanges.length > 0) {
+      applyProjectTagChanges(tagState, projectId, tagChanges);
+    }
+    const existingExtras: StoredProjectExtras = tagState.projects[projectId] ?? {
+      tags: {},
+      metadata: {},
+      continuations: [],
+    };
+    const mergedMetadata: Record<string, string | number | boolean> = {
+      ...existingExtras.metadata,
+    };
+    if (input.metadata) {
+      for (const [k, v] of Object.entries(input.metadata)) {
+        if (!TAG_KEY_RE.test(k)) {
+          throw new RequestBodyError(400, "Choose valid project metadata keys.");
+        }
+        if (v === null) delete mergedMetadata[k];
+        else mergedMetadata[k] = v;
+      }
+    }
+    const flatTags: Record<string, string> = {};
+    for (const [k, v] of Object.entries(existingExtras.tags)) {
+      flatTags[k] = v.value;
+    }
+    const record: ProjectContinuationRecord = {
+      project_uuid: projectId,
+      conversation_uuid: conversation.id,
+      ...(input.source_conversation_uuid
+        ? { source_conversation_uuid: input.source_conversation_uuid }
+        : targetConvId && input.create_new
+          ? { source_conversation_uuid: targetConvId }
+          : {}),
+      ...(input.handoff_summary
+        ? { handoff_summary: input.handoff_summary }
+        : {}),
+      ...(flatTags.cost_code !== undefined
+        ? { cost_code: flatTags.cost_code }
+        : {}),
+      tags: flatTags,
+      metadata: mergedMetadata,
+      continued_at: new Date().toISOString(),
+    };
+    const nextContinuations = [...existingExtras.continuations, record].slice(-50);
+    tagState.projects[projectId] = {
+      tags: existingExtras.tags,
+      metadata: mergedMetadata,
+      continuations: nextContinuations,
+    };
+    saveProjectTagsState(ctx, tagState);
+    return reply(res, {
+      project: visibleProjectRow(project),
+      conversation: conversationRow(conversation, ctx),
+      continuation: record,
+    });
+  }
   return false;
 }

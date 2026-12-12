@@ -54,6 +54,30 @@ test("native Code and Cowork keep the offered knowledge choice in the opening an
   }
 });
 
+test("cached managed knowledge choices do not block a first turn while the knowledge service is unavailable", async () => {
+  const service = "https://service.test";
+  const id = connectorUuid(HIWONDER_KNOWLEDGE_SERVER);
+  const input = {
+    remoteMcpServers: [{ uuid: id, url: `${service}/v1/claudex/knowledge/${HUANER_TECH}/mcp` }],
+    enabledMcpTools: { [id + ":rag_search"]: true },
+  };
+  const discovery = async () => ({ servers: [] });
+  const offer = {
+    baseUrl: service,
+    bases: [{ id: HUANER_TECH, name: "Hiwonder Knowledge", available: false }],
+  };
+  for (const response of [offer, undefined]) {
+    const ctx = {
+      settings: () => ({ mcpServers: {} }),
+      knowledgeOffer: async () => response,
+    } as never;
+    assert.deepEqual(await initialSessionConnectors(ctx, discovery, input), {
+      connectorOverrides: {},
+      connectorToolOverrides: {},
+    });
+  }
+});
+
 test("a clean Code homepage can start with disabled built-in tool preferences before MCP discovery", async () => {
   const ctx = { settings: () => ({ mcpServers: {} }) };
   const call = async () => { throw Error("MCP discovery is not running"); };

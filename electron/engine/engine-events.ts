@@ -14,6 +14,7 @@ import {
   recordTurnUsage,
 } from "../../shared/activity";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -109,7 +110,7 @@ export function notification(this: Engine, msg: any) {
   }
   const id = this.routes.get(params?.threadId);
   if (!id) {
-    const parent = typeof params?.threadId === "string" ? this.parentForAgent(params.threadId) : undefined;
+    const parent = typeof params?.threadId === "string" ? this.parentForAgent?.(params.threadId) : undefined;
     const owner = parent && codeAgentOwner(parent, params.threadId);
     if (parent && owner && recordCodeAgentEvent(owner, params.threadId, method, params))
       this.changed(parent);
@@ -117,12 +118,12 @@ export function notification(this: Engine, msg: any) {
       method === "thread/tokenUsage/updated" &&
       typeof params?.threadId === "string"
     )
-      this.applyChildUsage(
+      this.applyChildUsage?.(
         params.threadId,
         params.tokenUsage?.total?.totalTokens,
       );
     if (method === "turn/completed" && typeof params?.threadId === "string") {
-      const parent = this.parentForAgent(params.threadId);
+      const parent = this.parentForAgent?.(params.threadId);
       const status = params.turn?.status === "completed" ? "completed" :
         params.turn?.status === "interrupted" ? "interrupted" :
         params.turn?.status === "failed" ? "errored" : undefined;
@@ -166,6 +167,8 @@ export function notification(this: Engine, msg: any) {
   const wasRunning = turn.status === "inProgress";
   const completedExactTurn = method === "turn/completed" && params.turn?.id === turn.id;
   const wasRetrying = turn.streamRetry;
+  const firstReplyText = method === "item/agentMessage/delta" && !!params.delta &&
+    !turn.items.find(item => item.id === params.itemId)?.text;
   if (!this.applyTurnEvent(conversation, turn, method, params)) return;
   if (method === "turn/completed") {
     void this.capabilityTips.afterTurn(conversation, turn);
@@ -205,7 +208,7 @@ export function notification(this: Engine, msg: any) {
     : undefined;
   this.changed(
     conversation,
-    method === "turn/completed" ||
+    firstReplyText || method === "turn/completed" ||
       (conversation.mode === "code" && wasRetrying !== turn.streamRetry),
     settledCodeTurnId,
   );
@@ -394,8 +397,19 @@ export function applyTurnEvent(
     case "turn/completed":
       if (params.turn.status === "interrupted" && turn.id === params.turn.id) {
         const partial = retryPartial.get(turn);
-        if (partial && !turn.items.some((item) => item.type === "agentMessage" && itemIsRunning(item) && item.text))
-          turn.items.push(...partial);
+        if (partial && !turn.items.some((item) => item.type === "agentMessage" && itemIsRunning(item) && item.text)) {
+          const partialIds = new Set(partial.map((item) => item.id));
+          turn.items = turn.items.filter(
+            (item) => !(partialIds.has(item.id) && item.type === "agentMessage" && !item.text),
+          );
+          const existingIds = new Set(turn.items.map((item) => item.id));
+          for (const item of partial) {
+            if (!existingIds.has(item.id)) {
+              existingIds.add(item.id);
+              turn.items.push(item);
+            }
+          }
+        }
       }
       if (turn.id === params.turn.id) retryPartial.delete(turn);
       if (turn.compactionUncertain) {
@@ -586,10 +600,25 @@ export function applyTurnEvent(
         const partial = turn.items.filter(
           (item) => item.type === "agentMessage" && itemIsRunning(item) && item.text,
         );
-        if (partial.length) retryPartial.set(turn, partial);
+        if (partial.length) {
+          retryPartial.set(turn, partial);
+          turn.messageRetryCount = (turn.messageRetryCount ?? 0) + 1;
+        }
         turn.items = turn.items.filter(
-          (item) => item.type !== "agentMessage" || !itemIsRunning(item),
+          (item) =>
+            !(
+              (item.type === "agentMessage" ||
+                item.type === "reasoning" ||
+                item.type === "webSearch") &&
+              itemIsRunning(item)
+            ),
         );
+        for (const item of turn.items) {
+          if (itemIsRunning(item)) {
+            item.status = "interrupted";
+            item.lifecycleStatus = "interrupted";
+          }
+        }
         const attempt = reconnectAttempt(params.error?.message);
         const cause = retryCause(
           [
@@ -686,6 +715,193 @@ export function applyItemEvent(
   return true;
 }
 
+const turnWorkspaceBaselines = new WeakMap<
+  Turn,
+  ReadonlyMap<string, { mtimeMs: number; size: number }>
+>();
+
+const skippedBaselineFolders = new Set([
+  "node_modules",
+  "__pycache__",
+  "venv",
+  ".venv",
+  "dist",
+  "build",
+]);
+
+export function recordTurnWorkspaceBaseline(
+  turn: Turn,
+  cwd: string | undefined,
+  defaultWorkspace?: string,
+) {
+  if (!cwd) return;
+  const skipPaths =
+    defaultWorkspace && path.resolve(cwd) === path.resolve(defaultWorkspace)
+      ? new Set([path.resolve(defaultWorkspace, "sessions")])
+      : undefined;
+  const snapshot = new Map<string, { mtimeMs: number; size: number }>();
+  let visited = 0;
+  const walk = (dir: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (++visited > 5000) return;
+      if (entry.name.startsWith(".")) continue;
+      const filename = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (
+          depth < 4 &&
+          !skippedBaselineFolders.has(entry.name) &&
+          !skipPaths?.has(path.resolve(filename))
+        )
+          walk(filename, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const stat = fs.statSync(filename);
+          snapshot.set(path.resolve(filename), {
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+          });
+        } catch {
+          // Ignore transient files removed during baseline scan.
+        }
+      }
+    }
+  };
+  walk(cwd, 0);
+  turnWorkspaceBaselines.set(turn, snapshot);
+}
+
+const readOnlySimpleCommands = new Set([
+  "ls",
+  "pwd",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "stat",
+  "file",
+  "which",
+  "whereis",
+  "whoami",
+  "uname",
+  "date",
+  "echo",
+  "printf",
+  "rg",
+  "grep",
+  "egrep",
+  "fgrep",
+  "tree",
+  "du",
+  "df",
+  "env",
+  "printenv",
+  "id",
+  "true",
+  "false",
+  "test",
+]);
+
+const readOnlyGitSubcommands = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "ls-files",
+  "blame",
+  "grep",
+  "describe",
+]);
+
+function isReadOnlyShellCommand(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (/[><`]|(?:\$\()|\btee\b/.test(trimmed)) return false;
+  const segments = trimmed
+    .split(/\s*(?:\|\||&&|\||;|\n)\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!segments.length) return true;
+  for (const segment of segments) {
+    const tokens = segment.split(/\s+/).filter(Boolean);
+    let idx = 0;
+    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx++;
+    if (idx >= tokens.length) continue;
+    const cmd = path.posix.basename(tokens[idx].replaceAll("\\", "/"));
+    const rest = tokens.slice(idx + 1);
+    if (cmd === "git") {
+      let subIdx = 0;
+      while (subIdx < rest.length && rest[subIdx].startsWith("-")) {
+        if (rest[subIdx] === "-C" || rest[subIdx] === "-c" || rest[subIdx] === "--git-dir" || rest[subIdx] === "--work-tree")
+          subIdx += 2;
+        else subIdx += 1;
+      }
+      const sub = rest[subIdx];
+      if (!sub) return false;
+      if (readOnlyGitSubcommands.has(sub)) continue;
+      if (sub === "branch") {
+        const branchArgs = rest.slice(subIdx + 1);
+        if (
+          branchArgs.length === 0 ||
+          branchArgs.every((arg) =>
+            ["-a", "--all", "-r", "--remotes", "-l", "--list", "-v", "-vv", "--show-current", "--contains", "--merged", "--no-merged"].includes(arg),
+          )
+        )
+          continue;
+        return false;
+      }
+      if (sub === "remote") {
+        const remoteArgs = rest.slice(subIdx + 1);
+        if (remoteArgs.length === 0 || (remoteArgs.length === 1 && (remoteArgs[0] === "-v" || remoteArgs[0] === "--verbose")))
+          continue;
+        return false;
+      }
+      if (sub === "tag") {
+        const tagArgs = rest.slice(subIdx + 1);
+        if (tagArgs.length === 0 || (tagArgs[0] === "-l" || tagArgs[0] === "--list"))
+          continue;
+        return false;
+      }
+      return false;
+    }
+    if (cmd === "find") {
+      if (rest.some((arg) => ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"].includes(arg)))
+        return false;
+      continue;
+    }
+    if (readOnlySimpleCommands.has(cmd)) continue;
+    return false;
+  }
+  return true;
+}
+
+function itemMayWriteOutputFiles(item: Item): boolean {
+  if (item.type === "fileChange" || item.type === "mcpToolCall" || item.type === "dynamicToolCall")
+    return true;
+  if (item.type !== "commandExecution") return false;
+  const rawActions = (item as unknown as { commandActions?: unknown }).commandActions;
+  const actions = Array.isArray(rawActions)
+    ? (rawActions as Array<{ type?: string }>)
+    : undefined;
+  if (
+    actions &&
+    actions.length > 0 &&
+    actions.every((action) => action?.type === "read" || action?.type === "listFiles" || action?.type === "search") &&
+    (typeof item.command !== "string" || !/[><`]|(?:\$\()|\btee\b/.test(item.command))
+  ) {
+    return false;
+  }
+  if (typeof item.command === "string" && isReadOnlyShellCommand(item.command))
+    return false;
+  return true;
+}
+
 /**
  * Chat and Cowork hand over what a turn saved, also files a command wrote
  * (a spreadsheet made by a script): they get cards with Download at the
@@ -700,19 +916,61 @@ export function recordOutputFiles(
 ) {
   if (this.launcher) return;
   if (turn.items.some((item) => item.type === "outputFiles")) return;
+  const ranLocalAction = turn.items.some(itemMayWriteOutputFiles);
+  if (!ranLocalAction) return;
+  const since = turn.createdAt - 1000;
   const known = new Set(
     turn.items.flatMap((item) =>
       (item.generatedFiles ?? []).map((file) => path.resolve(file.path)),
     ),
   );
-  const cwd = conversation.cwd ?? path.join(this.spaceRoot, "workspace");
+  const baseline = turnWorkspaceBaselines.get(turn);
+  if (baseline) {
+    for (const [resolved, before] of baseline) {
+      try {
+        const current = fs.statSync(resolved);
+        if (current.mtimeMs === before.mtimeMs && current.size === before.size)
+          known.add(resolved);
+      } catch {
+        // Removed during turn; captureOutputFiles will skip missing files anyway.
+      }
+    }
+  }
+  for (const other of this.store?.conversations ?? []) {
+    if (other.id === conversation.id) continue;
+    for (const otherTurn of other.turns) {
+      for (const item of otherTurn.items) {
+        for (const file of item.generatedFiles ?? []) {
+          const otherCapturedAt = file.capturedAt ?? other.updatedAt ?? otherTurn.createdAt;
+          if (otherCapturedAt < since) continue;
+          const resolved = path.resolve(file.path);
+          try {
+            const stat = fs.statSync(resolved);
+            if (file.bytes !== undefined && stat.size !== file.bytes) continue;
+            if (stat.mtimeMs > otherCapturedAt + 50) continue;
+            if (turn.createdAt > otherCapturedAt && stat.mtimeMs >= turn.createdAt) continue;
+          } catch {
+            // If no longer stat-able, keep resolved in known.
+          }
+          known.add(resolved);
+        }
+      }
+    }
+  }
+  const defaultWorkspace = path.join(this.spaceRoot, "workspace");
+  const cwd = conversation.cwd ?? defaultWorkspace;
+  const skipPaths =
+    path.resolve(cwd) === path.resolve(defaultWorkspace)
+      ? new Set([path.resolve(defaultWorkspace, "sessions")])
+      : undefined;
   const files = captureOutputFiles(
     cwd,
-    turn.createdAt - 1000,
+    since,
     known,
     conversation.incognito ? undefined : this.blobs,
     `outputs-${turn.id}`,
     conversation.mode === "code" ? codeOutputTypes : undefined,
+    skipPaths,
   );
   if (files.length)
     turn.items.push({

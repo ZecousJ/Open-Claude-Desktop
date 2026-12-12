@@ -268,7 +268,9 @@ export async function restore(
     this.now,
   );
   try {
-    await session.refresh(current);
+    if (mode !== "startup" || !session.hasFreshAccessToken()) {
+      await session.refresh(current);
+    }
     const user = await session.authorized((token) => this.client.me(token), current);
     assertAccountOperationCurrent(current);
     if (remoteAccountId(this.baseUrl, user.id) !== record.accountId) {

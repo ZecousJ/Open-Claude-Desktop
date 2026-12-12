@@ -1,41 +1,51 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { bootstrapOutputSha256, verifiedBootstrapDefaults, verifyPackagedBootstrap } from "../scripts/official-ui-bootstrap-defaults.mjs";
+import { verifiedBootstrapDefaults, verifyPackagedBootstrap } from "../scripts/official-ui-bootstrap-defaults.mjs";
+import { resolveOfficial18Root } from "../scripts/official-ui-packaged-resources.mjs";
 
-const root = process.cwd();
-const archive = process.env.CLAUDEX_OFFICIAL_ARCHIVE ?? path.join(root, ".restore/handoff-source.tar.gz");
-const extracted = process.env.CLAUDEX_OFFICIAL_EXTRACTED ?? path.join(root, ".restore/archive-extracted");
-const original = path.join(extracted, "claude-frontend-4.4212.0/recovery/claudex-bootstrap-defaults.json");
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const official = resolveOfficial18Root();
+const defaults = fs.readFileSync("build/official-ui/data/bootstrap-defaults.json");
 
-test("private local captures are ignored and only pinned bootstrap bytes are accepted", (t) => {
+test("18.35363.2 reads only pinned bootstrap defaults, ignoring private local captures", (t) => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "claudex-bootstrap-trust-"));
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(temp, "recovery"));
-  fs.mkdirSync(path.join(temp, ".local"));
-  fs.copyFileSync(original, path.join(temp, "recovery/claudex-bootstrap-defaults.json"));
-  fs.writeFileSync(path.join(temp, ".local/bootstrap-ui.json"), JSON.stringify({ nested: { access_token: "synthetic-private-marker" } }));
-  const result = verifiedBootstrapDefaults(temp, archive);
-  assert.equal(sha(result), bootstrapOutputSha256);
-  assert.equal(result.includes(Buffer.from("synthetic-private-marker")), false);
-  fs.appendFileSync(path.join(temp, "recovery/claudex-bootstrap-defaults.json"), " ");
-  assert.throws(() => verifiedBootstrapDefaults(temp, archive), /checksum mismatch/);
+  const variable = "CLAUDEX_OFFICIAL_BOOTSTRAP_DEFAULTS";
+  const previous = process.env[variable];
+  t.after(() => {
+    if (previous === undefined) delete process.env[variable];
+    else process.env[variable] = previous;
+    fs.rmSync(temp, { recursive: true, force: true });
+  });
+  const local = path.join(temp, ".local/bootstrap-ui.json");
+  const cached = path.join(temp, "build/official-ui/data/bootstrap-defaults.json");
+  fs.mkdirSync(path.dirname(local));
+  fs.mkdirSync(path.dirname(cached), { recursive: true });
+  fs.writeFileSync(local, JSON.stringify({ nested: { access_token: "synthetic-private-marker" } }));
+  process.env[variable] = local;
+  const read = () => verifiedBootstrapDefaults(official, undefined, temp);
+  assert.throws(read, /could not be located/);
+  fs.writeFileSync(cached, defaults);
+  assert.deepEqual(read(), defaults);
+  fs.appendFileSync(cached, " ");
+  assert.throws(read, /could not be located/);
+
   const badArchive = path.join(temp, "wrong-archive.tar.gz");
   fs.writeFileSync(badArchive, "not the pinned archive");
-  assert.throws(() => verifiedBootstrapDefaults(temp, badArchive), /archive checksum mismatch/);
+  assert.throws(() => verifiedBootstrapDefaults(official, badArchive, temp), /archive checksum mismatch/);
+  const explicit = path.join(temp, "defaults.json");
+  fs.writeFileSync(explicit, defaults);
+  process.env[variable] = explicit;
+  assert.deepEqual(read(), defaults);
 });
 
 test("packaged bootstrap bytes must remain exact", (t) => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "claudex-bootstrap-package-"));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   fs.mkdirSync(path.join(temp, "data"));
-  const bytes = verifiedBootstrapDefaults(path.dirname(path.dirname(original)), archive);
   const file = path.join(temp, "data/bootstrap-defaults.json");
-  fs.writeFileSync(file, bytes);
+  fs.writeFileSync(file, defaults);
   assert.doesNotThrow(() => verifyPackagedBootstrap(temp));
   fs.appendFileSync(file, " ");
   assert.throws(() => verifyPackagedBootstrap(temp), /checksum mismatch/);

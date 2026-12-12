@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -103,16 +103,38 @@ function limitedFileReads() {
   };
 }
 
-const windows = process.platform === "win32";
-const mac = process.platform === "darwin";
-const pathSeparator = windows ? /[\\/]+/ : /\/+/;
 const networkPath = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 const devicePath = /^[\\/](?:global\?\?|dosdevices|device)[\\/]/i;
 const macDataPrefix = /^\/System\/Volumes\/Data(?=\/|$)/i;
-const localNamespace = (value: string) =>
-  mac ? value.replace(macDataPrefix, "") || "/" : value;
+
+function envRootForHome(
+  envValue: string | undefined,
+  home: string,
+  fallbackSegments: readonly string[],
+): string {
+  const trimmed = envValue?.trim();
+  if (trimmed && path.isAbsolute(trimmed)) {
+    const resolvedHome = path.resolve(home);
+    const resolvedEnv = path.resolve(trimmed);
+    const rel = path.relative(resolvedHome, resolvedEnv);
+    const insideHome =
+      rel === "" ||
+      (rel !== ".." &&
+        !rel.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(rel));
+    if (insideHome || resolvedHome === path.resolve(homedir())) {
+      return trimmed;
+    }
+  }
+  return path.join(home, ...fallbackSegments);
+}
 
 function localPathResolver(home: string) {
+  const windows = process.platform === "win32";
+  const mac = process.platform === "darwin";
+  const pathSeparator = windows ? /[\\/]+/ : /\/+/;
+  const localNamespace = (value: string) =>
+    mac ? value.replace(macDataPrefix, "") || "/" : value;
   const homeNamespace = localNamespace(path.resolve(home));
   const automount = mac ? /^\/(?:net|home)(?:\/|$)/i : /^\/net(?:\/|$)/i;
   const canRead = (value: string) => {
@@ -251,22 +273,50 @@ async function detectProjects(home: string, log: AdapterContext["log"]) {
       return undefined;
     }
   };
-  const applicationSupport = path.join(home, "Library", "Application Support");
+  const platform = process.platform;
+  const macApplicationSupport = path.join(home, "Library", "Application Support");
+  const vscodeRoots =
+    platform === "darwin"
+      ? [macApplicationSupport]
+      : platform === "win32"
+        ? [
+            envRootForHome(process.env.APPDATA, home, ["AppData", "Roaming"]),
+            macApplicationSupport,
+          ]
+        : [
+            envRootForHome(process.env.XDG_CONFIG_HOME, home, [".config"]),
+            macApplicationSupport,
+          ];
+  const zedRoots =
+    platform === "darwin"
+      ? [macApplicationSupport]
+      : platform === "win32"
+        ? [
+            envRootForHome(process.env.LOCALAPPDATA, home, [
+              "AppData",
+              "Local",
+            ]),
+            macApplicationSupport,
+          ]
+        : [
+            envRootForHome(process.env.XDG_DATA_HOME, home, [
+              ".local",
+              "share",
+            ]),
+            macApplicationSupport,
+          ];
   const readVscode = async ({
     source,
     directory,
     sharedDirectory,
   }: (typeof vscodeEditors)[number]) => {
-    for (const filename of [
+    const candidates = [
       path.join(home, sharedDirectory, "sharedStorage", "state.vscdb"),
-      path.join(
-        applicationSupport,
-        directory,
-        "User",
-        "globalStorage",
-        "state.vscdb",
+      ...vscodeRoots.map((root) =>
+        path.join(root, directory, "User", "globalStorage", "state.vscdb"),
       ),
-    ]) {
+    ];
+    for (const filename of candidates) {
       const row = await query(filename, (db) =>
         db
           .prepare(
@@ -292,26 +342,27 @@ async function detectProjects(home: string, log: AdapterContext["log"]) {
     return [];
   };
   const readZed = async () => {
-    const filename = path.join(
-      applicationSupport,
-      "Zed",
-      "db",
-      "0-stable",
-      "db.sqlite",
-    );
-    const rows = await query(filename, (db) =>
-      db
-        .prepare(
-          "SELECT paths FROM workspaces WHERE paths != '' ORDER BY timestamp DESC LIMIT ?",
-        )
-        .all(editorProjectLimit),
-    );
-    const folders = (rows ?? [])
-      .flatMap(({ paths }) =>
-        typeof paths === "string" ? paths.split("\n").filter(Boolean) : [],
-      )
-      .slice(0, editorProjectLimit);
-    return editorProjects(folders, "zed");
+    const zedDirectories = platform === "linux" ? ["zed", "Zed"] : ["Zed"];
+    for (const root of zedRoots) {
+      for (const dirName of zedDirectories) {
+        const filename = path.join(root, dirName, "db", "0-stable", "db.sqlite");
+        const rows = await query(filename, (db) =>
+          db
+            .prepare(
+              "SELECT paths FROM workspaces WHERE paths != '' ORDER BY timestamp DESC LIMIT ?",
+            )
+            .all(editorProjectLimit),
+        );
+        if (!rows) continue;
+        const folders = rows
+          .flatMap(({ paths }) =>
+            typeof paths === "string" ? paths.split("\n").filter(Boolean) : [],
+          )
+          .slice(0, editorProjectLimit);
+        return editorProjects(folders, "zed");
+      }
+    }
+    return [];
   };
   const scanHome = async () => {
     const folders = await Promise.all(

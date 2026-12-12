@@ -299,6 +299,10 @@ test("original Web send applies its owned MCP choices before dispatch and never 
   assert.deepEqual(f.sends[1]!.input, {
     newConversationId: newId, mode: "chat", providerId: "provider", model: "model",
     text: "Browser sends with the selected tool disabled.",
+    officialChatMessageIds: {
+      user: "33333333-3333-4333-8333-333333333333",
+      assistant: "44444444-4444-4444-8444-444444444444",
+    },
     attachments: [], connectorToolOverrides: { wiki: { search: false } },
   });
 });
@@ -366,11 +370,19 @@ test("original Chat first PerformAction commits only the explicitly selected kno
   assert.equal(await send(2n, false), "applied");
   assert.deepEqual(f.sends[0]?.input, {
     newConversationId: newId, mode: "chat", text: "查找教材", attachments: [], providerId: "provider", model: "model",
+    officialChatMessageIds: {
+      user: "33333333-3333-4333-8333-333333333333",
+      assistant: "44444444-4444-4444-8444-444444444444",
+    },
   });
   makeAvailable();
   assert.equal(await send(3n, true), "applied");
   assert.deepEqual(f.sends[1]?.input, {
     newConversationId: newId, mode: "chat", text: "查找教材", attachments: [], providerId: "provider", model: "model",
+    officialChatMessageIds: {
+      user: "33333333-3333-4333-8333-333333333333",
+      assistant: "44444444-4444-4444-8444-444444444444",
+    },
     connectorOverrides: { [knowledge]: true },
     connectorToolOverrides: { [knowledge]: { rag_search: true, rag_read: false } },
   });

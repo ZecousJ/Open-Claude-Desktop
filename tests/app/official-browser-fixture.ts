@@ -8,7 +8,7 @@ import { build } from "esbuild";
 
 export async function officialBrowserFixture(relay: string, options: { actions?: boolean } = {}) {
   const root = path.resolve("build/official-ui/ui");
-  const html = fs.readFileSync(path.join(root, "index.html"), "utf8").replace('src="/app.js"', 'src="/__official_test_entry.js"');
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8").replace(/src="\/assets\/v1\/index-[^"]+\.js"/, 'src="/__official_test_entry.js"');
   const bundle = await build({ bundle: true, write: false, format: "esm", platform: "browser", external: ["/assets/*"], stdin: {
     resolveDir: process.cwd(), loader: "js", contents: `
       import { WebTransport } from './shared/web-client/transport.ts';
@@ -56,7 +56,7 @@ export async function officialBrowserFixture(relay: string, options: { actions?:
         if (response.status >= 400) window.__officialTestFailures.push(call);
         return response;
       };
-      import('/assets/v1/index-BJJTYFi2.js').catch(error => { console.error('[official-test-entry]', error); });`,
+      import('/assets/v1/index-D4cbgaZ8.js').catch(error => { console.error('[official-test-entry]', error); });`,
   } });
   const mime: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".png": "image/png", ".webp": "image/webp", ".wasm": "application/wasm" };
   const server = http.createServer(async (req, res) => {

@@ -128,3 +128,107 @@ test("the account menu draws the icon font's glyphs, marks external links, and t
       else Reflect.deleteProperty(globalThis, name);
   }
 });
+
+test("the classic account menu shows Balance with skeleton loading, caches per owner, and opens recharge", async () => {
+  const { window, document } = parseHTML(
+    "<html><body><main></main></body></html>",
+  );
+  Object.assign(window, { innerHeight: 900 });
+  let resolveUsage!: (value: { balanceUsd: number }) => void;
+  let recharged = false;
+  (window as any).desktop = {
+    planUsage: () =>
+      new Promise<{ balanceUsd: number }>((resolve) => {
+        resolveUsage = resolve;
+      }),
+  };
+  const globals = {
+    window,
+    document,
+    requestAnimationFrame: (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 0),
+    cancelAnimationFrame: clearTimeout,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const saved = new Map(
+    Object.keys(globals).map((key) => [
+      key,
+      Object.getOwnPropertyDescriptor(globalThis, key),
+    ]),
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      value,
+    });
+  const root = createRoot(document.querySelector("main")!);
+  const renderFor = (accountId: string) =>
+    act(async () =>
+      root.render(
+        createElement(
+          AppContext.Provider,
+          {
+            value: {
+              accountId,
+              setShortcutsOpen() {},
+            } as unknown as AppController,
+          },
+          createElement(AccountMenu, {
+            name: "Fixture",
+            email: `${accountId}@example.invalid`,
+            mode: "chat",
+            onSettings() {},
+            onUsage() {},
+            onRecharge() {
+              recharged = true;
+            },
+            onChangelog() {},
+            onError(error: unknown) {
+              throw error;
+            },
+          }),
+        ),
+      ),
+    );
+  try {
+    await renderFor("acct-1");
+    const trigger = document.querySelector<HTMLButtonElement>(".profile")!;
+    await act(async () => {
+      trigger.click();
+    });
+    const loadingRow = document.querySelector<HTMLButtonElement>(
+      '[data-testid="user-menu-balance"]',
+    )!;
+    assert.ok(loadingRow);
+    assert.ok(loadingRow.querySelector(".profile-balance-skeleton"));
+    await act(async () => {
+      resolveUsage({ balanceUsd: 24.5 });
+      await new Promise((r) => setImmediate(r));
+    });
+    const readyRow = document.querySelector<HTMLButtonElement>(
+      '[data-testid="user-menu-balance"]',
+    )!;
+    assert.match(readyRow.textContent ?? "", /\$24\.50/);
+    await act(async () => {
+      readyRow.click();
+    });
+    assert.equal(recharged, true);
+
+    // Switching account clears previous owner's value and shows skeleton while loading.
+    await renderFor("acct-2");
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>(".profile")!.click();
+    });
+    const switchedRow = document.querySelector<HTMLButtonElement>(
+      '[data-testid="user-menu-balance"]',
+    )!;
+    assert.ok(switchedRow.querySelector(".profile-balance-skeleton"));
+    assert.doesNotMatch(switchedRow.textContent ?? "", /\$24\.50/);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [name, descriptor] of saved)
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+  }
+});

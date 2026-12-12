@@ -391,9 +391,11 @@ test("Code deletion preserves a session during dispatch, while work is staged, o
   let finishSend = () => {};
   const sendStarted = new Promise<void>((resolve) => { sending = resolve; });
   const sendFinished = new Promise<void>((resolve) => { finishSend = resolve; });
-  f.host.send = async () => {
+  const originalSend = f.host.send;
+  f.host.send = async (input, uuid, lease) => {
     sending();
     await sendFinished;
+    return originalSend(input, uuid, lease);
   };
   const sent = f.request("POST", path + "/events", {
     events: [{
@@ -1401,4 +1403,46 @@ test("a first worktree send checks the approved origin after checkout is assigne
       message: { role: "user", content: [{ type: "text", text: "hello" }] } } }],
   });
   assert.equal(result.status, 409);
+});
+
+test("remote follow-up returns 409 when a local new-task offer is pending or host.send does not record the turn", async () => {
+  const f = fixture();
+  const { value: { session } } = await f.create();
+  const conversation = f.host.conversations()[0];
+  const eventBody = (uuid: string, text: string) => ({
+    events: [{
+      payload: {
+        type: "user",
+        uuid,
+        session_id: session.id,
+        parent_tool_use_id: null,
+        message: { role: "user", content: [{ type: "text", text }] },
+      },
+    }],
+  });
+
+  // 1. Existing unresolved local codeNewTask blocks remote send with 409.
+  conversation.codeNewTask = {
+    id: "offer-1",
+    text: "Local pending task",
+    attachments: [],
+    providerId: provider.id,
+    model: provider.model,
+  };
+  const blocked = await f.request(
+    "POST",
+    `/v1/code/sessions/${session.id}/events`,
+    eventBody(crypto.randomUUID(), "Remote follow-up"),
+  );
+  assert.equal(blocked.status, 409);
+  delete conversation.codeNewTask;
+
+  // 2. Non-worktree session where host.send returns without recording entry.uuid must fail 409, not 200.
+  f.host.send = async () => structuredClone(conversation);
+  const dropped = await f.request(
+    "POST",
+    `/v1/code/sessions/${session.id}/events`,
+    eventBody(crypto.randomUUID(), "Swallowed message"),
+  );
+  assert.equal(dropped.status, 409);
 });

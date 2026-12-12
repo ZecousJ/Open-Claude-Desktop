@@ -1,5 +1,6 @@
 import {
   completionBlocks,
+  type CompletionBlock,
   type CompletionOutputContext,
 } from "./completion-content";
 import type { Turn } from "../../../shared/types";
@@ -21,21 +22,56 @@ export class RestCompletionTextStream {
   }[] = [];
   private readonly elicitations = new Map<string, string>();
   private started = false;
+  private messageRetryCount = 0;
   private bytes = 0;
-  constructor(
-    private readonly options: { deferTextForCitations?: boolean } = {},
-  ) {}
   private push(event: string, data: Record<string, unknown>) {
-    const entry = { event, data };
-    const size = Buffer.byteLength(JSON.stringify(entry));
+    this.pushAll([{ event, data }]);
+  }
+  private pushAll(entries: readonly CompletionEvent[]) {
+    let added = 0;
+    for (const entry of entries) {
+      const size = Buffer.byteLength(JSON.stringify(entry));
+      if (size > 200 * 1024) throw Error("Completion stream limit exceeded.");
+      added += size;
+    }
     if (
-      size > 200 * 1024 ||
-      this.bytes + size > 4 * 1024 * 1024 ||
-      this.events.length >= 4096
+      this.bytes + added > 4 * 1024 * 1024 ||
+      this.events.length + entries.length > 32768
     )
       throw Error("Completion stream limit exceeded.");
-    this.events.push(entry);
-    this.bytes += size;
+    this.events.push(...entries);
+    this.bytes += added;
+  }
+  private deltaEvents(
+    index: number,
+    type: unknown,
+    delta: string,
+  ): CompletionEvent[] {
+    const entries: CompletionEvent[] = [];
+    const thinking = type === "thinking";
+    const tool = type === "tool_use";
+    while (delta.length) {
+      let size = Math.min(delta.length, 4096);
+      const last = delta.charCodeAt(size - 1);
+      if (size < delta.length && last >= 0xd800 && last <= 0xdbff) size--;
+      entries.push({
+        event: "content_block_delta",
+        data: {
+          type: "content_block_delta",
+          index,
+          delta: thinking
+            ? { type: "thinking_delta", thinking: delta.slice(0, size) }
+            : tool
+              ? {
+                  type: "input_json_delta",
+                  partial_json: delta.slice(0, size),
+                }
+              : { type: "text_delta", text: delta.slice(0, size) },
+        },
+      });
+      delta = delta.slice(size);
+    }
+    return entries;
   }
   updateElicitations(
     offers: readonly {
@@ -66,6 +102,222 @@ export class RestCompletionTextStream {
       this.push("mcp_elicitation", offer);
       this.elicitations.set(offer.elicitation_id, offer.tool_use_id);
     }
+  }
+  private validatedText(block: CompletionBlock): string {
+    let next = block.text ?? "";
+    const tail = next.charCodeAt(next.length - 1);
+    if (tail >= 0xd800 && tail <= 0xdbff && !block.complete)
+      next = next.slice(0, -1);
+    for (let i = 0; i < next.length; i++) {
+      const code = next.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const low = next.charCodeAt(++i);
+        if (!(low >= 0xdc00 && low <= 0xdfff))
+          throw Error("Invalid UTF-16");
+      } else if (code >= 0xdc00 && code <= 0xdfff)
+        throw Error("Invalid UTF-16");
+    }
+    return next;
+  }
+  private isFinalizingCitations(
+    current: RestCompletionTextStream["blocks"][number],
+    block: CompletionBlock,
+    isLast: boolean,
+  ): boolean {
+    return (
+      current.textBlock &&
+      block.complete &&
+      isLast &&
+      current.key === block.key &&
+      block.start.type === "text" &&
+      block.start.text === "" &&
+      Array.isArray(block.start.citations) &&
+      block.start.citations.length > 0 &&
+      current.start === JSON.stringify({ ...block.start, citations: [] })
+    );
+  }
+  private isUpdatingOpenToolStart(
+    current: RestCompletionTextStream["blocks"][number],
+    block: CompletionBlock,
+    isLast: boolean,
+  ): boolean {
+    if (
+      !isLast ||
+      current.closed ||
+      current.key !== block.key ||
+      current.text !== "" ||
+      block.start.type !== "tool_use"
+    )
+      return false;
+    const prev = JSON.parse(current.start);
+    return (
+      prev.type === "tool_use" &&
+      prev.id === block.start.id &&
+      prev.name !== block.start.name
+    );
+  }
+  private revisedWebSearch(
+    current: RestCompletionTextStream["blocks"][number],
+    block: CompletionBlock,
+  ): boolean {
+    if (!block.webSearch || current.key !== block.key) return false;
+    const prev = JSON.parse(current.start);
+    if (prev.name !== block.start.name || prev.type !== block.start.type) return false;
+    return prev.type === "tool_use"
+      ? prev.id === block.start.id && current.text !== "" && current.text !== block.text
+      : prev.tool_use_id === block.start.tool_use_id && current.start !== JSON.stringify(block.start);
+  }
+  private retractAndReplayFrom(
+    content: readonly CompletionBlock[],
+    fromIndex: number,
+  ) {
+    const entries: CompletionEvent[] = [
+      {
+        event: "content_block_retract",
+        data: {
+          type: "content_block_retract",
+          from_index: fromIndex,
+        },
+      },
+    ];
+    const nextBlocks: RestCompletionTextStream["blocks"] = [];
+    for (let index = fromIndex; index < content.length; index++) {
+      const block = content[index];
+      if (index > fromIndex && !nextBlocks[nextBlocks.length - 1].closed)
+        throw Error("Previous content is unfinished");
+      const next = this.validatedText(block);
+      const summaries = block.summaries ?? [];
+      entries.push({
+        event: "content_block_start",
+        data: {
+          type: "content_block_start",
+          index,
+          content_block: block.start,
+        },
+      });
+      entries.push(...this.deltaEvents(index, block.start.type, next));
+      for (const summary of summaries) {
+        entries.push({
+          event: "content_block_delta",
+          data: {
+            type: "content_block_delta",
+            index,
+            delta: { type: "thinking_summary_delta", summary: { summary } },
+          },
+        });
+      }
+      if (block.complete) {
+        entries.push({
+          event: "content_block_stop",
+          data: {
+            type: "content_block_stop",
+            index,
+            ...(block.start.type === "tool_use"
+              ? { buffered_input: next }
+              : {}),
+          },
+        });
+        if (block.authRequired) {
+          entries.push({
+            event: "mcp_auth_required",
+            data: {
+              type: "mcp_auth_required",
+              server_id: block.authRequired.server_id,
+              tool_use_id: block.authRequired.tool_use_id,
+              error_code: block.authRequired.error_code,
+            },
+          });
+        }
+      }
+      nextBlocks.push({
+        key: block.key,
+        start: JSON.stringify(block.start),
+        text: next,
+        summaries: [...summaries],
+        closed: block.complete,
+        textBlock: block.start.type === "text",
+      });
+    }
+    this.pushAll(entries);
+    this.blocks.splice(fromIndex, this.blocks.length - fromIndex, ...nextBlocks);
+  }
+  private canReplayTail(
+    content: readonly CompletionBlock[],
+    afterIndex: number,
+  ): boolean {
+    for (let idx = afterIndex + 1; idx < this.blocks.length; idx++) {
+      const prev = this.blocks[idx];
+      const candidate = content[idx];
+      if (!candidate || candidate.key !== prev.key) return false;
+      if (this.revisedWebSearch(prev, candidate)) continue;
+      const shape = JSON.stringify(candidate.start);
+      const citationsOnly = this.isFinalizingCitations(prev, candidate, true);
+      const openTool = this.isUpdatingOpenToolStart(
+        prev,
+        candidate,
+        idx === this.blocks.length - 1,
+      );
+      if (!citationsOnly && !openTool && prev.start !== shape) return false;
+      const nextText = this.validatedText(candidate);
+      const summaries = candidate.summaries ?? [];
+      if (
+        !nextText.startsWith(prev.text) ||
+        summaries.length < prev.summaries.length ||
+        prev.summaries.some((v, i) => summaries[i] !== v) ||
+        (prev.closed &&
+          (nextText !== prev.text ||
+            summaries.length !== prev.summaries.length))
+      )
+        return false;
+    }
+    return true;
+  }
+  private tryReemitGatewayFallback(
+    turn: Turn,
+    content: readonly CompletionBlock[],
+    fromIndex: number,
+  ): boolean {
+    const fallbackKeys = new Set<string>();
+    for (const item of turn.items) {
+      if (item.gatewayFallback === true) {
+        fallbackKeys.add(item.id);
+        fallbackKeys.add(`${item.id}:use`);
+        fallbackKeys.add(`${item.id}:result`);
+      }
+    }
+    if (!fallbackKeys.size || !fallbackKeys.has(content[fromIndex].key))
+      return false;
+    let prevIdx = fromIndex;
+    let nextIdx = fromIndex;
+    while (prevIdx < this.blocks.length && nextIdx < content.length) {
+      const prev = this.blocks[prevIdx];
+      const candidate = content[nextIdx];
+      if (candidate.key === prev.key) {
+        const shape = JSON.stringify(candidate.start);
+        const citationsOnly = this.isFinalizingCitations(prev, candidate, true);
+        if (!citationsOnly && prev.start !== shape) return false;
+        const nextText = this.validatedText(candidate);
+        const summaries = candidate.summaries ?? [];
+        if (
+          !nextText.startsWith(prev.text) ||
+          summaries.length < prev.summaries.length ||
+          prev.summaries.some((v, i) => summaries[i] !== v) ||
+          (prev.closed &&
+            (nextText !== prev.text ||
+              summaries.length !== prev.summaries.length))
+        )
+          return false;
+        prevIdx++;
+        nextIdx++;
+      } else if (fallbackKeys.has(candidate.key) && candidate.complete) {
+        nextIdx++;
+      } else {
+        return false;
+      }
+    }
+    if (prevIdx !== this.blocks.length) return false;
+    this.retractAndReplayFrom(content, fromIndex);
+    return true;
   }
   fail(message: string, type = "completion_error") {
     if (this.done) return;
@@ -101,23 +353,25 @@ export class RestCompletionTextStream {
         this.fail("The completion snapshot is invalid.");
         return;
       }
-      const content = completionBlocks(
-        turn,
-        this.options.deferTextForCitations,
-        output,
-      );
+      const content = completionBlocks(turn, output);
       const last = this.blocks.at(-1);
-      if (
-        last?.textBlock &&
-        !last.closed &&
-        !turn.items.some((item) => item.id === last.key)
-      ) {
-        this.blocks.pop();
-        this.push("content_block_retract", {
-          type: "content_block_retract",
-          from_index: this.blocks.length,
-        });
+      const retryCount = turn.messageRetryCount ?? 0;
+      if (last && !last.closed) {
+        const item = turn.items.find(
+          (item) => item.id === last.key || `${item.id}:use` === last.key,
+        );
+        const replaced = retryCount > this.messageRetryCount &&
+          last.textBlock && item?.type === "agentMessage" &&
+          !content.find(block => block.key === last.key)?.text?.startsWith(last.text);
+        if (!item || replaced) {
+          this.blocks.pop();
+          this.push("content_block_retract", {
+            type: "content_block_retract",
+            from_index: this.blocks.length,
+          });
+        }
       }
+      this.messageRetryCount = retryCount;
       if (content.length < this.blocks.length)
         throw Error("Content was removed");
       if (!this.started) {
@@ -154,21 +408,35 @@ export class RestCompletionTextStream {
           };
           this.blocks.push(current);
         }
-        if (current.key !== block.key || current.start !== shape)
-          throw Error("Content identity changed");
-        let next = block.text ?? "";
-        const tail = next.charCodeAt(next.length - 1);
-        if (tail >= 0xd800 && tail <= 0xdbff && !block.complete)
-          next = next.slice(0, -1);
-        for (let i = 0; i < next.length; i++) {
-          const code = next.charCodeAt(i);
-          if (code >= 0xd800 && code <= 0xdbff) {
-            const low = next.charCodeAt(++i);
-            if (!(low >= 0xdc00 && low <= 0xdfff))
-              throw Error("Invalid UTF-16");
-          } else if (code >= 0xdc00 && code <= 0xdfff)
-            throw Error("Invalid UTF-16");
+        if (this.revisedWebSearch(current, block)) {
+          if (!this.canReplayTail(content, index))
+            throw Error("Content changed after delivery");
+          this.retractAndReplayFrom(content, index);
+          break;
         }
+        const finalizingCitations = this.isFinalizingCitations(
+          current,
+          block,
+          true,
+        );
+        const updatingOpenTool = this.isUpdatingOpenToolStart(
+          current,
+          block,
+          index === this.blocks.length - 1,
+        );
+        if (
+          !finalizingCitations &&
+          !updatingOpenTool &&
+          (current.key !== block.key || current.start !== shape)
+        ) {
+          if (
+            current.key !== block.key &&
+            this.tryReemitGatewayFallback(turn, content, index)
+          )
+            break;
+          throw Error("Content identity changed");
+        }
+        const next = this.validatedText(block);
         const summaries = block.summaries ?? [];
         if (
           !next.startsWith(current.text) ||
@@ -179,27 +447,92 @@ export class RestCompletionTextStream {
               summaries.length !== current.summaries.length))
         )
           throw Error("Content changed after delivery");
-        let delta = next.slice(current.text.length);
-        while (delta.length) {
-          let size = Math.min(delta.length, 4096);
-          const last = delta.charCodeAt(size - 1);
-          if (size < delta.length && last >= 0xd800 && last <= 0xdbff) size--;
-          const thinking = block.start.type === "thinking";
-          const tool = block.start.type === "tool_use";
-          this.push("content_block_delta", {
-            type: "content_block_delta",
-            index,
-            delta: thinking
-              ? { type: "thinking_delta", thinking: delta.slice(0, size) }
-              : tool
-                ? {
-                    type: "input_json_delta",
-                    partial_json: delta.slice(0, size),
-                  }
-                : { type: "text_delta", text: delta.slice(0, size) },
-          });
-          delta = delta.slice(size);
+        if (updatingOpenTool) {
+          const entries: CompletionEvent[] = [
+            {
+              event: "content_block_retract",
+              data: {
+                type: "content_block_retract",
+                from_index: index,
+              },
+            },
+            {
+              event: "content_block_start",
+              data: {
+                type: "content_block_start",
+                index,
+                content_block: block.start,
+              },
+            },
+            ...this.deltaEvents(index, block.start.type, next),
+          ];
+          if (block.complete) {
+            entries.push({
+              event: "content_block_stop",
+              data: {
+                type: "content_block_stop",
+                index,
+                buffered_input: next,
+              },
+            });
+            if (block.authRequired) {
+              entries.push({
+                event: "mcp_auth_required",
+                data: {
+                  type: "mcp_auth_required",
+                  server_id: block.authRequired.server_id,
+                  tool_use_id: block.authRequired.tool_use_id,
+                  error_code: block.authRequired.error_code,
+                },
+              });
+            }
+          }
+          this.pushAll(entries);
+          current.start = shape;
+          current.text = next;
+          current.closed = block.complete;
+          continue;
         }
+        if (finalizingCitations) {
+          if (index < this.blocks.length - 1) {
+            if (!this.canReplayTail(content, index))
+              throw Error("Content changed after delivery");
+            this.retractAndReplayFrom(content, index);
+            break;
+          }
+          this.pushAll([
+            {
+              event: "content_block_retract",
+              data: {
+                type: "content_block_retract",
+                from_index: index,
+              },
+            },
+            {
+              event: "content_block_start",
+              data: {
+                type: "content_block_start",
+                index,
+                content_block: block.start,
+              },
+            },
+            ...this.deltaEvents(index, block.start.type, next),
+            {
+              event: "content_block_stop",
+              data: {
+                type: "content_block_stop",
+                index,
+              },
+            },
+          ]);
+          current.start = shape;
+          current.text = next;
+          current.closed = true;
+          continue;
+        }
+        this.pushAll(
+          this.deltaEvents(index, block.start.type, next.slice(current.text.length)),
+        );
         for (const summary of summaries.slice(current.summaries.length))
           this.push("content_block_delta", {
             type: "content_block_delta",
@@ -288,6 +621,7 @@ export class RestCompletionTextStream {
       cursor: next,
       events,
       done: this.done && next === this.events.length,
+      ...(next < this.events.length ? { has_more: true } : {}),
     };
   }
 }

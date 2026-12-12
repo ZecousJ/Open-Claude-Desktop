@@ -25,7 +25,7 @@ export function SlidesEditor({
   readOnly,
   status,
   onError,
-}: Props) {
+}: Pick<Props, "content" | "onChange" | "readOnly" | "status" | "onError">) {
   const doc = parseBlankContent(content),
     root = doc.querySelector("[data-claudex-slides]") ?? doc.body,
     slides = [...root.querySelectorAll<HTMLElement>(":scope > section")];

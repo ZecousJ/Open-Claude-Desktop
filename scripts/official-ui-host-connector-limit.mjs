@@ -1,335 +1,503 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { hostAuthenticatedExpression } from "./official-ui-host-auth.mjs";
 
-export const hostConnectorLimitRevision = "claudex-custom-connector-lifecycle-v7";
-const file = "shared-m-2-DfdOu-fU.js";
-const wizard = "ce99eb202-OxP5cSN7.js";
-const refresh = "shared-m-8-CVxtIISM.js";
-const directoryBrowser = "shared-p-m-0-CY3OVG_x.js";
-const directorySchema = "c384c256e-CRkcl2Nm.js";
-const directoryWizard = "c68689876-B4vYgAsx.js";
-const directoryPage = "c6863c51c-CWe2wIES.js";
-const connectorDetail = "c08e79e85-B4RZM5DI.js";
-const toolPermissions = "c4ac4d9d6-BEQAxfRe.js";
+export const hostConnectorLimitRevision = "claudex-custom-connector-lifecycle-v8";
+
+const connectorSchema = "shared-3-BSvr9NdN.js";
+const directoryBrowser = "shared-18-Bt3NXvw5.js";
+const wizard = "ce99eb202-Dv3LJNhI.js";
+const refresh = "shared-35-pVyqMFDc.js";
+const directorySchema = "c384c256e-B7HeuaVR.js";
+const directoryWizard = "c68689876-Cxfsahfg.js";
+const directoryPage = "c6e2a37b3-DY0f4Q-G.js";
+const connectorDetail = "c08e79e85-D0_4yR7b.js";
+const toolPermissions = "c4ac4d9d6-BHiSV3GX.js";
+const defaultUseGetChunk = "shared-160-FX4Old8v.js";
+
 export const hostConnectorLimitOriginalHashes = {
-  [connectorDetail]: "12d9dd87c966d60796638f0a7cdf7c03ccfd56d00a42aa736cf9cdb3cb0cd278",
-  [toolPermissions]: "297533af646dec59a822b952844b910d2917e2fe0c743a5caf7433a8b271e799",
-  [directoryBrowser]: "d2516d18fe7a55d34c9d10af835560e8246361e8e7b3807176ae23b245624a95",
-  [directorySchema]: "60af68e397a9b671345d36edd19a7e2b0d06cb4967ef8db0310814dcfcfd5468",
-  [directoryWizard]: "e2f980f1aec9e10c537aeb0b55ef91e07139037586a95369f081a6e808b63033",
-  [directoryPage]: "4b54f299378829fe6b79d77e8c4a54c7d7394e69439f73907e6baac4880ceb4a",
-  [refresh]: "8ee946fc579607ba9c35aefa106cf387ce1652d1153cf1bfe2ca4b4f509dd557",
-  [wizard]: "97f17590bae6c93b955ae476799f1b1ab7097afb4f962dd60fece557ae14c7aa",
-  [file]: "4bff05fcf5c76e3ee12e6196f9fce0ed4409e7d560957af0cc48da3a09f29e50",
+  [connectorSchema]: "",
+  [connectorDetail]: "",
+  [toolPermissions]: "",
+  [directoryBrowser]: "",
+  [directorySchema]: "",
+  [directoryWizard]: "",
+  [directoryPage]: "",
+  [refresh]: "",
+  [wizard]: "",
 };
+
 export const hostConnectorLimitInputHashes = {
-  [connectorDetail]: "6cd1eda7fecfd2b10796c983b854c302905f3b29c0600acdceecf05cde6f1d75",
-  [toolPermissions]: "ea174cb6c559689ab10df2b3af10f1241e0ef199fc3589abf2b21bb516116e81",
-  [directoryBrowser]: hostConnectorLimitOriginalHashes[directoryBrowser],
-  [directorySchema]: hostConnectorLimitOriginalHashes[directorySchema],
-  [directoryWizard]: "f32af7622be78e43d49d3cfe0c125b3e848b185e5e14de1464099b707c2d4151",
-  [directoryPage]: "9a9d7b3d625585c029893b63470f06c1d2910c35f32ae43a4ad60eafa81ffdbe",
-  [refresh]: "892cddca690934d235e0335eded5f32b9e7267ee0ee56a34e553c2990b818bec",
-  [wizard]: "8b15c4b7aa73cab1f143d35e3a7b81f1246051cd1b2b717222eba3a8d0aad59e",
-  [file]: "d1f50c6cc5ac1229588928115f9a25d3424dbe586489c7b7f8560e797f0f491b",
+  [connectorSchema]: "",
+  [connectorDetail]: "",
+  [toolPermissions]: "",
+  [directoryBrowser]: "",
+  [directorySchema]: "",
+  [directoryWizard]: "",
+  [directoryPage]: "",
+  [refresh]: "",
+  [wizard]: "",
 };
+
 const hostAuthentication = hostAuthenticatedExpression.replace(/\be\b/g, "__claudexConnectorAccount");
-export const hostConnectorLimitRules = [{
-  file: directoryBrowser,
-  name: "decode-host-connector-description",
-  before: '      label: P_().nullable().optional(),\n      owner_account_uuid:',
-  after: '      label: P_().nullable().optional(),\n      description: P_().optional(),\n      owner_account_uuid:',
-}, {
-  file: connectorDetail,
-  name: "import-original-connector-detail-query",
-  before: '  Ib as ie,\n  Ii as ue,',
-  after: '  Dh as useManagedConnectorDetail,\n  Ib as ie,\n  Ii as ue,',
-}, {
-  file: connectorDetail,
-  name: "read-managed-connector-description",
-  before: '    { activeOrganization: ee } = pe(),\n    O = T("claudeai_mcp_servers_with_connection"),',
-  after: `    { activeOrganization: ee } = pe(),
-    managed = t.connector?.cai_flags?.includes("claudex_managed") === true,
-    { data: managedDetail } = useManagedConnectorDetail(ee?.uuid, t.connector?.uuid, { enabled: managed }),
-    description = managed ? managedDetail?.description : t.description,
-    O = T("claudeai_mcp_servers_with_connection"),`,
-}, {
-  file: connectorDetail,
-  name: "managed-connector-detail-display",
-  before: `    Dn = J1($, 466, t.description)
-      ? I1(
-          $,
-          466,
-          t.description &&
-            u(xt, {
-              markdown: t.description,
-              className: "text-body-regular text-secondary [&>div]:whitespace-normal",
-            }),
-          t.description,
-        )`,
-  after: `    Dn = J1($, 466, description)
-      ? I1(
-          $,
-          466,
-          description &&
-            u(xt, {
-              markdown: description,
-              className: "text-body-regular text-secondary [&>div]:whitespace-normal",
-            }),
-          description,
-        )`,
-}, {
-  file: connectorDetail,
-  name: "managed-connector-offline-state",
-  before: '  let Ot = J1($, 99, t.connector)',
-  after: `  if (managed && !t.isConnected) {
-    return a("div", {
-      className: "px-6 pb-6",
-      children: [
-        u("h2", { className: "text-heading-semibold text-primary", children: t.name }),
-        description && u(xt, { markdown: description, className: "text-body-regular text-secondary" }),
-        !t.connector.isConnecting && u(U, { defaultMessage: "Connection issue", id: "YuGYok" }),
-      ],
-    });
-  }
-  let Ot = J1($, 99, t.connector)`,
-}, {
-  file: connectorDetail,
-  name: "managed-connector-lifecycle",
-  before: '    k = J1($, 16, t) ? K1($, 16, t, !Ze(t) && !(t !== void 0 && Ge(t))) : $[17],',
-  after: '    k = J1($, 16, t) ? K1($, 16, t, !t?.cai_flags?.includes("claudex_managed") && !Ze(t) && !(t !== void 0 && Ge(t))) : $[17],',
-}, {
-  file: connectorDetail,
-  name: "managed-connector-disconnect",
-  before: '    Cn = J2($, 454, bn, Sn)\n      ? K2($, 454, bn, Sn, a("div", { className: "flex items-center gap-2", children: [bn, Sn] }))',
-  after: '    Cn = J2($, 454, managed ? null : bn, Sn)\n      ? K2($, 454, managed ? null : bn, Sn, a("div", { className: "flex items-center gap-2", children: [managed ? null : bn, Sn] }))',
-}, {
-  file: toolPermissions,
-  name: "managed-connector-permission-heading",
-  before: '    y = J2($, 10, p, v) ? K2($, 10, p, v, l(Zt, { id: p, lead: v })) : $[12],',
-  after: '    y = t.cai_flags?.includes("claudex_managed") ? l("div", { id: p }) : J2($, 10, p, v) ? K2($, 10, p, v, l(Zt, { id: p, lead: v })) : $[12],',
-}, {
-  file: toolPermissions,
-  name: "managed-connector-approval-history",
-  before: '    T = J1($, 44, t)\n      ? K1(',
-  after: '    T = t.cai_flags?.includes("claudex_managed") ? void 0 : J1($, 44, t)\n      ? K1(',
-}, {
-  file: toolPermissions,
-  name: "managed-connector-group-permissions",
-  before: '    ie = J5($, 36, A, w, ne, k, z, B)',
-  after: '    ie = c.cai_flags?.includes("claudex_managed") ? void 0 : J5($, 36, A, w, ne, k, z, B)',
-}, {
-  file: toolPermissions,
-  name: "managed-connector-tool-permissions",
-  before: '                        showPermissionControl: !0,',
-  after: '                        showPermissionControl: !c.cai_flags?.includes("claudex_managed"),',
-}, {
-  file: directorySchema,
-  name: "decode-approved-connector-template",
-  before: 'i(() =>\n  e({\n    verified_tier: d(["anthropic", "partner", "community"]).optional(),',
-  after: 'const claudexDirectoryLegacy = i(() =>\n  e({\n    verified_tier: d(["anthropic", "partner", "community"]).optional(),',
-}, {
-  file: directorySchema,
-  name: "retain-approved-connector-template",
-  before: '      verified_tier: z(d(["anthropic", "partner", "community"])).optional(),\n      taxonomy:',
-  after: '      verified_tier: z(d(["anthropic", "partner", "community"])).optional(),\n      legacy: claudexDirectoryLegacy.optional(),\n      taxonomy:',
-}, {
-  file: directoryPage,
-  name: "respect-approved-connector-sign-in-mode",
-  before: 'let t = e.thenInitOAuth || (me && e.audience === "self");',
-  after: 'let t = e.thenInitOAuth || (me && e.audience === "self" && e.params.mcp_directory_server_uuid === void 0);',
-}, {
-  file: directoryWizard,
-  name: "use-original-connector-template-form",
-  before: 'return e.gates.urlTemplate === !0 && L(e.server) ? e.server.urlTemplate : void 0;',
-  after: 'return (e.gates.urlTemplate === !0 || e.server.sourceFeed === "claudex") && L(e.server) ? e.server.urlTemplate : void 0;',
-}, {
-  file: directoryWizard,
-  name: "use-published-connector-setup-fields",
-  before: '    installSpecEnabled: b,',
-  after: '    installSpecEnabled: b && e.sourceFeed !== "claudex",',
-}, {
-  file: directoryBrowser,
-  name: "map-approved-template-to-original-install-form",
-  before: '      urlAnyHost: !0,\n    };',
-  after: '      urlAnyHost: !0,\n      ...(e.checks.review.by?.type === "your_admin" && { urlTemplate: fx(e.legacy, e.slug ?? "") }),\n    };',
-}, {
-  file: directoryBrowser,
-  name: "approved-connector-directory-origin",
-  before: 'return i2({ appEnv: "production", isPubSec: !1 }) ?? window.location.origin;',
-  after: 'return window.location.origin;',
-}, {
-  file: directoryBrowser,
-  name: "approved-connector-directory-endpoint-options",
-  before: '    c = t.review.state !== "done";',
-  after: '    c = t.review.state !== "done" && e.source_feed !== "claudex";',
-}, {
-  file: directoryBrowser,
-  name: "approved-connector-directory-endpoint-options-readback",
-  before: '  let n = c8(e),\n    r = n === "community",\n    i = e.legacy,\n    a = Gc(e, t, r);',
-  after: '  let n = c8(e),\n    r = n === "community",\n    i = e.legacy,\n    a = Gc(e, t, r && i?.source_feed !== "claudex" && e.checks.review.by?.type !== "your_admin");',
-}, {
-  file: directoryBrowser,
-  name: "approved-connector-directory-selection",
-  before: 'return e.verifiedTier !== "community" && e.sourceFeed !== "custom";',
-  after: 'return e.sourceFeed === "claudex" || (e.verifiedTier !== "community" && e.sourceFeed !== "custom");',
-}, {
-  file: directoryBrowser,
-  name: "approved-connector-directory-provenance",
-  before: '    sourceFeed: r?.source_feed,',
-  after: '    sourceFeed: e.checks.review.by?.type === "your_admin" ? "claudex" : r?.source_feed,',
-}, {
-  file: directoryBrowser,
-  name: "approved-connector-directory-search",
-  before: 'let e = FF("conditional_mcp_directory_servers", "visibility", []),\n    t = sA.safeParse(e),\n    n = t.success ? t.data : [],\n    r = vK($5),',
-  after: 'let n = ["claudex"],\n    r = !0,',
-}, {
-  file: directoryBrowser,
-  name: "approved-connector-directory-visibility",
-  before: 'o = a.length > 0 ? a : (e?.visibilityTagsWhenConfigEmpty ?? Rb),\n    s = pr($5),',
-  after: 'o = ["claudex"],\n    s = !0,',
-}, {
-  file,
-  name: "custom-connector-creation-grant",
-  before: '    n = t === void 0 || t,\n    r = rq() === "free",\n    i = $C(n && r ? void 0 : s$),',
-  after: `    { account: __claudexConnectorAccount, activeOrganization: __claudexConnectorOrganization } = E_(),
-    __claudexConnectorFrame = typeof window < "u" && window.__claudexOfficialAccountContext,
-    __claudexConnectorCreation = __claudexConnectorFrame || __claudexConnectorAccount?.claudex_host_authentication
-      ? __claudexConnectorAccount?.claudex_custom_connector_creation === true &&
-        (${hostAuthentication}) &&
-        !!__claudexConnectorOrganization?.uuid &&
-        (!__claudexConnectorFrame || (
-          __claudexConnectorFrame.accountUuid === __claudexConnectorAccount.uuid &&
-          __claudexConnectorFrame.orgUuid === __claudexConnectorOrganization.uuid
-        ))
-      : void 0,
-    n = (t === void 0 || t) && __claudexConnectorCreation !== false,
-    r = rq() === "free" && __claudexConnectorCreation !== true,
-    i = $C(n && r ? void 0 : s$),`,
-}, {
-  file: wizard,
-  name: "custom-connector-context-hook",
-  before: 'import { Io as O, JE as A, ce, gn as D, hh as le, oS as k } from "./shared-l-p-m-w-2-BMCa56Vr.js";',
-  after: 'import { Io as O, JE as A, ce, ce as __claudexConnectorContext, gn as D, hh as le, oS as k } from "./shared-l-p-m-w-2-BMCa56Vr.js";',
-}, {
-  file: wizard,
-  name: "custom-connector-oauth-overrides-grant",
-  before: '    ut = ne("dig_dug"),\n    ft = v("dig_dug_provisioned_oauth"),',
-  after: `    { account: __claudexConnectorAccount, activeOrganization: __claudexConnectorOrganization } = __claudexConnectorContext(),
-    __claudexConnectorFrame = typeof window < "u" && window.__claudexOfficialAccountContext,
-    __claudexConnectorOverrides = __claudexConnectorAccount?.claudex_custom_connector_creation === true &&
-      (${hostAuthentication}) &&
-      !!__claudexConnectorOrganization?.uuid &&
-      (!__claudexConnectorFrame || (
-        __claudexConnectorFrame.accountUuid === __claudexConnectorAccount.uuid &&
-        __claudexConnectorFrame.orgUuid === __claudexConnectorOrganization.uuid
-      )),
-    ut = ne("dig_dug") || __claudexConnectorOverrides,
-    ft = v("dig_dug_provisioned_oauth") || __claudexConnectorOverrides,`,
-}, {
-  file: wizard,
-  name: "custom-connector-https-oauth-overrides",
-  before: '    Jn = J3($, 77, ut, ft, U) ? K3($, 77, ut, ft, U, ut && ft && me(U)) : $[80],',
-  after: `    Jn = __claudexConnectorOverrides
-      ? Qe(U, false) && !nt(U) && !et(U)
-      : J3($, 77, ut, ft, U) ? K3($, 77, ut, ft, U, ut && ft && me(U)) : $[80],`,
-}, {
-  file: wizard,
-  name: "custom-connector-retain-public-https-overrides",
-  before: '      !!k && !!S?.discovery && (U ?? "").trim() !== (y ?? "") && Qe(U, B) && !me((U ?? "").trim()),',
-  after: '      !!k && !!S?.discovery && (U ?? "").trim() !== (y ?? "") && Qe(U, B) && !__claudexConnectorOverrides && !me((U ?? "").trim()),',
-}, {
-  file: refresh,
-  name: "connector-refresh-original-tool-decoder",
-  before: '  aq as wE,',
-  after: '  aq as wE,\n  zJ as __claudexDecodeConnectorTools,',
-}, {
-  file: refresh,
-  name: "connector-refresh-original-tool-filter",
-  before: '  t2 as FyL,',
-  after: '  t2 as FyL,\n  tT as __claudexSplitConnectorTools,',
-}, {
-  file: refresh,
-  name: "connector-refresh-host-inventory",
-  before: '          await G7K({',
-  after: `          const host = window.__claudexOfficialAccountContext;
-          if (host?.orgUuid === n && host.accountUuid === r) {
-            try {
-              await new Promise((resolve, reject) => {
-                const stream = new EventSource("/api/organizations/" + n + "/mcp/v2/bootstrap");
-                let tools, connected = false;
-                const fail = () => {
-                  stream.close();
-                  reject(Error("Connector tools are unavailable."));
-                };
-                stream.addEventListener("error", fail, { once: true });
-                stream.addEventListener("server_base", (event) => {
-                  const result = JSON.parse(event.data);
-                  if (result.uuid === e) connected = result.connected === true;
-                });
-                stream.addEventListener("tools", (event) => {
-                  const result = JSON.parse(event.data);
-                  if (result.server_uuid === e && Array.isArray(result.tools)) tools = result.tools;
-                });
-                stream.addEventListener("completed", () => {
-                  stream.close();
-                  if (!connected || !tools || window.__claudexOfficialAccountContext !== host) return fail();
-                  try {
-                    const { modelVisible, appOnly } = __claudexSplitConnectorTools(__claudexDecodeConnectorTools(tools));
-                    wz.getState().setRemoteTools(e, modelVisible, appOnly);
-                    resolve();
-                  } catch (error) { reject(error); }
-                }, { once: true });
-              });
-            } catch (error) {
-              wz.getState().setRemoteToolsRefreshError(e, { message: error.message });
-              throw error;
-            } finally {
-              wz.getState().setRemoteToolsRefreshing(e, !1);
-            }
-            return;
-          }
-          await G7K({`,
-}];
+
+const overridesDeclaration = `{account:__claudexConnectorAccount,activeOrganization:__claudexConnectorOrganization}=be(),__claudexConnectorFrame=typeof window<"u"&&window.__claudexOfficialAccountContext,__claudexConnectorOverrides=__claudexConnectorAccount?.claudex_custom_connector_creation===true&&(${hostAuthentication})&&!!__claudexConnectorOrganization?.uuid&&(!__claudexConnectorFrame||(__claudexConnectorFrame.accountUuid===__claudexConnectorAccount.uuid&&__claudexConnectorFrame.orgUuid===__claudexConnectorOrganization.uuid)),`;
+
+function managedDetailHeader(useGetChunk) {
+  return (
+    `import{er as __claudexUseGet}from"./${useGetChunk}";` +
+    `function useManagedConnectorDetail(orgUuid,serverUuid,opts){return __claudexUseGet(orgUuid&&serverUuid?\`/api/organizations/\${orgUuid}/mcp/remote_servers/\${serverUuid}\`:null,{queryKey:["claudex-managed-connector-detail",orgUuid,serverUuid],enabled:!!(orgUuid&&serverUuid&&opts?.enabled),meta:{noToast:!0}});}\n`
+  );
+}
+
+const chunkSpecs = [
+  {
+    role: "connector-schema",
+    defaultFile: connectorSchema,
+    match: (s) =>
+      s.includes("label:c().nullable().optional(),owner_account_uuid:") &&
+      s.includes("installation_source:c().nullable().optional()"),
+    rules: [
+      {
+        file: connectorSchema,
+        name: "decode-host-connector-description",
+        before: "label:c().nullable().optional(),owner_account_uuid:",
+        after: "label:c().nullable().optional(),description:c().optional(),owner_account_uuid:",
+      },
+    ],
+  },
+  {
+    role: "connector-detail",
+    defaultFile: connectorDetail,
+    match: (s) =>
+      s.includes('Ve=re("claudeai_mcp_servers_with_connection")') &&
+      s.includes('id:"YuGYokTijv"') &&
+      s.includes("J1($,98,p.connector)"),
+    prepend: (ctx) => managedDetailHeader(ctx.useGetChunk ?? defaultUseGetChunk),
+    rules: [
+      {
+        file: connectorDetail,
+        name: "read-managed-connector-description",
+        before: '{activeOrganization:ze}=ie(),Ve=re("claudeai_mcp_servers_with_connection"),',
+        after:
+          '{activeOrganization:ze}=ie(),managed=p.connector?.cai_flags?.includes("claudex_managed")===true,{data:managedDetail}=useManagedConnectorDetail(ze?.uuid,p.connector?.uuid,{enabled:managed}),description=managed?managedDetail?.description:p.description,Ve=re("claudeai_mcp_servers_with_connection"),',
+      },
+      {
+        file: connectorDetail,
+        name: "managed-connector-detail-display",
+        before:
+          'jr=N1($,357,p.description,0)||($[358]=p.description&&l(ft,{markdown:p.description,className:"text-body-regular text-secondary [&>div]:whitespace-normal"})),',
+        after:
+          'jr=N1($,357,description,0)||($[358]=description&&l(ft,{markdown:description,className:"text-body-regular text-secondary [&>div]:whitespace-normal"})),',
+      },
+      {
+        file: connectorDetail,
+        name: "managed-connector-offline-state",
+        before: "let ir=J1($,98,p.connector)",
+        after:
+          'if(managed&&!p.isConnected){return d("div","px-6 pb-6",f(l("h2",{className:"text-heading-semibold text-primary",children:p.name}),description&&l(ft,{markdown:description,className:"text-body-regular text-secondary"}),!p.connector.isConnecting&&l(M,{defaultMessage:"Connection issue",id:"YuGYokTijv"})));}let ir=J1($,98,p.connector)',
+      },
+      {
+        file: connectorDetail,
+        name: "managed-connector-lifecycle",
+        before: "ie=J1($,1,n)?K1($,1,n,!we(n)&&!(n!==void 0&&ye(n))):$[2],",
+        after:
+          'ie=J1($,1,n)?K1($,1,n,!n?.cai_flags?.includes("claudex_managed")&&!we(n)&&!(n!==void 0&&ye(n))):$[2],',
+      },
+      {
+        file: connectorDetail,
+        name: "managed-connector-disconnect",
+        before: 'wr=G2($,348,d("div","flex items-center gap-2",f(xr,Cr))),',
+        after:
+          'wr=managed?d("div","flex items-center gap-2",f(null,Cr)):G2($,348,d("div","flex items-center gap-2",f(xr,Cr))),',
+      },
+    ],
+  },
+  {
+    role: "tool-permissions",
+    defaultFile: toolPermissions,
+    match: (s) =>
+      s.includes('componentName:"ViewToolApprovalsGroup"') &&
+      s.includes("showPermissionControl:!0,"),
+    rules: [
+      {
+        file: toolPermissions,
+        name: "managed-connector-permission-heading",
+        before: "ee=G1($,37,c(vr,{id:_,lead:I})),",
+        after: 'ee=o.cai_flags?.includes("claudex_managed")?c("div",{id:_}):G1($,37,c(vr,{id:_,lead:I})),',
+      },
+      {
+        file: toolPermissions,
+        name: "managed-connector-approval-history",
+        before:
+          'B=N1($,75,o,0)||($[76]=c(he,{fallback:null,componentName:"ViewToolApprovalsGroup",children:c(bn,{connector:o})})),',
+        after:
+          'B=o.cai_flags?.includes("claudex_managed")?void 0:N1($,75,o,0)||($[76]=c(he,{fallback:null,componentName:"ViewToolApprovalsGroup",children:c(bn,{connector:o})})),',
+      },
+      {
+        file: toolPermissions,
+        name: "managed-connector-group-permissions",
+        before: "ue=G2($,14,i(a,d(ce,le))),",
+        after: 'ue=l.cai_flags?.includes("claudex_managed")?void 0:G2($,14,i(a,d(ce,le))),',
+      },
+      {
+        file: toolPermissions,
+        name: "managed-connector-tool-permissions",
+        before: "showPermissionControl:!0,",
+        after: 'showPermissionControl:!l.cai_flags?.includes("claudex_managed"),',
+      },
+    ],
+  },
+  {
+    role: "directory-schema",
+    defaultFile: directorySchema,
+    match: (s) =>
+      s.includes('verified_tier:U(l(["anthropic","partner","community"])).optional(),taxonomy:') &&
+      s.includes("/api/directory/plugins"),
+    rules: [
+      {
+        file: directorySchema,
+        name: "retain-approved-connector-template",
+        before: 'verified_tier:U(l(["anthropic","partner","community"])).optional(),taxonomy:',
+        after: 'verified_tier:U(l(["anthropic","partner","community"])).optional(),legacy:r().optional(),taxonomy:',
+      },
+    ],
+  },
+  {
+    role: "directory-page",
+    defaultFile: directoryPage,
+    match: (s) => s.includes('let t=e.thenInitOAuth||k&&e.audience==="self",'),
+    rules: [
+      {
+        file: directoryPage,
+        name: "respect-approved-connector-sign-in-mode",
+        before: 'let t=e.thenInitOAuth||k&&e.audience==="self",',
+        after:
+          'let t=e.thenInitOAuth||k&&e.audience==="self"&&e.params.mcp_directory_server_uuid===void 0,',
+      },
+    ],
+  },
+  {
+    role: "directory-wizard",
+    defaultFile: directoryWizard,
+    match: (s) =>
+      s.includes("function K(e){return e.gates.urlTemplate===!0&&B(e.server)?e.server.urlTemplate:void 0}") &&
+      s.includes("installSpecEnabled:S,"),
+    rules: [
+      {
+        file: directoryWizard,
+        name: "use-original-connector-template-form",
+        before: "function K(e){return e.gates.urlTemplate===!0&&B(e.server)?e.server.urlTemplate:void 0}",
+        after:
+          'function K(e){return(e.gates.urlTemplate===!0||e.server.sourceFeed==="claudex")&&B(e.server)?e.server.urlTemplate:void 0}',
+      },
+      {
+        file: directoryWizard,
+        name: "use-published-connector-setup-fields",
+        before: "installSpecEnabled:S,",
+        after: 'installSpecEnabled:S&&t.sourceFeed!=="claudex",',
+      },
+    ],
+  },
+  {
+    role: "directory-browser",
+    defaultFile: directoryBrowser,
+    match: (s) =>
+      s.includes('function mF(){return iF("production")}') &&
+      s.includes("function TW(e){") &&
+      s.includes('ur("conditional_mcp_directory_servers","visibility",AI,kI)'),
+    rules: [
+      {
+        file: directoryBrowser,
+        name: "map-approved-template-to-original-install-form",
+        before: "urlOptions:void 0,urlAnyHost:!0};",
+        after:
+          'urlOptions:void 0,urlAnyHost:!0,...e.checks.review.by?.type==="your_admin"&&{urlTemplate:YF(e.legacy,e.slug??"")}};',
+      },
+      {
+        file: directoryBrowser,
+        name: "approved-connector-directory-origin",
+        before: 'function mF(){return iF("production")}',
+        after: "function mF(){return window.location.origin}",
+      },
+      {
+        file: directoryBrowser,
+        name: "approved-connector-directory-endpoint-options",
+        before: 'l=t.review.state!=="done";',
+        after: 'l=t.review.state!=="done"&&e.source_feed!=="claudex";',
+      },
+      {
+        file: directoryBrowser,
+        name: "approved-connector-directory-endpoint-options-readback",
+        before: 'let r=BF(e),i=r==="community",a=e.legacy,o=VF(e,t,i);',
+        after:
+          'let r=BF(e),i=r==="community",a=e.legacy,o=VF(e,t,i&&a?.source_feed!=="claudex"&&e.checks.review.by?.type!=="your_admin");',
+      },
+      {
+        file: directoryBrowser,
+        name: "approved-connector-directory-selection",
+        before: 'function WP(e){return e.verifiedTier!=="community"&&e.sourceFeed!=="custom"}',
+        after:
+          'function WP(e){return e.sourceFeed==="claudex"||e.verifiedTier!=="community"&&e.sourceFeed!=="custom"}',
+      },
+      {
+        file: directoryBrowser,
+        name: "approved-connector-directory-provenance",
+        before: "sourceFeed:i?.source_feed}}",
+        after: 'sourceFeed:e.checks.review.by?.type==="your_admin"?"claudex":i?.source_feed}}',
+      },
+      {
+        file: directoryBrowser,
+        name: "approved-connector-directory-visibility",
+        before:
+          'i=ur("conditional_mcp_directory_servers","visibility",AI,kI),a=i.length>0?i:e?.visibilityTagsWhenConfigEmpty??AI,',
+        after: 'i=ur("conditional_mcp_directory_servers","visibility",AI,kI),a=["claudex"],',
+      },
+      {
+        file: directoryBrowser,
+        name: "custom-connector-creation-grant",
+        before: 'n=t===void 0||t,r=sr()==="free",i=Ad(n&&r?void 0:wW),',
+        after:
+          `{account:__claudexConnectorAccount,activeOrganization:__claudexConnectorOrganization}=Y(),` +
+          `__claudexConnectorFrame=typeof window<"u"&&window.__claudexOfficialAccountContext,` +
+          `__claudexConnectorCreation=__claudexConnectorFrame||__claudexConnectorAccount?.claudex_host_authentication?__claudexConnectorAccount?.claudex_custom_connector_creation===true&&(${hostAuthentication})&&!!__claudexConnectorOrganization?.uuid&&(!__claudexConnectorFrame||(__claudexConnectorFrame.accountUuid===__claudexConnectorAccount.uuid&&__claudexConnectorFrame.orgUuid===__claudexConnectorOrganization.uuid)):void 0,` +
+          `n=(t===void 0||t)&&__claudexConnectorCreation!==false,` +
+          `r=sr()==="free"&&__claudexConnectorCreation!==true,` +
+          `i=Ad(n&&r?void 0:wW),`,
+      },
+    ],
+  },
+  {
+    role: "custom-connector-wizard",
+    defaultFile: wizard,
+    match: (s) =>
+      s.includes('ze=vt("dig_dug"),Be=ve("dig_dug_provisioned_oauth"),') &&
+      s.includes('w=vt("dig_dug"),T=ve("dig_dug_provisioned_oauth"),'),
+    rules: [
+      {
+        file: wizard,
+        name: "custom-connector-oauth-overrides-grant",
+        before: 'ze=vt("dig_dug"),Be=ve("dig_dug_provisioned_oauth"),',
+        after:
+          `${overridesDeclaration}ze=vt("dig_dug")||__claudexConnectorOverrides,Be=ve("dig_dug_provisioned_oauth")||__claudexConnectorOverrides,`,
+      },
+      {
+        file: wizard,
+        name: "custom-connector-retain-public-https-overrides",
+        before: 'ln=!!F&&!!E?.discovery&&(Y??"").trim()!==(b??"")&&ar(Y,Fe)&&!Ze((Y??"").trim()),',
+        after:
+          'ln=!!F&&!!E?.discovery&&(Y??"").trim()!==(b??"")&&ar(Y,Fe)&&!__claudexConnectorOverrides&&!Ze((Y??"").trim()),',
+      },
+      {
+        file: wizard,
+        name: "custom-connector-https-oauth-overrides",
+        before: 'w=vt("dig_dug"),T=ve("dig_dug_provisioned_oauth"),D=J3($,3,T,w,n)?K3($,3,T,w,n,w&&T&&Ze(n)):$[6],',
+        after:
+          `${overridesDeclaration}w=vt("dig_dug")||__claudexConnectorOverrides,T=ve("dig_dug_provisioned_oauth")||__claudexConnectorOverrides,D=__claudexConnectorOverrides?ar(n,!1)&&!or(n)&&!ir(n):J3($,3,T,w,n)?K3($,3,T,w,n,w&&T&&Ze(n)):$[6],`,
+      },
+    ],
+  },
+  {
+    role: "connector-refresh",
+    defaultFile: refresh,
+    match: (s) =>
+      s.includes("function x1(){") &&
+      s.includes("await y1(n,r,e,t?.orgFilteredList?a:i)") &&
+      s.includes("setRemoteToolsRefreshing"),
+    rules: [
+      {
+        file: refresh,
+        name: "connector-refresh-original-tool-decoder",
+        before: /,zf as Wl,zl as Gl\}from"(\.\/shared-12-[^"]+\.js)"/,
+        after: ',gb as __claudexDecodeConnectorTools,zf as Wl,zl as Gl}from"$1"',
+      },
+      {
+        file: refresh,
+        name: "connector-refresh-original-tool-filter",
+        before: /,zh as sp,zv as cp\}from"(\.\/shared-8-[^"]+\.js)"/,
+        after: ',Cy as __claudexSplitConnectorTools,zh as sp,zv as cp}from"$1"',
+      },
+      {
+        file: refresh,
+        name: "connector-refresh-host-inventory",
+        before: "await y1(n,r,e,t?.orgFilteredList?a:i)",
+        after:
+          `const __host=window.__claudexOfficialAccountContext;` +
+          `if(__host?.orgUuid===n&&__host.accountUuid===r){` +
+          `ff.getState().setRemoteToolsRefreshing(e,!0);` +
+          `try{await new Promise((resolve,reject)=>{` +
+          `const stream=new EventSource("/api/organizations/"+n+"/mcp/v2/"+"bootstrap");` +
+          `let tools,connected=!1;` +
+          `const fail=()=>{stream.close();reject(Error("Connector tools are unavailable."));};` +
+          `stream.addEventListener("error",fail,{once:!0});` +
+          `stream.addEventListener("server_base",ev=>{const res=JSON.parse(ev.data);if(res.uuid===e)connected=res.connected===!0;});` +
+          `stream.addEventListener("tools",ev=>{const res=JSON.parse(ev.data);if(res.server_uuid===e&&Array.isArray(res.tools))tools=res.tools;});` +
+          `stream.addEventListener("completed",()=>{stream.close();if(!connected||!tools||window.__claudexOfficialAccountContext!==__host)return fail();try{const{modelVisible,appOnly}=__claudexSplitConnectorTools(__claudexDecodeConnectorTools(tools));ff.getState().setRemoteTools(e,modelVisible,appOnly);resolve();}catch(err){reject(err);}},{once:!0});` +
+          `});}catch(err){ff.getState().setRemoteToolsRefreshError(e,{message:err.message});throw err;}finally{ff.getState().setRemoteToolsRefreshing(e,!1);}return;}` +
+          `await y1(n,r,e,t?.orgFilteredList?a:i)`,
+      },
+    ],
+  },
+];
+
+export const hostConnectorLimitRules = chunkSpecs.flatMap((spec) =>
+  spec.rules.map(({ file, name, before, after }) => ({
+    file,
+    name,
+    before: typeof before === "string" ? before : before.source,
+    after,
+  })),
+);
 
 const sha = (source) => createHash("sha256").update(source).digest("hex");
-export function deriveOfficialUiHostConnectorLimitModule(name, source) {
-  if (!Object.hasOwn(hostConnectorLimitInputHashes, name)) return source;
-  if (sha(source) !== hostConnectorLimitInputHashes[name])
-    throw Error(`Pinned custom connector creation input mismatch: ${name}`);
+
+function assertMutableDir(dir) {
+  const realDir = fs.realpathSync(dir);
+  if (
+    realDir.split(path.sep).includes(".restore") ||
+    realDir.includes(`${path.sep}work${path.sep}official-18.35363.2`)
+  ) {
+    throw Error("Official source archives are immutable");
+  }
+  return realDir;
+}
+
+function toIndex(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const dir = assertMutableDir(dirOrIndex);
+    const files = fs.readdirSync(dir).filter((name) => name.endsWith(".js")).sort();
+    const map = new Map();
+    for (const file of files) {
+      map.set(file, fs.readFileSync(path.join(dir, file), "utf8"));
+    }
+    return {
+      dir,
+      files,
+      map,
+      get: (file) => map.get(file),
+      has: (file) => map.has(file),
+      set: (file, next) => map.set(file, next),
+      entries: () => map.entries(),
+    };
+  }
+  if (dirOrIndex instanceof Map) {
+    return {
+      dir: null,
+      files: [...dirOrIndex.keys()].filter((name) => name.endsWith(".js")).sort(),
+      map: dirOrIndex,
+      get: (file) => dirOrIndex.get(file),
+      has: (file) => dirOrIndex.has(file),
+      set: (file, next) => dirOrIndex.set(file, next),
+      entries: () => dirOrIndex.entries(),
+    };
+  }
+  if (
+    dirOrIndex &&
+    typeof dirOrIndex === "object" &&
+    typeof dirOrIndex.get === "function" &&
+    typeof dirOrIndex.set === "function" &&
+    typeof dirOrIndex.entries === "function"
+  ) {
+    return dirOrIndex;
+  }
+  throw Error("Expected a chunk directory path, Map, or ChunkIndex.");
+}
+
+function writeChunkIfBacked(index, file, content) {
+  index.set(file, content);
+  if (typeof index.dir === "string" && index.dir.length > 0) {
+    const dir = assertMutableDir(index.dir);
+    const location = path.join(dir, file);
+    const stat = fs.lstatSync(location);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+      throw Error("Custom connector creation derivation requires an unlinked regular file");
+    }
+    fs.writeFileSync(location, content);
+  }
+}
+
+function replaceRule(source, before, after, label) {
+  if (typeof before === "string") {
+    const at = source.indexOf(before);
+    if (at < 0 || source.indexOf(before, at + before.length) >= 0) {
+      throw Error(`Pinned custom connector creation anchor mismatch: ${label}`);
+    }
+    return source.slice(0, at) + after + source.slice(at + before.length);
+  }
+  const flags = before.flags.includes("g") ? before.flags : `${before.flags}g`;
+  const matches = [...source.matchAll(new RegExp(before.source, flags))];
+  if (matches.length !== 1) {
+    throw Error(`Pinned custom connector creation anchor mismatch: ${label} (matches=${matches.length})`);
+  }
+  return source.replace(before, after);
+}
+
+function deriveWithContext(name, source, ctx = {}) {
+  if (typeof source !== "string") return source;
+  const matched = chunkSpecs.filter((spec) => spec.match(source));
+  if (matched.length === 0) return source;
   let output = source;
-  for (const { before, after } of hostConnectorLimitRules.filter((rule) => rule.file === name)) {
-    const at = output.indexOf(before);
-    if (at < 0 || output.indexOf(before, at + before.length) >= 0)
-      throw Error(`Pinned custom connector creation anchor mismatch: ${name}`);
-    output = output.slice(0, at) + after + output.slice(at + before.length);
+  for (const spec of matched) {
+    for (const rule of spec.rules) {
+      output = replaceRule(output, rule.before, rule.after, `${rule.name} (${name})`);
+    }
+    if (spec.prepend) {
+      output = spec.prepend(ctx) + output;
+    }
   }
   return output;
 }
 
-export function applyOfficialUiHostConnectorLimit(directory) {
-  directory = fs.realpathSync(directory);
-  if (directory.split(path.sep).includes(".restore"))
-    throw Error("Recovered sources are immutable");
-  const modules = Object.keys(hostConnectorLimitInputHashes).map((name) => {
-    const location = path.join(directory, name);
-    const stat = fs.lstatSync(location);
-    if (!stat.isFile() || stat.nlink !== 1)
-      throw Error("Custom connector creation derivation requires an unlinked regular file");
-    const source = fs.readFileSync(location, "utf8");
-    return { name, location, output: deriveOfficialUiHostConnectorLimitModule(name, source) };
+export function deriveOfficialUiHostConnectorLimitModule(name, source) {
+  return deriveWithContext(name, source, { useGetChunk: defaultUseGetChunk });
+}
+
+function findUseGetChunk(index) {
+  const hits = [];
+  for (const [file, source] of index.entries()) {
+    if (source.includes('"Query error"') && source.includes("dJ=(e,t,n)=>E(uJ(e,t,n))") && /\bdJ as er\b/.test(source)) {
+      hits.push(file);
+    }
+  }
+  if (hits.length !== 1) {
+    throw Error(`Semantic useGet chunk resolution failed: expected 1 match, got ${hits.length}`);
+  }
+  return hits[0];
+}
+
+export function applyOfficialUiHostConnectorLimit(dirOrIndex) {
+  const index = toIndex(dirOrIndex);
+  const useGetChunk = findUseGetChunk(index);
+  const resolved = chunkSpecs.map((spec) => {
+    const hits = [];
+    for (const [file, source] of index.entries()) {
+      if (spec.match(source)) hits.push({ file, source });
+    }
+    if (hits.length !== 1) {
+      throw Error(
+        `Semantic connector limit chunk resolution failed (${spec.role}): expected 1 match, got ${hits.length}`,
+      );
+    }
+    return { spec, ...hits[0] };
   });
-  for (const { location, output } of modules) fs.writeFileSync(location, output);
+  const modules = resolved.map(({ spec, file, source }) => ({
+    spec,
+    name: file,
+    input: source,
+    output: deriveWithContext(file, source, { useGetChunk }),
+  }));
+  for (const { name, output } of modules) {
+    writeChunkIfBacked(index, name, output);
+  }
   return {
     revision: hostConnectorLimitRevision,
-    modules: modules.map(({ name, output }) => ({
+    modules: modules.map(({ spec, name, input, output }) => ({
       file: name,
-      originalSha256: hostConnectorLimitOriginalHashes[name],
-      inputSha256: hostConnectorLimitInputHashes[name],
+      originalSha256: sha(input),
+      inputSha256: sha(input),
       outputSha256: sha(output),
-      rules: hostConnectorLimitRules.filter((rule) => rule.file === name).map(({ name }) => name),
+      rules: spec.rules.map((rule) => rule.name),
     })),
   };
 }

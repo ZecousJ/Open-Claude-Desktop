@@ -100,9 +100,9 @@ export interface SendInput {
   autoPullRequest?: "ready" | "draft";
 }
 
-/** A new Chat asked to start in Research mode (never incognito). */
+/** A new unified conversation asked to start in Research mode (never incognito). */
 const startsInResearch = (input: SendInput) =>
-  input.mode === "chat" && !input.incognito && Boolean(input.research);
+  (input.mode === "chat" || input.mode === "cowork") && !input.incognito && Boolean(input.research);
 
 /** A client-chosen id names one creation, never a replacement or implicit retry. */
 export function assertNewConversationIdAvailable(

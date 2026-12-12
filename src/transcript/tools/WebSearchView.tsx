@@ -3,6 +3,8 @@ import { Globe2, ChevronRight } from "../../ui/glyphs";
 import { Anthropicon } from "../../ui/anthropicons";
 import type { Item } from "../../../shared/types";
 import type { WebSource } from "../../../shared/research";
+import { searchQueries } from "../../../shared/web-search-queries";
+export { searchQueries } from "../../../shared/web-search-queries";
 import { itemIsRunning } from "../../../shared/activity";
 import { cleanWebSource } from "../../../shared/gateway-signals";
 import { sourceKey } from "../../../shared/research";
@@ -37,19 +39,6 @@ export function isSearchItem(item: Item | undefined) {
   if (item?.type !== "webSearch") return false;
   const action = item.action as WebSearchAction | undefined;
   return action?.type !== "openPage" && action?.type !== "findInPage";
-}
-
-/** The queries of one search, without repeats. */
-export function searchQueries(item: Item): string[] {
-  const action = item.action as WebSearchAction | undefined;
-  const queries =
-    action?.type === "search"
-      ? [...(action.queries ?? []), ...(action.query ? [action.query] : [])]
-      : [];
-  const all = queries.length
-    ? queries
-    : ([item.query].filter(Boolean) as string[]);
-  return [...new Set(all.filter((query) => typeof query === "string"))];
 }
 
 /** The pages a search returned, cleaned and without repeats. */

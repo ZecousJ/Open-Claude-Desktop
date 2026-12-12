@@ -2,7 +2,7 @@
 
 Claudex 是基于开源 Codex 执行引擎的桌面聊天与开发工作台。用**对话**梳理问题、整理材料或生成文档。切换到 **Code** 后，可以在选定的工作目录里读写文件、执行命令并查看结果。
 
-[立即在线体验](https://claudex.zecous.cn/) · [下载托管服务桌面版 0.0.90](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.90)
+[立即在线体验](https://claudex.zecous.cn/) · [托管服务桌面版 0.0.90](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.90) · [0.0.91 Beta](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.91)
 
 [下载本地版](https://github.com/ZecousJ/Open-Claude-Desktop/releases/latest) · [本地版使用手册](docs/local.md) · [完整版部署手册](docs/self-hosted.md) · [服务参数参考](docs/self-hosted-configuration.md)
 
@@ -11,6 +11,12 @@ Claudex 是基于开源 Codex 执行引擎的桌面聊天与开发工作台。�
 - **对话**支持 Markdown 回复、会话历史和项目整理。模型菜单显示当前连接提供的可用模型。
 - **Code**支持在本机工作目录运行任务。通过会话工具栏查看终端、更改、浏览器和文件，展开对话里的命令步骤可查看执行结果。
 
+
+## 0.0.91 Beta
+
+对话和任务共用输入框与最近会话。回复中的文件可以从卡片预览，原有下载链接继续可用。白板与幻灯片使用各自的编辑器，保存后可从作品库继续编辑。Code 支持恢复限额中断的草稿，取回队列消息时保留其余输入。
+
+本地版使用自己的模型地址和密钥，自托管版连接部署者配置的服务。两者的构建命令见[本地版手册](docs/local.md)与[自托管手册](docs/self-hosted.md)。
 
 ## 功能示例
 

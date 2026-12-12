@@ -1,4 +1,4 @@
-import { officialDesignArtifactKind, officialDesignArtifactTarget, officialDesignCreateMaxBytes } from "./official-design-artifacts";
+import { officialDesignArtifactKind, officialFrameMetadata, officialDesignArtifactTarget, officialDesignCreateMaxBytes } from "./official-design-artifacts";
 import { officialDirectorySubmissionTarget, officialDirectorySubmissionMaxBytes } from "./official-directory-submissions";
 import { officialReplyFeedbackTarget } from "./official-reply-feedback";
 import { officialChatConnectorTarget } from "./official-connector-preferences";
@@ -22,6 +22,7 @@ import { officialCodePreviewControl } from "./official-code-preview";
 import { isOfficialCodeTriggerPath, isOfficialCodeTriggerRead, officialCodeTriggerRequest } from "./official-code-triggers";
 import { officialShareIdPattern } from "./official-share-link";
 import { officialCodeSettingsPath } from "./official-code-settings";
+import { isOfficialAccountSettingsPath } from "./official-ui-account-prefs";
 import { officialCodeUserSettingsMaxBytes, officialCodeUserSettingsOrganization } from "./official-code-user-settings";
 import { coworkMemoryMaxRequestBytes, officialCoworkMemory } from "./official-cowork-memory";
 import { officialOrganizationPluginMutation, officialPluginOrganizationTarget } from "./official-plugin-organizations";
@@ -218,10 +219,11 @@ const readable = [
   fileReadPath,
   new RegExp(`^/api/organizations/${uuid}$`),
   /^\/(?:edge-)?api\/bootstrap$/,
-  new RegExp(`^/(?:edge-)?api/bootstrap/${uuid}/(?:app_start|current_user_access)$`),
+  new RegExp(`^/(?:edge-)?api/bootstrap/${uuid}/(?:app_start|current_user_access|cowork_sysprompt_map|system_prompts)$`),
   new RegExp(`^/api/organizations/${uuid}/chat_conversations_v2$`),
   new RegExp(`^/api/organizations/${uuid}/chat_conversations/${uuid}$`),
   new RegExp(`^/api/organizations/${uuid}/chat_conversations/${uuid}/serving$`),
+  new RegExp(`^/api/organizations/${uuid}/chat_conversations/${uuid}/composer_notices$`),
   new RegExp(`^/api/organizations/${uuid}/chat_conversations/${uuid}/task/${uuid}/status$`),
   new RegExp(`^/api/organizations/${uuid}/chat_conversations/${uuid}/claudex_completion/${uuid}$`),
   new RegExp(`^/api/organizations/${uuid}/projects(?:_v2)?$`),
@@ -244,7 +246,24 @@ const readable = [
   // Claudex has no vendor domain-claim or vendor experience enrollment.
   new RegExp(`^/api/organizations/${uuid}/pending_domain_claim$`),
   new RegExp(`^/api/organizations/${uuid}/experiences/claude_web$`),
+  // 18.35363.2 startup read probes & Wellbeing settings reads.
+  /^\/api\/banners$/,
+  /^\/api\/account\/(?:current_appeal|standing|raven_eligible|sse_invoice_cap_block_status)$/,
+  /^\/api\/accounts\/[A-Za-z0-9_-]{1,64}\/invites$/,
+  /^\/api\/frame\/frames\/external$/,
+  /^\/v1\/design\/(?:me|projects|org\/received-projects)$/,
+  /^\/v1\/code\/(?:last_used_environment|channels|notifications|project-templates)$/,
+  new RegExp(`^/api/organizations/${uuid}/reflections(?:/(?:settings|time_spent|recaps(?:/[0-9]{4}-[0-9]{2})?))?$`),
+  new RegExp(`^/api/organizations/${uuid}/model_selector/[a-zA-Z0-9_-]{1,64}$`),
+  new RegExp(`^/api/organizations/${uuid}/sync/github/auth$`),
+  new RegExp(`^/v1/environment_providers/private/organizations/${uuid}/mcp_servers/tools$`),
+  new RegExp(`^/api/organizations/${uuid}/(?:feature_settings|feature_flags|cowork_settings|cowork_plugin_metadata|styles|integrations|model_preferences|members_limit|members/counts|kyc_status|user_artifacts(?:/count)?|is_pure_usage_based|referral/eligibility|limit_wall/settings|ip_allowlist|trial_status|humble_avalanche|notification/(?:channels|preferences)|library/discover/home)$`),
 ];
+const completionStatusPath = new RegExp(`^/api/organizations/${uuid}/chat_conversations/${uuid}/completion_status$`);
+export function isOfficialUiCompletionStatus(method: string, pathname: string, search = "") {
+  return method === "GET" && completionStatusPath.test(pathname) &&
+    (search === "" || search === "?poll=false" || search === "?poll=true");
+}
 export function isOfficialUiFileReadPath(pathname: string) { return fileReadPath.test(pathname); }
 export function isOfficialUiReadPath(pathname: string) {
   return !!officialOrganizationProjectTarget("GET", pathname) ||
@@ -295,6 +314,7 @@ export function isOfficialUiQuery(method: string, pathname: string, search = "")
   if (pathname.includes("/claudex_usage_activity/")) {
     try { return method === "GET" && !!officialUsageActivityQuery(pathname,search); } catch { return false; }
   }
+  if (completionStatusPath.test(pathname)) return isOfficialUiCompletionStatus(method, pathname, search);
   if (usageSummaryPath.test(pathname)) return method === "GET" && isOfficialUiUsageSummarySearch(search);
   return isOfficialUiConversationSearch(method, pathname) || method === "GET" && isOfficialUiReadPath(pathname) || method === "POST" && (pathname === officialUiDefaultsPath || pathname === officialUiTimelinePath || pathname === officialUiRecentsPath);
 }
@@ -316,12 +336,12 @@ export function officialChatElicitationResult(method: string, path: string) {
 /** Explicit REST mutations only. No filesystem, sharing or connector grants. */
 export function officialUiConversationMutation(method: string, pathname: string): "update" | "delete" | "stop" | "read" | undefined {
   const base = `/api/organizations/${uuid}/chat_conversations/${uuid}`;
-  if (method === "PUT" && new RegExp(`^${base}\\?rendering_mode=raw$`).test(pathname)) return "update";
+  if (method === "PUT" && new RegExp(`^${base}\\?(?:rendering_mode=raw|via=auto)$`).test(pathname)) return "update";
   if (new RegExp(`^${base}$`).test(pathname)) {
     if (method === "PUT" || method === "PATCH") return "update";
     if (method === "DELETE") return "delete";
   }
-  if (method === "POST" && new RegExp(`^${base}/stop_response$`).test(pathname)) return "stop";
+  if (method === "POST" && new RegExp(`^${base}/stop_response(?:\\?via=join)?$`).test(pathname)) return "stop";
   if ((method === "POST" || method === "PUT") && new RegExp(`^${base}/read_state$`).test(pathname)) return "read";
   return undefined;
 }
@@ -464,7 +484,9 @@ export function officialUiSegmentedRequestLimit(method: string, pathname: string
 
 /** Project JSON can contain 100,000 UTF-16 instruction units escaped as six bytes each. */
 export function officialUiRequestLimit(method: string, pathname: string) {
-  if (officialDesignArtifactKind(method, pathname) === "create") return officialDesignCreateMaxBytes;
+  const metadata = officialFrameMetadata(method, pathname);
+  if (metadata && metadata.operation !== "retitle") return 0;
+  if (metadata || officialDesignArtifactKind(method, pathname) === "create") return officialDesignCreateMaxBytes;
   const device = officialCoworkDeviceManagement(method, pathname);
   if (device?.method === "PATCH") return officialCoworkDeviceRenameMaxBytes;
   if (device?.method === "DELETE") return 0;
@@ -487,7 +509,7 @@ export function officialUiRequestLimit(method: string, pathname: string) {
     return 6 * (100_000 + 120) + 8 * 1024;
   const segmented = officialUiSegmentedRequestLimit(method, pathname);
   if (segmented !== undefined) return segmented;
-  if (officialSideQuestionAction(method, pathname) || isOfficialUiCompletionSubmission(method, pathname)) return 2 * 1024 * 1024;
+  if (officialSideQuestionAction(method, pathname) || isOfficialUiCompletionSubmission(method, pathname) || isOfficialUiRetrySubmission(method, pathname)) return 2 * 1024 * 1024;
   if (method === "POST" && pathname === officialUiActionPath) return officialUiActionMaxBytes;
   if (officialCoworkCreation(method, pathname) || officialCodeFollowupPath(method, pathname)) return officialCodeFollowupMaxBytes;
   if (officialCodeUploadOrganization(method, pathname)) return officialCodeUploadMaxBytes;
@@ -534,6 +556,7 @@ export function isOfficialUiChatAction(method: string, pathname: string) {
   if (method === "POST" && (officialMelangeRoute(method, pathname) || officialMelangeEditRequest(method, pathname)?.kind === "start")) return true;
   if (isOfficialSkillCreation(method, pathname) || officialSkillUploadKind(method, pathname) || isOfficialSkillDeletion(method, pathname) || isOfficialSkillToggle(method, pathname) || officialSkillCopyRenameMethod(method, pathname)) return true;
   if (officialCustomConnectorTarget(method, pathname) || officialConnectorLifecycleTarget(method, pathname)) return true;
+  if (isOfficialUiBannerMutation(method, pathname) || isOfficialUiWellbeingMutation(method, pathname)) return true;
   return officialChatElicitationResult(method, pathname) || isOfficialResearchStop(method, pathname) || !!officialReplyFeedbackTarget(method, pathname) || !!officialUiIncognitoDiscardTarget(method, pathname) || isOfficialUiChatBulkDelete(method, pathname) || !!officialChatLeafTarget(method, pathname) || isOfficialUiConversationSharingMutation(method, pathname) || !!officialChatUploadOrganization(method, pathname) || officialSideQuestionAction(method,pathname) || isOfficialUiArtifactPublication(method, pathname) || isOfficialUiModelPreference(method, pathname) || method === "POST" && pathname === officialUiActionPath || isOfficialUiCompletionSubmission(method, pathname) || isOfficialUiRetrySubmission(method, pathname) || isOfficialUiConversationCreation(method, pathname) || isOfficialUiProjectMove(method, pathname) || isOfficialUiProjectMetadataUpdate(method, pathname) || isOfficialUiProjectCreation(method, pathname) || isOfficialUiProjectDeletion(method, pathname) || !!officialUiProjectKnowledgeMutation(method, pathname) || !!officialUiConversationMutation(method, pathname);
 }
 
@@ -552,9 +575,18 @@ export function officialConnectorAuthTarget(method: string, path: string) {
   return undefined;
 }
 
+export function isOfficialUiBannerMutation(method: string, pathname: string) {
+  return (method === "POST" || method === "PUT") && /^\/api\/banners\/[A-Za-z0-9_-]{1,64}\/(?:dismiss|views\/increment)$/.test(pathname);
+}
+
+export function isOfficialUiWellbeingMutation(method: string, pathname: string) {
+  return ["POST", "PUT", "PATCH", "DELETE"].includes(method) &&
+    new RegExp(`^/api/organizations/${uuid}/reflections/(?:settings|time_spent|recaps(?:/generate|/[0-9]{4}-[0-9]{2})?)$`).test(pathname);
+}
+
 export function isOfficialUiAction(method: string, pathname: string) {
   if (officialCodeViewerSession(method, pathname)) return true;
-  if (officialDesignArtifactKind(method, pathname) === "create") return true;
+  if (officialDesignArtifactKind(method, pathname) === "create" || officialFrameMetadata(method, pathname)) return true;
   if (officialCodePullRequestCreate(method, pathname)) return true;
   const monitor = officialCodePrMonitorOperation(method, pathname);
   if (monitor) return monitor !== "status";
@@ -575,6 +607,8 @@ export function isOfficialUiAction(method: string, pathname: string) {
   }
   if (officialConnectorAuthTarget(method, pathname)) return true;
   if (officialChatConnectorTarget(method, pathname)) return true;
+  if (method === "PATCH" && isOfficialAccountSettingsPath(pathname)) return true;
+  if (isOfficialUiBannerMutation(method, pathname) || isOfficialUiWellbeingMutation(method, pathname)) return true;
   if (officialSideQuestionAction(method,pathname)) return true;
   return officialCodeSessionCreation(method, pathname) || !!officialCodeFollowupPath(method, pathname) || !!officialCodeUploadOrganization(method, pathname) || !!officialCodeConnectorSelection(method, pathname) || !!officialCodeMarkRead(method, pathname) || !!officialCodeMutation(method, pathname) || !!officialCodeTerminalRequest(method, pathname) || isOfficialAppearanceAction(method, pathname) || !!officialMemoryAction(method, pathname) || isOfficialUiChatAction(method, pathname);
 }

@@ -87,9 +87,9 @@ test("the original Code title route calls only the signed-in host completer", as
   assert.equal(answer.status, 200);
   assert.deepEqual(await answer.json(), { title: "Login screen repair" });
   for (const [preference, expected] of [
-    [undefined, "claude"],
+    [undefined, "claudex"],
     ["Team_42", "Team_42"],
-    ["", "claude"],
+    ["", "claudex"],
   ] as const) {
     settings.codeBranchPrefix = preference;
     const startup = await request(org, "Fix the login screen", true);

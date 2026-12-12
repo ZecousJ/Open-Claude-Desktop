@@ -4,7 +4,47 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { JSDOM } from "jsdom";
 import { startOfficialUiServer } from "../electron/official-ui/server";
+import { OfficialRendererPacks } from "../electron/ui-pack/official-renderer";
+
+test("desktop pages read the current account locale before their first render", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "claudex-launch-locale-"));
+  const ui = path.join(root, "ui");
+  fs.mkdirSync(ui);
+  fs.writeFileSync(path.join(ui, "index.html"), `<!doctype html><html><head><script>
+    document.documentElement.lang = localStorage.getItem("spa:locale");
+    document.title = localStorage.getItem("spa:account-locale");
+  </script></head></html>`);
+  let locale = "zh-Hans";
+  const server = await startOfficialUiServer({
+    root, api: () => false, locale: () => locale,
+    rendererPacks: new OfficialRendererPacks(root, "0.0.91", ui),
+  });
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  for (const saved of [undefined, "fr-FR", "en-US"]) {
+    if (saved) locale = saved;
+    const response = await fetch(server.origin + "/new", {
+      headers: { Cookie: "claudex_official_ui=" + server.token },
+    });
+    const { window } = new JSDOM(await response.text(), {
+      url: response.url, runScripts: "dangerously",
+      beforeParse(window) {
+        if (!saved) return;
+        window.localStorage.setItem("spa:locale", "zh-Hans");
+        window.localStorage.setItem("spa:account-locale", "zh-Hans");
+        window.localStorage.setItem("spa:locale-source", "user_choice");
+      },
+    });
+    assert.equal(window.document.documentElement.lang, locale);
+    assert.equal(window.document.title, locale);
+    assert.equal(window.localStorage.getItem("spa:locale-source"), saved ? "user_choice" : null);
+    window.close();
+  }
+});
 
 test("loading assets keep image MIME and missing files cannot remain negatively cached", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "claudex-preview-image-"));

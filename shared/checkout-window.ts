@@ -37,6 +37,8 @@ export const checkoutWindowChannels = {
 export type CheckoutWindowView = "topup" | "billing";
 
 /** The payment calls the page may make (the app's own handlers). */
+export const checkoutPaymentMethods: readonly string[] = ["wxpay", "alipay"];
+
 export const checkoutWindowMethods = [
   "billingInfo",
   "billingOrders",

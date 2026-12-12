@@ -77,23 +77,32 @@ function safeRelative(value, what) {
   return value;
 }
 
+function validateTarball(tarball, label) {
+  if (!tarball?.url || !isHex64(tarball.sha256))
+    fail(`${label} has no pinned tarball SHA-256`);
+  const url = new URL(tarball.url);
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
+    fail(`${label} must be downloaded over HTTPS`);
+}
+
 function loadDriver(configPath, name) {
   const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
   const driverName = name ?? config.default;
   const driver = config.drivers?.[driverName];
   if (!driver) fail(`Unknown computer use driver: ${driverName}`);
-  const { tarball } = driver;
-  if (!tarball?.url || !isHex64(tarball.sha256))
-    fail(`Driver ${driverName} has no pinned tarball SHA-256`);
-  const url = new URL(tarball.url);
-  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
-    fail(`Driver ${driverName} must be downloaded over HTTPS`);
+  if (driver.tarball) validateTarball(driver.tarball, `Driver ${driverName}`);
   if (!isHex64(driver.licenseFile?.sha256))
     fail(`Driver ${driverName} has no pinned license file`);
-  safeRelative(driver.licenseFile.path, "license");
+  if (driver.licenseFile.localPath) {
+    safeRelative(driver.licenseFile.localPath, "license");
+  } else {
+    safeRelative(driver.licenseFile.path, "license");
+  }
   for (const [layoutName, layout] of Object.entries(driver.layouts ?? {})) {
-    safeRelative(layout.source, "source");
+    const tarball = layout.tarball ?? driver.tarball;
+    validateTarball(tarball, `Driver ${driverName} layout ${layoutName}`);
+    if (layout.source !== ".") safeRelative(layout.source, "source");
     if (layout.install !== ".") safeRelative(layout.install, "install");
     safeRelative(layout.executable, "executable");
     if (!layout.files?.[layout.executable])
@@ -310,6 +319,22 @@ function installedMatches(out, expected) {
   }
 }
 
+function archiveExtension(urlString) {
+  const pathname = new URL(urlString).pathname.toLowerCase();
+  if (pathname.endsWith(".zip")) return ".zip";
+  if (pathname.endsWith(".tar.gz")) return ".tar.gz";
+  return ".tgz";
+}
+
+function extractArchive(archive, destination) {
+  if (archive.toLowerCase().endsWith(".zip")) {
+    // bsdtar is available on both macOS and Windows 10+; supports .zip natively.
+    run("tar", ["-xf", archive, "-C", destination]);
+  } else {
+    run("tar", ["-xzf", archive, "-C", destination]);
+  }
+}
+
 export async function prepareComputerUseDriver(argv) {
   const options = parseArgs(argv);
   const { name, driver } = loadDriver(options.config, options.driver);
@@ -318,32 +343,41 @@ export async function prepareComputerUseDriver(argv) {
   const layout = layoutName && driver.layouts?.[layoutName];
   if (!layout) fail(`${name} ${driver.version} has no build for ${target}`);
 
+  const tarball = layout.tarball ?? driver.tarball;
+  const ext = archiveExtension(tarball.url);
+  const cacheName = layout.tarball
+    ? `${name}-${driver.version}-${layoutName}${ext}`
+    : `${name}-${driver.version}${ext}`;
+
   fs.mkdirSync(options.cache, { recursive: true });
-  const archive = path.join(options.cache, `${name}-${driver.version}.tgz`);
-  if (fs.existsSync(archive) && sha256File(archive) !== driver.tarball.sha256)
+  const archive = path.join(options.cache, cacheName);
+  if (fs.existsSync(archive) && sha256File(archive) !== tarball.sha256)
     fs.rmSync(archive);
   if (!fs.existsSync(archive)) {
     console.log(`Downloading ${name} ${driver.version}`);
-    await download(driver.tarball.url, archive, driver.tarball.size);
+    await download(tarball.url, archive, tarball.size);
   }
-  if (sha256File(archive) !== driver.tarball.sha256) {
+  if (sha256File(archive) !== tarball.sha256) {
     fs.rmSync(archive, { force: true });
     fail(
       `SHA-256 mismatch for ${name} ${driver.version}; the download was removed`,
     );
   }
-  checkIntegrity(archive, driver.tarball.integrity);
+  checkIntegrity(archive, tarball.integrity);
 
   const staging = fs.mkdtempSync(path.join(options.cache, "extract-"));
   try {
-    run("tar", ["-xzf", archive, "-C", staging]);
-    const licensePath = path.join(staging, driver.licenseFile.path);
+    extractArchive(archive, staging);
+    const licensePath = driver.licenseFile.localPath
+      ? path.resolve(path.dirname(options.config), driver.licenseFile.localPath)
+      : path.join(staging, driver.licenseFile.path);
     if (
       !fs.existsSync(licensePath) ||
       sha256File(licensePath) !== driver.licenseFile.sha256
     )
       fail(`License file of ${name} does not match the pin`);
-    const sourceRoot = path.join(staging, layout.source);
+    const sourceRoot =
+      layout.source === "." ? staging : path.join(staging, layout.source);
     verifyLayout(sourceRoot, layout);
 
     if (options.downloadOnly) {
@@ -357,7 +391,7 @@ export async function prepareComputerUseDriver(argv) {
       version: driver.version,
       platform: options.platform,
       arch: options.arch,
-      tarballSha256: driver.tarball.sha256,
+      tarballSha256: tarball.sha256,
     };
     if (!options.force && installedMatches(options.out, manifestBase)) {
       console.log(

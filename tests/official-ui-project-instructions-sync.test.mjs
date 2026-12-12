@@ -1,83 +1,135 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
 import test from "node:test";
-import React, { act } from "react";
-import { createRoot } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import {
   deriveOfficialUiHostListUpdatesModule,
-  projectInstructionsDraftHook,
   projectInstructionsTarget,
 } from "../scripts/official-ui-host-list-updates.mjs";
+import { frame, original, rendererImports } from "./support/official-project-runtime.mjs";
 
-test("the pinned project editor connects both retained and visible instruction drafts", () => {
-  const assets = path.resolve(process.env.CLAUDEX_OFFICIAL_EXTRACTED ?? ".restore/archive-extracted", "claude-frontend-4.4212.0/src/cloud/assets/v1");
-  const source = fs.readFileSync(path.join(assets, projectInstructionsTarget), "utf8");
-  const derived = deriveOfficialUiHostListUpdatesModule(projectInstructionsTarget, source);
-  assert.ok(derived.includes("[C, w] = claudexUseProjectInstructions(f.prompt_template, T, protectedDraft)"));
-  assert.ok(derived.includes("[y, b] = claudexUseProjectInstructions(t)"));
-  assert.ok(derived.includes("(w(T.current), l());"));
-  assert.ok(derived.includes("await R({ prompt_template: e });"));
+const source = deriveOfficialUiHostListUpdatesModule(projectInstructionsTarget, original(projectInstructionsTarget));
+const { S: createRoot, Wo: { flushSync }, Qo: jsx } = frame;
+
+function mount(t) {
+  const node = document.body.appendChild(document.createElement("div"));
+  const errors = [], saved = [], closed = [], updates = [];
+  const dialog = vm.runInNewContext(source.replace(/import\{[^{}]+\}from"[^"]+";/g, "")
+    .replace(/export\{N as t\};$/, "N"), {
+    ...rendererImports(source),
+    m: "textarea",
+    h: ({ onClick, children, disabled, busy }) => jsx("button", { onClick, children, disabled: disabled || busy }),
+    p: { Root: ({ open, children }) => open ? children : null, Popup: ({ children }) => children,
+      Header: () => null, Footer: ({ children }) => children },
+    O: message => message.defaultMessage,
+    re: () => ({ locale: "en-US", formatMessage: message => message.defaultMessage }),
+    ae: () => ({ instructionsProvide: {} }), v: () => 0, D: () => () => false,
+    y: view => view, g: () => false, te: () => 0, E: () => "instructions", ne: () => {},
+    x: () => "ltr", S: () => false, C: (_, name) => name, w: () => false, _: /never/,
+    k: uuid => ({ mutateAsync: patch => new Promise((resolve, reject) => saved.push({ uuid, patch, resolve, reject })) }),
+    j: () => () => {}, T: () => ({ addError: message => errors.push(message) }), ie: () => {},
+  });
+  const root = createRoot(node);
+  t.after(() => { flushSync(() => root.unmount()); node.remove(); });
+  const input = () => node.querySelector("textarea");
+  const show = (text, { uuid = "first", open = true, companion = false } = {}) => {
+    flushSync(() => root.render(jsx(dialog, {
+      project: { uuid, prompt_template: text, name: uuid },
+      currentView: open ? "instructions" : undefined,
+      onClose: () => closed.push(uuid),
+      onAfterUpdate: companion ? () => updates.push(uuid) : undefined,
+    }, uuid)));
+  };
+  const edit = text => flushSync(() => {
+    const field = input();
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(field, text);
+    field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  const click = label => flushSync(() => {
+    const button = [...node.querySelectorAll("button")].find(el => el.textContent === label);
+    assert.ok(button && !button.disabled, label);
+    button.click();
+  });
+  return { show, edit, click, value: () => input()?.value, saved, errors, closed, updates };
+}
+
+const settle = () => new Promise(done => setImmediate(done));
+
+test("a pristine editor follows refreshed instructions, including after undoing a local edit", async t => {
+  const f = mount(t);
+  f.show("A");
+  f.show("B");
+  assert.equal(f.value(), "B");
+  f.edit("unsaved");
+  f.show("C");
+  assert.equal(f.value(), "unsaved");
+  f.edit("C");
+  f.show("D");
+  await settle();
+  assert.equal(f.value(), "D");
 });
 
-test("saved instructions refresh pristine editors while retaining open and cancelled drafts", async t => {
-  const dom = new JSDOM('<div id="root"></div>');
-  const previous = { window: globalThis.window, document: globalThis.document, IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT };
-  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
-  const useInstructions = vm.runInNewContext(`${projectInstructionsDraftHook}\nclaudexUseProjectInstructions`, {
-    n: React.useState, r: React.useRef, c: React.useEffect,
-  });
-  const root = createRoot(document.getElementById("root"));
-  t.after(async () => { await act(async () => root.unmount()); dom.window.close(); Object.assign(globalThis, previous); });
-  let edit, close, protect;
-  function Editor({ initial, onChange }) {
-    const [draft, setDraft] = useInstructions(initial);
-    edit = value => { setDraft(value); onChange(value); };
-    return React.createElement("output", null, draft);
-  }
-  function Project({ saved, open }) {
-    const live = React.useRef(saved);
-    const protectedDraft = React.useRef();
-    const [draft, setDraft] = useInstructions(saved, live, protectedDraft);
-    protect = value => { protectedDraft.current = value; };
-    close = () => setDraft(live.current);
-    return open ? React.createElement(Editor, { initial: draft, onChange: value => { live.current = value; } }) : null;
-  }
-  const render = async (saved, open = true) => act(async () => root.render(React.createElement(Project, { saved, open })));
-  const value = () => document.querySelector("output")?.textContent;
-  await render("A");
-  await render("B");
-  assert.equal(value(), "B");
-  await act(async () => edit("UNSAVED"));
-  await render("C");
-  assert.equal(value(), "UNSAVED");
-  await act(async () => close());
-  await render("C", false);
-  await render("D", false);
-  await render("D");
-  assert.equal(value(), "UNSAVED");
-  await render("UNSAVED");
-  await render("");
-  assert.equal(value(), "");
-  await render("E", false);
-  await render("E");
-  assert.equal(value(), "E");
+test("cancel preserves a draft until the saved value catches up, scoped to the open project", async t => {
+  const f = mount(t);
+  f.show("A");
+  f.edit("draft");
+  f.click("Cancel");
+  f.show("B", { open: false });
+  f.show("B");
+  assert.equal(f.value(), "draft");
+  f.show("draft");
+  await settle();
+  f.show("");
+  assert.equal(f.value(), "");
+  f.edit("private");
+  f.show("second instructions", { uuid: "second" });
+  assert.equal(f.value(), "second instructions");
+});
 
-  await act(async () => edit("Retry draft"));
-  protect(true);
-  await render("Retry draft");
-  await render("E");
-  protect("Retry draft");
-  assert.equal(value(), "Retry draft");
-  await act(async () => close());
-  await render("E", false);
-  await render("E");
-  assert.equal(value(), "Retry draft");
-  protect(undefined);
-  await render("Retry draft");
-  await render("F");
-  assert.equal(value(), "F");
+test("save waits for confirmation, protects the retry draft through rollback and clears only the submitted edit", async t => {
+  const f = mount(t);
+  f.show("A");
+  f.edit("retry");
+  f.click("Save instructions");
+  assert.deepEqual(f.closed, []);
+  assert.equal(f.saved[0].uuid, "first");
+  assert.equal(f.saved[0].patch.prompt_template, "retry");
+  f.show("retry");
+  f.show("A");
+  f.saved[0].reject(Error("Busy"));
+  await settle();
+  assert.equal(f.errors.length, 1);
+  assert.deepEqual(f.closed, []);
+  assert.equal(f.value(), "retry");
+  f.click("Cancel");
+  f.show("A", { open: false });
+  f.show("A", { companion: true });
+  assert.equal(f.value(), "retry");
+  f.click("Save instructions");
+  f.saved[1].resolve();
+  await settle();
+  assert.deepEqual(f.updates, ["first"]);
+  assert.deepEqual(f.closed, ["first", "first"]);
+  f.show("retry", { open: false });
+  f.show("new");
+  assert.equal(f.value(), "new");
+});
 
+test("a later edit survives an earlier save, and clearing saves an empty string", async t => {
+  const f = mount(t);
+  f.show("before");
+  f.edit("sent");
+  f.click("Save instructions");
+  f.edit("before");
+  f.show("sent");
+  f.saved[0].resolve();
+  await settle();
+  assert.deepEqual(f.closed, []);
+  assert.equal(f.value(), "before");
+  f.edit("  ");
+  assert.equal(f.value(), "  ");
+  f.click("Clear instructions");
+  assert.equal(f.saved[1].patch.prompt_template, "");
+  f.saved[1].resolve();
+  await settle();
+  assert.deepEqual(f.closed, ["first"]);
 });

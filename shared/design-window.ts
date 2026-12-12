@@ -8,7 +8,7 @@ import type { Conversation, Turn } from "./types";
 
 export type DesignWindowConversation = Pick<
   Conversation,
-  "id" | "updatedAt"
+  "id" | "updatedAt" | "title"
 > & {
   blankArtifact: BlankArtifact;
   lastTurn?: Pick<Turn, "id" | "status">;

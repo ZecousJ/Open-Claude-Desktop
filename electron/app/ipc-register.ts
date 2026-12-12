@@ -83,7 +83,12 @@ export function register() {
     const found = mainState.store.conversation(
       z.string().min(1).parse(conversationId),
     );
-    return { turns: found.turns, savedBranches: found.savedBranches };
+    return {
+      turns: structuredClone(found.turns),
+      savedBranches: found.savedBranches
+        ? structuredClone(found.savedBranches)
+        : found.savedBranches,
+    };
   });
   handle("searchConversations", (query: unknown, options: unknown) =>
     searchLocalConversations(
@@ -105,10 +110,12 @@ export function register() {
     dismissedBackgroundTasks: mainState.backgroundHistory.list(),
     replyFeedback: mainState.replyFeedback.all(),
     settings: rendererSettings(),
-    conversations: mainState.store.conversations.filter(
-      (c) => !isDeviceExecutionCopy(c),
+    conversations: structuredClone(
+      mainState.store.conversations.filter(
+        (c) => !isDeviceExecutionCopy(c),
+      ),
     ),
-    projects: mainState.store.projects,
+    projects: structuredClone(mainState.store.projects),
     engine: mainState.engine.state,
     approvals: mainState.engine.approvals.filter(
       (approval) =>

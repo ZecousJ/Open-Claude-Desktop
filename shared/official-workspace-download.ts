@@ -1,3 +1,13 @@
+import type { Conversation } from "./types";
+
+export const coworkDeliveryPrefix = "/__claudex/cowork-delivery/";
+
+export function canReadLocalCoworkFiles(c: Conversation | undefined, owner?: string): boolean {
+  return !!owner && c?.mode === "cowork" && !c.cloudHosted && !c.cloudEnvironmentId &&
+    (c.environment?.kind ?? "local") === "local" && !c.linkedToComputer && !c.chatDeviceBinding &&
+    (!c.sessionAuthors || (c.sessionAuthors.ownerAccountUuid === owner && c.sessionAuthors.viewerAccountUuid === owner));
+}
+
 const sessionKey = "(?:session|cse)_([a-f0-9]{32})";
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 const sessionFile = new RegExp(`^/v1/code/sessions/${sessionKey}/file$`);

@@ -149,6 +149,7 @@ export class ControlLink {
   private heartbeatMs: number = webLimits.heartbeatMs;
   private nextId = 0;
   private pending = new Map<string, Pending>();
+  private welcomeListeners = new Set<() => void>();
   private nextDelay?: number;
   /** The id Go gave this runner in its last welcome. */
   runnerId?: string;
@@ -159,6 +160,13 @@ export class ControlLink {
   /** Up and welcomed: frames reach Go. */
   get connected() {
     return this.open && this.welcomed;
+  }
+  /** Subscribes to `welcome` events (initial connect and reconnects). */
+  onWelcome(listener: () => void): () => void {
+    this.welcomeListeners.add(listener);
+    return () => {
+      this.welcomeListeners.delete(listener);
+    };
   }
   start() {
     if (!this.stopped) return;
@@ -285,6 +293,15 @@ export class ControlLink {
         this.heartbeatMs = frame.heartbeatMs;
         this.startTimers();
         this.options.handlers.welcome?.(frame);
+        for (const listener of this.welcomeListeners) {
+          try {
+            listener();
+          } catch (error) {
+            this.log(
+              `claudex-runner: welcome listener failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
         return;
       case "call":
         this.options.handlers.call(frame);

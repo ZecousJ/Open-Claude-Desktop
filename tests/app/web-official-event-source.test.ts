@@ -164,6 +164,22 @@ test("EventSource delegates foreign origins, other paths and query variants to n
   assert.equal(f.subscriptions, 0);
 });
 
+test("EventSource routes single-server MCP bootstrap with via=one-connector through bridge", async () => {
+  const requests: any[] = [];
+  const f = setup(async (request) => {
+    requests.push(request);
+    return answer();
+  });
+  const singlePath = `${path}?server_uuid=owned&via=one-connector`;
+  const source = new f.Source(singlePath, { withCredentials: true });
+  assert.equal((source as any).native, undefined);
+  assert.equal(f.nativeCalls.length, 0);
+  await tick();
+  assert.deepEqual(requests, [{ method: "GET", path: singlePath }]);
+  assert.equal(source.readyState, f.Source.CLOSED);
+  assert.equal(f.subscriptions, 0);
+});
+
 test("EventSource close before opening performs no authenticated request", async () => {
   let reads = 0;
   const f = setup(async () => {

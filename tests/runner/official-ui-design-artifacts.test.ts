@@ -4,14 +4,19 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import type { AppContext, IpcHandle } from "../../electron/app/app-context";
-import { registerBlankArtifactHandlers } from "../../electron/ipc/blank-artifacts";
+import { registerArtifactLibraryHandlers } from "../../electron/ipc/artifact-library";
+import { ArtifactLibrary } from "../../electron/artifacts/artifact-library";
+import { artifactNoteKey } from "../../shared/artifact-notes";
 import { organizationUuid } from "../../electron/official-ui/api/context";
 import { Store } from "../../electron/store/store";
 import type { WebAppContext } from "../../runner/src/web-app-context";
 import { blankArtifactInitialContent } from "../../shared/blank-artifacts";
 import {
   officialDesignArtifactRoute,
+  officialSlidesType,
+  officialWhiteboardType,
   officialDesignWorkspaceDestination,
+  officialStandaloneDesignDestination,
 } from "../../shared/official-design-artifacts";
 import {
   isOfficialUiAction,
@@ -45,6 +50,42 @@ const payload = {
   entrypoint: "gallery",
 };
 
+test("the standalone Design entry opens the Claudex design page outside the app", () => {
+  const origin = "https://claudex.example.test";
+  const destination = (route: string) =>
+    officialStandaloneDesignDestination(new URL(route, origin), origin);
+
+  assert.equal(
+    destination("/design?via=design_artifacts_banner&noredir=1&organization_uuid=local"),
+    "https://claudex.zecous.cn/design?noredir=1",
+  );
+  assert.equal(destination("/design"), undefined);
+  assert.equal(destination("/artifacts/design?noredir=1"), undefined);
+  assert.equal(destination("https://foreign.example.test/design?noredir=1"), undefined);
+});
+
+test("standalone Design projects and settings keep only public navigation parameters", () => {
+  const origin = "https://claudex.example.test";
+  const destination = (route: string) =>
+    officialStandaloneDesignDestination(new URL(route, origin), origin);
+  const project = "/design/p/00000000-0000-0000-0000-000000000157";
+
+  assert.equal(destination(project), `https://claudex.zecous.cn${project}`);
+  assert.equal(destination(`${project}?noredir=1`), `https://claudex.zecous.cn${project}?noredir=1`);
+  assert.equal(destination(`${project}?move=review`), `https://claudex.zecous.cn${project}?move=review`);
+  assert.equal(
+    destination(`https://user:secret@claudex.example.test${project}?noredir=1&move=review&org=local&token=secret#secret`),
+    `https://claudex.zecous.cn${project}?noredir=1&move=review`,
+  );
+  assert.equal(destination(`${project}?noredir=0&move=other`), `https://claudex.zecous.cn${project}`);
+  assert.equal(destination("/design/settings?open_in_browser=1&org=local"), "https://claudex.zecous.cn/design/settings");
+  assert.equal(destination("/settings/design-systems"), undefined);
+  assert.equal(destination(`/code/artifact/${design}?org=${organization}`), undefined);
+  assert.equal(destination("/design/p/invalid?move=review"), undefined);
+  assert.equal(destination(`${project}/nested`), undefined);
+  assert.equal(destination(`https://foreign.example.test${project}?noredir=1`), undefined);
+});
+
 function fixture(t: TestContext) {
   const root = mkdtempSync(path.join(os.tmpdir(), "official-design-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -57,17 +98,25 @@ function fixture(t: TestContext) {
   let identity = {};
   let retireOnRead = false;
   let writes = 0;
-  registerBlankArtifactHandlers(
+  const library = new ArtifactLibrary(root);
+  registerArtifactLibraryHandlers(
     (name, handler) =>
       handlers.set(name, (...args: unknown[]) => {
         if (name === "createBlankArtifact") writes++;
         return handler(...args);
       }),
+    () => library,
+    () => assert.fail("Unexpected share deletion"),
     app as unknown as AppContext,
   );
+  handlers.set("updateConversation", async (id: string, patch: { title: string }) => {
+    const row = store.conversations.find(c => c.id === id)!;
+    await store.persistChatMetadata(row, patch, () => true);
+    return row;
+  });
   handlers.set("snapshot", () => {
     if (retireOnRead) identity = {};
-    return { conversations: store.conversations, projects: [] };
+    return { conversations: store.conversations, projects: [], artifactLibrary: library.list() };
   });
   const ctx = {
     userId,
@@ -148,6 +197,7 @@ function fixture(t: TestContext) {
     write,
     root,
     store,
+    library,
     options: dispatcher.options,
     retire: () => (identity = {}),
     retireOnRead: () => (retireOnRead = true),
@@ -168,9 +218,9 @@ test("the Design gallery creates a real blank file and replays the same slug", a
     isOfficialUiAction("POST", create.replace(design, otherType)),
     false,
   );
-  assert.deepEqual(await (await f.fetch(types)).json(), {
-    types: [{ slug: design, title: "Design" }],
-  });
+  const options = (await (await f.fetch(types)).json()).types;
+  assert.deepEqual(options.map((item: {slug: string}) => item.slug),
+    [design, officialSlidesType.slug, officialWhiteboardType.slug]);
   const target = `${create}&idempotency_key=${requestId}`;
   const response = await f.post(target);
   assert.equal(response.status, 200, await response.clone().text());
@@ -243,6 +293,60 @@ test("invalid, foreign, retired and unavailable requests cannot create Design fi
   f.options.officialUiActions = false;
   assert.deepEqual(await (await f.fetch(types)).json(), { types: [] });
   assert.equal((await f.post(create)).status, 501);
+});
+
+test("slides and whiteboards persist their own source and type before acknowledging creation", async t => {
+  const f = fixture(t);
+  for (const [kind, type] of [["slides", officialSlidesType], ["whiteboard", officialWhiteboardType]] as const) {
+    const key = crypto.randomUUID();
+    const target = create.replace(design, type.slug) + "&idempotency_key=" + key;
+    const response = await f.post(target);
+    assert.equal(response.status, 200);
+    const { slug } = await response.json();
+    assert.deepEqual(await (await f.post(target)).json(), { slug });
+    const row = new Store(f.root).conversation(key);
+    assert.equal(row.blankArtifact?.frameType, kind);
+    assert.equal(row.blankArtifact?.frameTypeSlug, type.slug);
+    assert.equal(row.blankArtifact?.id, slug);
+    assert.equal(readFileSync(path.join(row.cwd!, row.blankArtifact!.file), "utf8"), blankArtifactInitialContent(kind));
+    assert.notEqual((await f.post(create + "&idempotency_key=" + key)).status, 200);
+  }
+});
+
+test("Frame changes persist across gallery reloads and require a current owner", async t => {
+  const f = fixture(t);
+  const { slug } = await (await f.post(create)).json();
+  const rename = `/api/frame/retitle/${slug}?org=${organization}`;
+  const favorite = `/api/frame/favorite/${slug}?org=${organization}`;
+  const viewed = `/api/frame/viewed/${slug}?org=${organization}`;
+  const list = `/api/frame/artifacts?rel=favorited&org=${organization}`;
+  assert.equal((await f.write({ method: "POST", path: favorite })).status, 409);
+  assert.equal((await f.fetch(favorite.replace(organization, otherType), { method: "POST" })).status, 404);
+  assert.equal((await f.post(rename.replace(slug, otherType), { title: "Other" })).status, 404);
+  assert.equal((await f.post(rename, { title: " " })).status, 400);
+  const updated = await f.post(rename, { title: "新版", if_title: payload.title });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).replaced_title, payload.title);
+  assert.equal((await (await f.post(rename, { title: "旧版", if_title: payload.title })).json()).skipped, "title_changed");
+  assert.equal(new Store(f.root).conversations[0].title, "新版");
+  assert.equal((await f.fetch(favorite, { method: "POST" })).status, 204);
+  assert.deepEqual(new ArtifactLibrary(f.root).list().pinned, [slug]);
+  const [item] = (await (await f.fetch(list)).json()).artifacts;
+  assert.equal(item.title, "新版");
+  assert.equal(item.renamable, true);
+  assert.equal(item.deletable, false);
+  assert.equal(item.starred, true);
+  const note = artifactNoteKey(slug);
+  f.library.notes.update(note, { viewed: true, name: "Local note" });
+  assert.equal((await f.fetch(viewed, { method: "DELETE" })).status, 204);
+  const preserved = new ArtifactLibrary(f.root).notes.all()[note];
+  assert.equal(preserved.viewedAt, undefined);
+  assert.equal(preserved.name, "Local note");
+  assert.equal((await f.fetch(favorite, { method: "DELETE" })).status, 204);
+  assert.deepEqual((await (await f.fetch(list)).json()).artifacts, []);
+  f.store.persistChatMetadata = async () => { throw Error("Save unavailable"); };
+  assert.equal((await f.post(rename, { title: "Unavailable" })).status, 503);
+  assert.equal(new Store(f.root).conversations[0].title, "新版");
 });
 
 test("the gallery shows only visible owned designs, honors filters and keeps reads independent of writes", async (t) => {

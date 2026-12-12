@@ -158,3 +158,179 @@ export function marketplaceSource(value: unknown): string {
 
 export const ownerRepo =
   /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98})\/[A-Za-z0-9._-]{1,100}$/;
+
+const gitHostPattern = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+const gitRefPattern = /^[A-Za-z0-9._/-]{1,128}$/;
+// eslint-disable-next-line no-control-regex
+const gitControlPattern = /[\u0000-\u001f\u007f\s]/;
+const scpSshPattern = /^git@([^:/\s]+):(.+)$/;
+
+export interface DirectGitPluginSource {
+  transport: "https" | "ssh" | "github-shorthand";
+  primarySource: string;
+  httpsUrl: string;
+  fallbackHttpsUrl?: string;
+  host: string;
+  repoPath: string;
+  repoName: string;
+  canonicalKey: string;
+  ref?: string;
+}
+
+function validateGitRepoSegments(rawPath: string): { repoPath: string; repoName: string } {
+  const cleaned = rawPath.replace(/^\/+/, "").replace(/\.git$/i, "");
+  const segments = cleaned.split("/");
+  if (segments.length < 2 || segments.length > 6)
+    throw new Error("Enter a valid Git repository path (owner/repo).");
+  for (const segment of segments) {
+    if (
+      !segment ||
+      segment === "." ||
+      segment === ".." ||
+      segment.startsWith("-") ||
+      !/^[A-Za-z0-9._-]{1,100}$/.test(segment)
+    )
+      throw new Error("The Git repository path contains unsupported characters.");
+  }
+  const repoPath = segments.join("/");
+  return { repoPath, repoName: segments[segments.length - 1]! };
+}
+
+function validateGitRef(rawRef: string | undefined): string | undefined {
+  if (rawRef === undefined || rawRef === "") return undefined;
+  if (
+    rawRef.startsWith("-") ||
+    rawRef.includes("..") ||
+    rawRef.includes("//") ||
+    rawRef.endsWith("/") ||
+    !gitRefPattern.test(rawRef)
+  )
+    throw new Error("The Git ref contains unsupported characters.");
+  return rawRef;
+}
+
+/**
+ * Direct Git plugin target for `/plugin install <git-url|owner/repo>`.
+ * Accepts `https://`, `git@host:owner/repo`, `ssh://git@host/owner/repo`,
+ * and GitHub `owner/repo` shorthand (with optional `#ref`). Refuses local
+ * paths, `file:`, `http:`, `ext::`, credentials, traversal, and flag injection.
+ */
+export function parseDirectGitPluginSource(value: unknown): DirectGitPluginSource {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) throw new Error("Enter a GitHub repository or a Git URL.");
+  if (raw.length > 500) throw new Error("That address is too long.");
+  if (raw.startsWith("-") || gitControlPattern.test(raw))
+    throw new Error("Use a GitHub owner/repo, https://, or git@ Git URL.");
+  if (
+    raw.startsWith("/") ||
+    raw.startsWith("./") ||
+    raw.startsWith("../") ||
+    raw.startsWith("~/") ||
+    /^[A-Za-z]:[\\/]/.test(raw) ||
+    /^(?:file|http|ftp|javascript|data|ext):/i.test(raw)
+  )
+    throw new Error("Local paths and non-Git URLs are not allowed.");
+
+  const hashIndex = raw.indexOf("#");
+  const target = hashIndex >= 0 ? raw.slice(0, hashIndex) : raw;
+  const ref = validateGitRef(hashIndex >= 0 ? raw.slice(hashIndex + 1) : undefined);
+
+  if (ownerRepo.test(target)) {
+    const { repoPath, repoName } = validateGitRepoSegments(target);
+    const host = "github.com";
+    const httpsUrl = `https://${host}/${repoPath}.git`;
+    return {
+      transport: "github-shorthand",
+      primarySource: repoPath,
+      httpsUrl,
+      host,
+      repoPath,
+      repoName,
+      canonicalKey: `${host}/${repoPath.toLowerCase()}`,
+      ...(ref ? { ref } : {}),
+    };
+  }
+
+  const scp = scpSshPattern.exec(target);
+  if (scp) {
+    const host = scp[1]!.toLowerCase();
+    if (!gitHostPattern.test(host) || host.startsWith("-"))
+      throw new Error("The SSH Git host is not valid.");
+    const { repoPath, repoName } = validateGitRepoSegments(scp[2]!);
+    const sshUrl = `git@${host}:${repoPath}.git`;
+    const httpsUrl = `https://${host}/${repoPath}.git`;
+    return {
+      transport: "ssh",
+      primarySource: sshUrl,
+      httpsUrl,
+      fallbackHttpsUrl: httpsUrl,
+      host,
+      repoPath,
+      repoName,
+      canonicalKey: `${host}/${repoPath.toLowerCase()}`,
+      ...(ref ? { ref } : {}),
+    };
+  }
+
+  let url: URL;
+  try {
+    url = new URL(target);
+  } catch {
+    throw new Error("Use a GitHub owner/repo, https://, or git@ Git URL.");
+  }
+
+  if (url.protocol === "https:") {
+    if (url.username || url.password || url.search || !url.hostname)
+      throw new Error("Use an https:// Git repository URL without credentials or query parameters.");
+    const host = url.hostname.toLowerCase();
+    if (!gitHostPattern.test(host))
+      throw new Error("The Git host is not valid.");
+    const { repoPath, repoName } = validateGitRepoSegments(url.pathname);
+    const port = url.port ? `:${url.port}` : "";
+    const httpsUrl = `https://${host}${port}/${repoPath}.git`;
+    return {
+      transport: "https",
+      primarySource: httpsUrl,
+      httpsUrl,
+      host,
+      repoPath,
+      repoName,
+      canonicalKey: `${host}${port}/${repoPath.toLowerCase()}`,
+      ...(ref ? { ref } : {}),
+    };
+  }
+
+  if (url.protocol === "ssh:") {
+    if (url.password || url.search || !url.hostname || (url.username && url.username !== "git"))
+      throw new Error("Use an ssh://git@host/owner/repo Git URL.");
+    const host = url.hostname.toLowerCase();
+    if (!gitHostPattern.test(host))
+      throw new Error("The SSH Git host is not valid.");
+    const { repoPath, repoName } = validateGitRepoSegments(url.pathname);
+    const port = url.port && url.port !== "22" ? `:${url.port}` : "";
+    const sshUrl = `ssh://git@${host}${port}/${repoPath}.git`;
+    const httpsUrl = `https://${host}/${repoPath}.git`;
+    return {
+      transport: "ssh",
+      primarySource: sshUrl,
+      httpsUrl,
+      ...(port ? {} : { fallbackHttpsUrl: httpsUrl }),
+      host,
+      repoPath,
+      repoName,
+      canonicalKey: `${host}/${repoPath.toLowerCase()}`,
+      ...(ref ? { ref } : {}),
+    };
+  }
+
+  throw new Error("Use a GitHub owner/repo, https://, or git@ Git URL.");
+}
+
+/** Normalized canonical key (`host/owner/repo`) for duplicate Git source detection. */
+export function normalizeGitPluginSourceKey(value: unknown): string | undefined {
+  try {
+    return parseDirectGitPluginSource(value).canonicalKey;
+  } catch {
+    return undefined;
+  }
+}

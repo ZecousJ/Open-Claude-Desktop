@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { AppContext, IpcHandle } from "../app/app-context";
 import type { Conversation } from "../../shared/types";
 import type { ProjectFile } from "../../shared/project-files";
+import { officialFrameTypeForKind } from "../../shared/official-design-artifacts";
 import { artifactOutputKinds } from "../../shared/artifact-output";
 import {
   blankArtifactCreateInFlightCode,
@@ -29,13 +30,15 @@ const createInput = z
   .object({
     requestId: identity,
     kind: z.enum(artifactOutputKinds),
+    frameType: z.enum(["whiteboard", "slides"]).optional(),
     name: z.string().trim().min(1).max(200),
     providerId: z.string().min(1).max(200),
     model: z.string().min(1).max(200),
     retryInFlight: z.literal(true).optional(),
   })
   .strict()
-  .refine((input) => !input.retryInFlight || input.kind === "design");
+  .refine(({ kind, frameType }) => !frameType || kind === (frameType === "whiteboard" ? "design" : "slides"))
+  .refine((input) => !input.retryInFlight || input.kind === "design" || input.kind === "slides");
 type CreateInput = z.infer<typeof createInput>;
 const saveInput = readInput
   .extend({
@@ -106,7 +109,7 @@ export function registerBlankArtifactHandlers(
     AppContext["store"],
     Map<
       string,
-      { kind: CreateInput["kind"]; result: Promise<CreatedBlankArtifact> }
+      { kind: CreateInput["kind"] | "whiteboard"; result: Promise<CreatedBlankArtifact> }
     >
   >();
   handle("createBlankArtifact", async (raw: unknown) => {
@@ -116,9 +119,10 @@ export function registerBlankArtifactHandlers(
     let requests = pending.get(store);
     if (!requests) pending.set(store, (requests = new Map()));
     const previous = requests.get(input.requestId);
+    const kind = input.frameType ?? input.kind;
     if (previous) {
+      if (previous.kind !== kind) throw fail();
       if (input.retryInFlight) {
-        if (previous.kind !== input.kind) throw fail();
         throw Object.assign(
           new Error("Design creation is still in progress."),
           {
@@ -126,11 +130,9 @@ export function registerBlankArtifactHandlers(
           },
         );
       }
-      const value = await previous.result;
-      if (value.conversation.blankArtifact?.kind !== input.kind) throw fail();
-      return value;
+      return previous.result;
     }
-    const request = { kind: input.kind, result: create(input) };
+    const request = { kind, result: create(input) };
     requests.set(input.requestId, request);
     try {
       return await request.result;
@@ -174,7 +176,7 @@ export function registerBlankArtifactHandlers(
     if (existing) {
       if (
         existing.mode !== "chat" ||
-        existing.blankArtifact?.kind !== input.kind
+        (existing.blankArtifact?.frameType ?? existing.blankArtifact?.kind) !== (input.frameType ?? input.kind)
       )
         throw fail();
       return receipt(existing);
@@ -186,7 +188,8 @@ export function registerBlankArtifactHandlers(
       true,
     );
     const file = path.join(directory, blankArtifactFiles[input.kind]);
-    const initial = blankArtifactInitialContent(input.kind);
+    const initial = blankArtifactInitialContent(input.frameType ?? input.kind);
+    const frame = input.frameType && officialFrameTypeForKind(input.frameType);
     let created = false;
     try {
       fs.writeFileSync(file, initial, { flag: "wx", mode: 0o600 });
@@ -219,6 +222,7 @@ export function registerBlankArtifactHandlers(
       blankArtifact: {
         id: randomUUID(),
         kind: input.kind,
+        ...(frame && { frameType: frame.kind, frameTypeSlug: frame.slug, contractVersion: frame.contractVersion }),
         name: input.kind === "dashboard" ? "Dashboard" : "Untitled",
         file: blankArtifactFiles[input.kind],
         createdAt: now,

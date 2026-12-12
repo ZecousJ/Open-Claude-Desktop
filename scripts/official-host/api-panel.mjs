@@ -1,33 +1,106 @@
 import {
-  Do as useState,
-  Eo as useRef,
-  Ja as jsxs,
-  qa as jsx,
-  vo as useEffect,
-} from "./vendor-frame-iz8L1jC9.js";
-import { l as Message, p as useIntl } from "./vendor-intl-D9Num-b5.js";
+  Banner,
+  Button,
+  ConfirmDialog,
+  Dialog,
+  Icon,
+  Menu,
+  Message,
+  SettingsNest,
+  SettingsRow,
+  SettingsSection,
+  Skeleton,
+  TextField,
+  Tooltip,
+  jsx,
+  jsxs,
+  useEffect,
+  useIntl,
+  useNotices,
+  useRef,
+  useState,
+} from "./claudex-official-exports.js";
+import { Select } from "./claudex-official-usage-exports.js";
 import {
-  Ac as Tooltip,
-  BO as Icon,
-  E9 as ConfirmDialog,
-  Ft as Dialog,
-  Op as Menu,
-  Qm as Select,
-  ah as Banner,
-  eS as TextField,
-  tw as Button,
-  uR as Skeleton,
-} from "./shared-frame-DH1u5uQk.js";
-import {
-  GG as SettingsSection,
-  MD as SettingsNest,
-  cR as SettingsRow,
-} from "./shared-1-B16QIYNI.js";
-import { oS as useNotices } from "./shared-l-p-m-w-2-BMCa56Vr.js";
-import { t as ScheduledPage } from "./cd75b47e6-CviZ0ZTQ.js";
-import { t as PageHeader } from "./cf35aed38-DldzGkLV.js";
-import { n as Card } from "./cbb0b7045-DDrVn_Qs.js";
-import { i as EmptyRow, n as KeysTable } from "./cc02a252c-BWhVikhs.js";
+  ApiCard as Card,
+  EmptyRow,
+  KeysTable,
+  PageHeader,
+  ScheduledPage,
+} from "./claudex-official-api-exports.js";
+
+import { AccountBalanceRecharge } from "./claudex-host-usage.js";
+import { useUsageLocale } from "./claudex-usage-activity.js";
+
+function ApiBalance() {
+  const locale = useUsageLocale();
+  const { locale: language } = useIntl();
+  const supported =
+    globalThis.__claudexInlineBilling === true ||
+    typeof globalThis.__claudexReadBalance === "function";
+  const [state, setState] = useState(() => ({
+    status: supported ? "loading" : "unavailable",
+    value: null,
+  }));
+  useEffect(() => {
+    if (!supported) {
+      setState({ status: "unavailable", value: null });
+      return;
+    }
+    const controller = new AbortController();
+    const fail = () => {
+      if (controller.signal.aborted) return;
+      setState((prev) =>
+        prev.status === "ready" ? prev : { status: "unavailable", value: null },
+      );
+    };
+    const refresh = async () => {
+      try {
+        if (typeof globalThis.__claudexReadBalance === "function") {
+          const value = await globalThis.__claudexReadBalance();
+          if (!controller.signal.aborted) {
+            if (Number.isFinite(value)) setState({ status: "ready", value });
+            else fail();
+          }
+          return;
+        }
+        const response = await fetch("/api/__claudex/billing-panel/balance", {
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          fail();
+          return;
+        }
+        const { balance } = await response.json();
+        if (!controller.signal.aborted) {
+          if (Number.isFinite(balance)) setState({ status: "ready", value: balance });
+          else fail();
+        }
+      } catch {
+        fail();
+      }
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refresh);
+    };
+  }, [supported]);
+  if (!supported || state.status === "unavailable") return null;
+  const title = locale.ready
+    ? locale.text("Balance")
+    : String(language || "").toLowerCase().startsWith("zh")
+      ? "余额"
+      : "Balance";
+  return jsx(SettingsSection, {
+    title,
+    children:
+      state.status === "ready" && locale.ready && state.value !== null
+        ? jsx(AccountBalanceRecharge, { amount: locale.money(state.value), locale })
+        : jsx(Skeleton, { width: 112, height: 28 }),
+  });
+}
 
 const prefix = "/api/claudex/api-management/";
 const noValue = "–";
@@ -41,22 +114,6 @@ const vendorMarks = new Set([
   "deepseek",
 ]);
 const emptyRead = { value: undefined, error: "", pending: true };
-
-function ApiBalance({ balance, onReload }) {
-  const intl = useIntl();
-  const amount = balance.value?.balance;
-  return jsx(SettingsSection, {
-    title: message("Balance", "claudex-api-balance"),
-    children: Number.isFinite(amount)
-      ? jsx("span", {
-          className: "text-heading-semibold text-primary tabular-nums",
-          children: intl.formatNumber(amount, { style: "currency", currency: "USD" }),
-        })
-      : balance.error
-        ? jsx(Failure, { retry: onReload, children: balance.error })
-        : jsx(Skeleton, { width: 88, height: 24 }),
-  });
-}
 const keyNameLimit = 100;
 const keyStatus = {
   inactive: "Disabled",
@@ -227,22 +284,6 @@ function ModelRow({ leading, label, rate, count, select }) {
         className: "flex min-w-0 items-center justify-end gap-xs",
         children: [count, select],
       }),
-    }),
-  });
-}
-
-function ModelRowsSkeleton() {
-  return jsx(SettingsNest, {
-    padding: "none",
-    children: jsx("ul", {
-      className: "divide-y divide-alpha-1",
-      "aria-hidden": true,
-      children: [0, 1, 2].map((index) => jsx(ModelRow, {
-        leading: jsx(Skeleton, { width: 20, height: 20 }),
-        label: jsx(Skeleton, { width: 72, height: 16 }),
-        count: jsx(Skeleton, { width: 64, height: 20 }),
-        select: jsx(Skeleton, { width: 144, height: 32 }),
-      }, index)),
     }),
   });
 }
@@ -911,7 +952,6 @@ export function HostApiPanel({ refreshBootstrap }) {
   const [groups, setGroups] = useState(emptyRead);
   const [rates, setRates] = useState(emptyRead);
   const [keys, setKeys] = useState(emptyRead);
-  const [balance, setBalance] = useState(emptyRead);
   const [creating, setCreating] = useState(false);
   const [selectionPending, setSelectionPending] = useState(false);
   const [revoking, setRevoking] = useState(null);
@@ -970,14 +1010,10 @@ export function HostApiPanel({ refreshBootstrap }) {
   useEffect(() => {
     const controller = new AbortController();
     session.current = controller;
-    const refreshBalance = () => void load("balance", setBalance, controller).catch(() => {});
-    refreshBalance();
     void loadGroups(controller);
     void load("rates", setRates, controller).catch(() => {});
     void load("keys", setKeys, controller).catch(() => {});
-    window.addEventListener("focus", refreshBalance);
     return () => {
-      window.removeEventListener("focus", refreshBalance);
       controller.abort();
       session.current = null;
     };
@@ -1093,10 +1129,7 @@ export function HostApiPanel({ refreshBootstrap }) {
                 rel: "stylesheet",
                 href: "/assets/v1/claudex-host-api.css",
               }),
-              jsx(ApiBalance, {
-                balance,
-                onReload: () => void load("balance", setBalance).catch(() => {}),
-              }),
+              jsx(ApiBalance, {}),
               jsxs(SettingsSection, {
                 id: "api-providers",
                 title: message("Models", "claudex-api-models"),
@@ -1116,7 +1149,7 @@ export function HostApiPanel({ refreshBootstrap }) {
                       retry: () => void load("rates", setRates).catch(() => {}),
                       children: rates.error,
                     }),
-                  !data && groups.pending && jsx(ModelRowsSkeleton, {}),
+                  !data && groups.pending && jsx(Skeleton.Rows, { rows: 3 }),
                   data &&
                     (data.providers.length > 0 || data.images) &&
                     jsx(SettingsNest, {

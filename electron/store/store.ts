@@ -114,23 +114,35 @@ export class Store {
       this.write("projects.json", this.projects);
     const pendingDeletion: unknown = this.read(pendingProjectDeletionFile, null);
     if (typeof pendingDeletion === "string") this.finishLocalProjectDeletion(pendingDeletion, true);
-    for (const c of this.conversations)
-      for (const t of [
-        c.turns,
-        ...(c.savedBranches ?? []).map((b) => b.turns),
-      ].flat())
-        if (t.status === "inProgress") {
-          // The transcript marks these as stopped by the app closing (R-0742).
-          finishTurn(t, "interrupted");
-          t.stopReason = "restart";
-          delete t.reconnecting;
-        } else if (
-          t.status === "interrupted" &&
-          t.error === legacyRestartNote
-        ) {
-          t.stopReason = "restart";
-          delete t.error;
+    const normalizeTurn = (c: Conversation, t: Turn) => {
+      for (const item of t.items) {
+        if (item.backgroundTerminalId && item.status === "inProgress" && !c.cloudHosted && c.environment?.kind !== "ssh") {
+          item.status = "interrupted";
+          item.lifecycleStatus = "interrupted";
+          item.completedAt = Date.now();
         }
+      }
+      if (t.status === "inProgress") {
+        // The transcript marks these as stopped by the app closing (R-0742).
+        finishTurn(t, "interrupted");
+        t.stopReason = "restart";
+        delete t.reconnecting;
+      } else if (
+        t.status === "interrupted" &&
+        t.error === legacyRestartNote
+      ) {
+        t.stopReason = "restart";
+        delete t.error;
+      }
+    };
+    for (const c of this.conversations) {
+      for (const t of c.turns) normalizeTurn(c, t);
+      if (c.savedBranches) {
+        for (const b of c.savedBranches) {
+          for (const t of b.turns) normalizeTurn(c, t);
+        }
+      }
+    }
   }
   private read(name: string, fallback: any) {
     try {
@@ -182,7 +194,11 @@ export class Store {
   write(name: string, value: unknown) {
     const target = path.join(this.root, name);
     const tmp = target + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+    const serialized =
+      name === "conversations.json"
+        ? JSON.stringify(value)
+        : JSON.stringify(value, null, 2);
+    fs.writeFileSync(tmp, serialized, { mode: 0o600 });
     for (let attempt = 0; ; attempt++) {
       try {
         fs.renameSync(tmp, target);
@@ -554,11 +570,17 @@ export class Store {
       }
       throw error;
     }
-    this.conversations = this.conversations.filter(row => row.projectId !== id || row.mode === "code");
+    this.conversations = this.conversations.filter(
+      row => row.projectId !== id || Boolean(row.projectOrganizationId) || row.mode === "code",
+    );
     for (const row of this.conversations)
-      if (row.projectId === id) row.projectId = undefined;
+      if (row.projectId === id && !row.projectOrganizationId) row.projectId = undefined;
     this.projects = projects;
     clearPending();
+  }
+  /** Writes only `settings.json` without rewriting multi-megabyte `conversations.json`. */
+  flushSettings() {
+    this.write("settings.json", this.settings);
   }
   flush() {
     clearTimeout(this.timer);

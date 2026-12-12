@@ -1,3 +1,4 @@
+import { artifactNoteKey } from "../../shared/artifact-notes";
 import { bootstrapRead, preloadBootstrapCatalog } from "./bootstrap-read";
 import { isChatStartupPath, readStartupIdentity, rememberStartupIdentity } from "./startup-identity";
 import { isStartupPaint } from "./startup-paint";
@@ -6,6 +7,7 @@ import { officialConnectorAuthTarget, officialSpendLimitActionOrganization } fro
 import { parseOfficialConnectorPreference } from "../../shared/official-connector-preferences";
 import { parseOfficialModelFallbackRequest } from "../../shared/official-model-fallback";
 import { parseOfficialCodeSettingsRequest } from "../../shared/official-code-settings";
+import { parseOfficialUiAccountPrefsRequest } from "../../shared/official-ui-account-prefs";
 import {officialUserContentOrigin} from "../../shared/official-usercontent-origin";
 import {negotiatedAppearanceSettings} from './negotiated-appearance-action';
 import {isOfficialAppearanceAction} from '../../shared/official-appearance-capability';
@@ -27,9 +29,12 @@ import { createOfficialCodeTerminals } from "./code-terminal";
 import { createOfficialFrameDocumentGate } from "./frame-document-gate";
 import { negotiatedOfficialAction, readOfficialCapabilities } from "./negotiated-action";
 import { officialAccountActivation, officialBrowserAccounts } from "../../shared/official-account-menu";
-import { officialSignOutPath, type OfficialSignOut } from "./account-fetch";
+import { officialSignOutPath, type OfficialProfilePatch, type OfficialSignOut } from "./account-fetch";
+import { avatarPhotoLimit } from "../../shared/avatar";
+import { normalizeWorkType } from "../../shared/settings-extras";
 import { forgetOfficialAccountDrafts } from "./account-storage";
 import { bindOfficialFrame, officialRoute } from "./frame-lifecycle";
+import { isDownloadsPath } from "../../src/downloads/apps";
 import { officialCoworkMemory } from "../../shared/official-cowork-memory";
 import { officialSharedChatReadPath, officialSharedChatToken, readOfficialSharedChatSnapshot } from "./shared-chat";
 import { remoteCodeLinkTarget } from "../../shared/official-remote-code";
@@ -39,15 +44,44 @@ import { subscribeOfficialNotifications } from "./notifications";
 import { browserEnv } from "../bridge/browser-env";
 import { createOfficialWebDictation } from "./dictation";
 import type { BlankArtifact } from "../../shared/blank-artifacts";
-import { isOwnedDesign, officialDesignArtifactRoute } from "../../shared/official-design-artifacts";
+import { isOwnedFrameArtifact, officialDesignArtifactRoute } from "../../shared/official-design-artifacts";
 import type { AppEvent, Conversation } from "../../shared/types";
 import { deferFileTransition } from "../../src/files/file-transitions";
 import { mergeConversationTurn } from "../../src/host/events";
 
+import { openRecharge } from "../../src/settings/billing/recharge";
+
 const BillingView = lazyPiece(() => import("../../src/checkout-window/BillingView"));
 const BlankDesignCanvas = lazyPiece(() => import("../../src/artifacts/BlankDesignCanvas"), "BlankDesignCanvas");
 const publicShareRoute = /^\/(?:share|shared)(?:\/|$)/;
-const artifactGalleryRoute = /^\/artifacts(?:\/design)?\/?$/;
+const artifactGalleryRoute = /^\/artifacts(?:\/(?:design|slides|whiteboard))?\/?$/;
+
+async function encodeBrowserAvatarPng(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error("That file isn't an image Claudex can read.");
+  });
+  try {
+    const scale = Math.min(1, 256 / Math.max(bitmap.width || 1, bitmap.height || 1));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not process profile image.");
+    context.drawImage(bitmap, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL("image/png");
+    const comma = dataUrl.indexOf(",");
+    const bytes = comma >= 0 ? Math.floor(((dataUrl.length - comma - 1) * 3) / 4) : 0;
+    if (!dataUrl.startsWith("data:image/png;base64,") || bytes <= 0)
+      throw new Error("That file isn't an image Claudex can read.");
+    if (bytes > avatarPhotoLimit)
+      throw new Error("The processed profile image is too large.");
+    return dataUrl;
+  } finally {
+    bitmap.close();
+  }
+}
 
 type BillingPanel = {
   id: string;
@@ -197,8 +231,8 @@ export function OfficialWebSurface({
     const accountCurrent = () => active && activationCurrent();
     const sessionMarker = bridge.auth.current?.sessionId === undefined ? undefined
       : `claudex-${accountId}-${bridge.auth.current.sessionId}`;
-    const startupIdentity = isChatStartupPath(location.pathname)
-      ? readStartupIdentity(sessionStorage, sessionMarker) : undefined;
+    const savedIdentity = readStartupIdentity(sessionStorage, sessionMarker);
+    const startupIdentity = isChatStartupPath(location.pathname) ? savedIdentity : undefined;
     let ownOfficialId = startupIdentity?.uuid;
     const notificationPreferences = !sharedChat && chatActionMode === "engine-chat"
       ? createOfficialNotificationPreferences(bridge.api, accountCurrent)
@@ -215,7 +249,7 @@ export function OfficialWebSurface({
       connected: () => node.isConnected,
     }, location.origin);
     const current = () => accountCurrent() && documentGate.isCurrent();
-    const read = bootstrapRead(bridge.officialUiRead, preloadBootstrapCatalog(document, fetch));
+    const read = bootstrapRead(bridge.officialUiRead, preloadBootstrapCatalog(document, fetch, savedIdentity?.settings?.locale));
     const startupReads = new Map<string, ReturnType<WebBridge["officialUiRead"]>>();
     const bootstrapQuery = "?statsig_hashing_algorithm=djb2&growthbook_format=sdk&cache_bust=1&include_system_prompts=false";
     const startupBootstrapPath = "/edge-api/bootstrap" + bootstrapQuery;
@@ -248,7 +282,7 @@ export function OfficialWebSurface({
       billingVisible = panel !== undefined;
       setBilling(panel);
     };
-    const openBilling = (trigger: HTMLElement) => {
+    const openBilling = (trigger: HTMLElement, recharge = false) => {
       const account = bridge.auth.current?.account;
       if (!billingAvailable() || !account || trigger.ownerDocument !== node.contentDocument ||
           !trigger.isConnected) return false;
@@ -261,7 +295,8 @@ export function OfficialWebSurface({
         },
       };
       history.pushState({ claudexBilling: id }, "");
-      showBilling(billingEntry);
+      if (recharge) openRecharge(() => showBilling(billingEntry));
+      else showBilling(billingEntry);
       return true;
     };
     const dictation = createOfficialWebDictation({
@@ -313,7 +348,7 @@ export function OfficialWebSurface({
       const org = organization;
       const url = new URL(location.href);
       const target = officialDesignArtifactRoute(url.pathname, url.search);
-      if (!current() || sharedChat || !account || !org || target?.organization !== org) return;
+      if (!current() || sharedChat || !account || !org || !target || (target.organization !== undefined && target.organization !== org)) return;
       const route = url.pathname + url.search;
       const fromGallery = history.state?.claudexDesignFromGallery === true;
       const events: DesignEvent[] = [];
@@ -334,10 +369,13 @@ export function OfficialWebSurface({
             conversation = mergeConversationTurn(conversation, event) ?? conversation;
           }
         }
-        if (!conversation || !isOwnedDesign(conversation, account, org) || conversation.blankArtifact.id !== target.id) {
+        if (!conversation || !isOwnedFrameArtifact(conversation, account, org) || conversation.blankArtifact.id !== target.id) {
           showDesign(undefined);
           return;
         }
+        if (designPanel?.conversation.blankArtifact.id !== target.id)
+          void bridge.api.updateArtifactNote(artifactNoteKey(target.id), { viewed: true })
+            .catch(() => console.warn("Could not save the artifact viewing time."));
         showDesign({
           route: route + url.hash, fromGallery, conversation, owner: openingActivation, isCurrent: accountCurrent,
           back: () => {
@@ -431,7 +469,8 @@ export function OfficialWebSurface({
             return bridge.officialUiAction(request, transfer);
           try {
             if (parseOfficialConnectorPreference(request) || parseOfficialCodeSettingsRequest(request) ||
-                parseOfficialModelFallbackRequest(request) || parseOfficialCapabilityPreferenceRequest(request))
+                parseOfficialModelFallbackRequest(request) || parseOfficialCapabilityPreferenceRequest(request) ||
+                parseOfficialUiAccountPrefsRequest(request))
               return chatAction(request);
           } catch (error) {
             return { status: 400, contentType: "application/json",
@@ -476,6 +515,10 @@ export function OfficialWebSurface({
       (route, replace) => {
         if (!current()) return;
         const url = new URL(officialRoute(route, location.origin), location.origin);
+        if (isDownloadsPath(url.pathname)) {
+          location.assign("/downloads");
+          return;
+        }
         const scope = officialSignOutPath(url.pathname);
         if (scope) {
           void logout(scope).catch(() => {
@@ -513,9 +556,7 @@ export function OfficialWebSurface({
         sessionMarker,
         startupIdentity,
         dictation: dictation.host,
-        apiManagement: !sharedChat && chatActionMode === "engine-chat"
-          ? { ...bridge.api, balance: accountOperation(bridge.readApiBalance) }
-          : undefined,
+        apiManagement: !sharedChat && chatActionMode === "engine-chat" ? bridge.api : undefined,
         serviceStatus: !sharedChat ? accountOperation(bridge.api.serviceStatus) : undefined,
         notificationPreferences,
         requestNotificationPermission: notificationPreferences
@@ -546,6 +587,7 @@ export function OfficialWebSurface({
         } : undefined,
         submitProductFeedback: !sharedChat && chatActionMode === "engine-chat" ? accountOperation(bridge.submitProductFeedback) : undefined,
         exportAccountData: !sharedChat ? accountOperation(bridge.api.exportData) : undefined,
+        readBalance: !sharedChat ? accountOperation(async () => (await bridge.api.billingInfo())?.balance) : undefined,
         openBilling: billingAvailable() ? openBilling : undefined,
         read: async (request: Parameters<WebBridge["officialUiRead"]>[0]) => {
           const answer = await scoped.bindings.read(request);
@@ -592,6 +634,52 @@ export function OfficialWebSurface({
             return bridge.auth.addAccount(email);
           },
           signOut: logout,
+          ...(!sharedChat ? {
+            saveProfile: accountOperation(async (patch: OfficialProfilePatch) => {
+              const settingsPatch: Record<string, unknown> = {};
+              if (typeof patch.display_name === "string")
+                settingsPatch.name = patch.display_name.trim().slice(0, 100);
+              if ("work_function" in patch)
+                settingsPatch.workType = normalizeWorkType(patch.work_function);
+              if (typeof patch.conversation_preferences === "string")
+                settingsPatch.instructions = patch.conversation_preferences;
+              if (typeof patch.cowork_global_instructions === "string")
+                settingsPatch.coworkInstructions = patch.cowork_global_instructions;
+              if (Object.keys(settingsPatch).length) {
+                const currentSnapshot = await bridge.api.snapshot();
+                assertCurrent();
+                await bridge.api.saveSettings({ ...currentSnapshot.settings, ...settingsPatch });
+                assertCurrent();
+              }
+              if (typeof patch.full_name === "string" && patch.full_name.trim()) {
+                await bridge.api.setFullName(patch.full_name.trim());
+                assertCurrent();
+              }
+            }),
+            uploadAvatar: accountOperation(async (file: File) => {
+              const dataUrl = await encodeBrowserAvatarPng(file);
+              assertCurrent();
+              const currentSnapshot = await bridge.api.snapshot();
+              assertCurrent();
+              await bridge.api.saveSettings({
+                ...currentSnapshot.settings,
+                avatarPhoto: dataUrl,
+                profilePhotoEnabled: true,
+              });
+              assertCurrent();
+              return dataUrl;
+            }),
+            deleteAvatar: accountOperation(async () => {
+              const currentSnapshot = await bridge.api.snapshot();
+              assertCurrent();
+              await bridge.api.saveSettings({
+                ...currentSnapshot.settings,
+                avatarPhoto: "",
+                profilePhotoEnabled: false,
+              });
+              assertCurrent();
+            }),
+          } : {}),
         },
         githubStatus: accountOperation(bridge.api.githubStatus),
         githubConnect: !sharedChat && chatActionMode === "engine-chat" ? accountOperation(async () => {
@@ -639,6 +727,19 @@ export function OfficialWebSurface({
       if (documentGate.claimed && !documentGate.isCurrent()) retireDocument();
     };
     node.addEventListener("load", loaded);
+    let bootSafetyTimer: ReturnType<typeof setTimeout> | undefined =
+      document.documentElement.hasAttribute("data-official-home-boot")
+        ? setTimeout(() => {
+            bootSafetyTimer = undefined;
+            delete document.documentElement.dataset.officialHomeBoot;
+          }, 5000)
+        : undefined;
+    const clearBootSafetyTimer = () => {
+      if (bootSafetyTimer !== undefined) {
+        clearTimeout(bootSafetyTimer);
+        bootSafetyTimer = undefined;
+      }
+    };
     const frameError = (event: MessageEvent) => {
       if (event.origin !== location.origin || event.source !== node.contentWindow || !accountCurrent()) return;
       if (isStartupPaint(event.data) && current()) {
@@ -652,9 +753,12 @@ export function OfficialWebSurface({
         if (event.data.composerTop !== null)
           root.style.setProperty("--boot-content-bottom", `${Math.max(0, node.clientHeight - event.data.composerTop)}px`);
       }
-      if (event.data === "claudex:official-home-painted")
+      if (event.data === "claudex:official-home-painted") {
+        clearBootSafetyTimer();
         delete document.documentElement.dataset.officialHomeBoot;
+      }
       if (event.data === "claudex:official-frame-load-failed") {
+        clearBootSafetyTimer();
         delete document.documentElement.dataset.officialHomeBoot;
         setError(new Error("Official frame failed to load"));
       }
@@ -663,6 +767,7 @@ export function OfficialWebSurface({
     window.__claudexOfficialFrameBindings = authorize;
     const revoke = (restart = false) => {
       if (!active) return;
+      clearBootSafetyTimer();
       delete document.documentElement.dataset.officialHomeBoot;
       terminals?.dispose();
       dictation.dispose();
@@ -696,7 +801,7 @@ export function OfficialWebSurface({
           ? event.conversation.id === panel.conversation.id ? event.conversation : undefined
           : mergeConversationTurn(panel.conversation, event);
         if (next) {
-          const stillOwned = isOwnedDesign(next, ownOfficialId, organization) &&
+          const stillOwned = isOwnedFrameArtifact(next, ownOfficialId, organization) &&
             next.blankArtifact.id === panel.conversation.blankArtifact.id;
           showDesign(stillOwned ? { ...panel, conversation: next } : undefined);
         }
@@ -727,6 +832,7 @@ export function OfficialWebSurface({
     };
     window.addEventListener("popstate", back);
     return () => {
+      clearBootSafetyTimer();
       window.removeEventListener("pagehide", releaseTerminals);
       window.removeEventListener("pagehide", dictation.dispose);
       window.removeEventListener("pagehide", retireNotifications);
@@ -757,9 +863,10 @@ export function OfficialWebSurface({
           src="/official-frame.html"
           className="official-web-frame"
           inert={billing !== undefined || visibleDesign !== undefined}
-          onError={() =>
-            setError(new Error("Official frame failed to load"))
-          }
+          onError={() => {
+            delete document.documentElement.dataset.officialHomeBoot;
+            setError(new Error("Official frame failed to load"));
+          }}
         />
       )}
       {visibleDesign && (

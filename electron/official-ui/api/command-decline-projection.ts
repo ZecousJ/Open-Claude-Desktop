@@ -1,6 +1,11 @@
 import type { CommandDeclineCard } from "../command-decline-host";
 
-/** Exact fields and enum numbers from the pinned 4.4212.0 conversation protocol. */
+/**
+ * Exact fields and enum numbers verified against both 4.4212.0 and 18.35363.2
+ * conversation protocol descriptors (`ceff75ef7-DJo73Rq3.js`, `c8ea46cde-zZ8Zlts5.js`):
+ * STATUS_PENDING = 1, KIND_APPROVAL = 1, FormatStyle.MARKDOWN = 2,
+ * RequesterKind.ASSISTANT = 2, FieldType.SINGLE_SELECT = 1.
+ */
 export function commandDeclineElicitations(
   cards: readonly CommandDeclineCard[],
   pageConversationId: string,

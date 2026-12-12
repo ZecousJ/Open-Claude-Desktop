@@ -1,8 +1,8 @@
 export const promotionsOfferRules = [
   {
-    file: 'shared-4-Kt-jV-IU.js',
-    name: 'exclude-membership-campaigns-before-placement-selection',
-    before: 'function Y3(e, t) {\n  let $ = J9(139),',
+    file: "shared-26-X6pccS4w.js",
+    name: "exclude-membership-campaigns-before-placement-selection",
+    before: "function Ck(e,t){let $=J9(98),",
     after: String.raw`function __claudexMembershipCampaign(e) {
   const content = e.content;
   if (!content) return false;
@@ -18,146 +18,125 @@ export const promotionsOfferRules = [
       /^\/(?:upgrade|downgrade|pricing|gift|referral|offers|team-promo|labs-verification|create\/(?:team|enterprise)|enterprise\/order)(?:\/|$)/i.test(url.pathname);
   });
 }
-function Y3(e, t) {
-  const __host = __claudexHostOffersDisabled();
-  let $ = J9(143),`,
+function Ck(e,t){const __host=__claudexHostOffersDisabled();let $=J9(102),`,
   },
   {
-    file: 'shared-4-Kt-jV-IU.js',
-    name: 'memoize-membership-campaign-exclusions',
-    before: '    k;\n  bb0: {\n    if (!a || a.size === 0) {',
-    after: `    k;
-  const __excluded = i;
-  i = J3($, 139, __host, b, __excluded)
-    ? K3($, 139, __host, b, __excluded, __host && b ? new Set([...(i ?? []), ...b.experiences.filter(__claudexMembershipCampaign).map(e => e.id)]) : i)
-    : $[142];
-  bb0: {
-    if (!a || a.size === 0) {`,
+    file: "shared-26-X6pccS4w.js",
+    name: "memoize-membership-campaign-exclusions",
+    before: "N;bb1:{if(!i||i.size===0){",
+    after: `N;const __excluded=h;h=J3($,98,__host,C,__excluded)?K3($,98,__host,C,__excluded,__host&&C?new Set([...(h??[]),...C.experiences.filter(__claudexMembershipCampaign).map(e=>e.id)]):h):$[101];bb1:{if(!i||i.size===0){`,
   },
   {
-    file: 'shared-m-8-CVxtIISM.js',
-    name: 'disable-trial-ended-pending-and-modal-eligibility',
-    before: 'function pYF(e) {\n  "use no memo";\n  let t = uVV(),',
-    after: 'function pYF(e) {\n  "use no memo";\n  const __host = __claudexHostOffersDisabled();\n  let t = uVV(),',
+    file: "index-D4cbgaZ8.js",
+    name: "disable-trial-ended-pending-and-modal-eligibility",
+    before: 'function i4t(e){"use no memo";let t=El(),',
+    after:
+      'function i4t(e){"use no memo";const __host=__claudexHostOffersDisabled();let t=El(),',
   },
   {
-    file: 'shared-m-8-CVxtIISM.js',
-    name: 'disable-trial-ended-query-for-host',
-    before: '    s = e?.enabled ?? !0,\n    c = mGX(),',
-    after: '    s = (e?.enabled ?? !0) && !__host,\n    c = mGX(),',
+    file: "index-D4cbgaZ8.js",
+    name: "disable-trial-ended-query-for-host",
+    before: "s=e?.enabled??!0,c=_u(),",
+    after: "s=(e?.enabled??!0)&&!__host,c=_u(),",
   },
   {
-    file: 'ca43e0c47-BSsEci2H.js',
-    name: 'disable-post-checkout-annual-offer-eligibility',
-    before: 'function le({ product: e, allowed: t, blocked: n }) {\n  let a = L(),',
-    after: 'function le({ product: e, allowed: t, blocked: n }) {\n  const __host = __claudexHostOffersDisabled();\n  t = t && !__host;\n  let a = L(),',
+    file: "c7d31fc5c-HLBwBRpu.js",
+    name: "disable-post-checkout-annual-offer-eligibility",
+    before: "function qe(e,t,n){let $=J9(44),",
+    after:
+      "function qe(e,t,n){const __host=__claudexHostOffersDisabled();t=t&&!__host;let $=J9(44),",
   },
   {
-    file: 'shared-6-abVJ5RR0.js',
-    name: 'disable-tawny-offer-registration-eligibility',
-    before: 'function Sa(e, t) {\n  let $ = J9(2),',
-    after: 'function Sa(e, t) {\n  const __host = __claudexHostOffersDisabled();\n  e = e && !__host;\n  let $ = J9(2),',
+    file: "c7d31fc5c-HLBwBRpu.js",
+    name: "withdraw-armed-annual-offer-on-host-authentication",
+    before: 'ne=I?.arm??"control",re=I!==null&&I.arm!=="control"?I.prices:null;',
+    after:
+      'ne=__host?"control":I?.arm??"control",re=!__host&&I!==null&&I.arm!=="control"?I.prices:null;',
   },
   {
-    file: 'ca43e0c47-BSsEci2H.js',
-    name: 'withdraw-armed-annual-offer-on-host-authentication',
-    before: '      arm: F?.arm ?? "control",\n      prices: F !== null && F.arm !== "control" ? F.prices : null,',
-    after: '      arm: __host ? "control" : F?.arm ?? "control",\n      prices: !__host && F !== null && F.arm !== "control" ? F.prices : null,',
+    file: "shared-34-9ixXn1w2.js",
+    name: "disable-tawny-offer-registration-eligibility",
+    before: "function AR(e){let $=J9(2),",
+    after:
+      "function AR(e){const __host=__claudexHostOffersDisabled();e=e&&!__host;let $=J9(2),",
   },
   {
-    file: 'cae5cdd4d-DjAmk65I.js',
-    name: 'suppress-dedicated-tawny-offer-component',
-    before: 'var Qa = e({ TawnyPipitOffer: () => $a });\nfunction $a(e) {\n  return qa(e);\n}',
-    after: 'const $a = __claudexWithoutVendorOffer(qa);\nvar Qa = e({ TawnyPipitOffer: () => $a });',
+    file: "cae5cdd4d-vamYqudu.js",
+    name: "suppress-dedicated-tawny-offer-component",
+    before: "function Rs(e){return As(e)}export{Rs as TawnyPipitOffer};",
+    after:
+      "const Rs=__claudexWithoutVendorOffer(As);export{Rs as TawnyPipitOffer};",
   },
   {
-    file: 'c62e545cb-DwhTxA2O.js',
-    name: 'identify-paid-home-model-promo-with-catalog',
-    before: 'function st(e, t) {\n  let $ = J9(44),',
-    after: 'function st(e, t) {\n  const __host = __claudexHostOffersDisabled(), __requiresPlan = Se();\n  let $ = J9(44),',
+    file: "shared-34-9ixXn1w2.js",
+    name: "identify-membership-composer-campaigns",
+    before: "function eL(e,t,n,r,i){let $=J9(69),",
+    after:
+      "function eL(e,t,n,r,i){const __host=__claudexHostOffersDisabled();let $=J9(69),",
   },
   {
-    file: 'c62e545cb-DwhTxA2O.js',
-    name: 'exclude-paid-model-promo-before-home-placement',
-    before: '    _(X, Z),\n    G\n  );\n}\nvar ct = J["tile-card-v1"],',
-    after: '    _(X, Z),\n    __host && e.template_key === "promo-card-v1" && e.content?.ctaAction?.type === "model" && __requiresPlan(e.content.ctaAction.value) ? false : G\n  );\n}\nvar ct = J["tile-card-v1"],',
+    file: "shared-34-9ixXn1w2.js",
+    name: "exclude-membership-only-composer-campaigns",
+    before: "return ke}function tL(e){",
+    after:
+      'return __host&&ke&&(ke.def?.cta?.kind==="office-addin"||ke.def?.cta?.kind==="claude-code")?null:ke}function tL(e){',
   },
   {
-    file: 'shared-6-abVJ5RR0.js',
-    name: 'identify-membership-composer-campaigns',
-    before: 'function sQ(e) {\n  let $ = J9(97),',
-    after: 'function sQ(e) {\n  const __host = __claudexHostOffersDisabled(), __officeAvailable = O5(), __codeInstalled = hA(), __codeAvailable = rZ();\n  let $ = J9(97),',
+    file: "c0c371a67-l5tImtIi.js",
+    name: "disable-science-membership-cta-preserve-download-and-permission",
+    before: "function fr(){let $=J9(1),",
+    after: "function fr(){const __host=__claudexHostOffersDisabled();let $=J9(1),",
   },
   {
-    file: 'shared-6-abVJ5RR0.js',
-    name: 'exclude-membership-only-composer-campaigns',
-    before: '  return Ie;\n}\nfunction Tb(e) {',
-    after: '  return __host && Ie && ((Ie.def.cta.kind === "office-addin" && !__officeAvailable) || (Ie.def.cta.kind === "claude-code" && s && !__codeInstalled && !__codeAvailable)) ? null : Ie;\n}\nfunction Tb(e) {',
+    file: "c0c371a67-l5tImtIi.js",
+    name: "science-tier-block-is-not-a-host-membership-offer",
+    before: 'case"blocked_by_org_tier":return"upgrade";',
+    after: 'case"blocked_by_org_tier":return __host?null:"upgrade";',
   },
   {
-    file: 'c0c371a67-BPrGW0ul.js',
-    name: 'disable-science-membership-cta-preserve-download-and-permission',
-    before: 'function ei() {\n  let $ = J9(1),',
-    after: 'function ei() {\n  const __host = __claudexHostOffersDisabled();\n  let $ = J9(1),',
+    file: "shared-35-pVyqMFDc.js",
+    name: "disable-cowork-referral-share-entry",
+    before: "function sQ(e){let $=J9(8),",
+    after:
+      "function sQ(e){const __host=__claudexHostOffersDisabled();let $=J9(8),",
   },
   {
-    file: 'c0c371a67-BPrGW0ul.js',
-    name: 'science-tier-block-is-not-a-host-membership-offer',
-    before: '    case "blocked_by_org_tier":\n      return "upgrade";',
-    after: '    case "blocked_by_org_tier":\n      return __host ? null : "upgrade";',
+    file: "shared-35-pVyqMFDc.js",
+    name: "disable-cowork-referral-query-and-pending-state",
+    before: 'r=kn("cowork_referrals"),i=Hr(),a=n&&r,',
+    after: 'r=kn("cowork_referrals"),i=Hr(),a=n&&r&&!__host,',
   },
   {
-    file: 'shared-19-DSOWNXOA.js',
-    name: 'disable-gift-membership-menu-entry',
-    before: '    N = b && n,',
-    after: '    N = b && n && !__claudexNoVendorSubscription(u),',
+    file: "c79197f2b-DTEGCbRC.js",
+    name: "disable-cowork-guest-pass-chat-banner",
+    before: "function Tt(){let $=J9(8),",
+    after:
+      "function Tt(){const __host=__claudexHostOffersDisabled();let $=J9(8),",
   },
   {
-    file: 'shared-19-DSOWNXOA.js',
-    name: 'disable-guest-pass-membership-referral-eligibility',
-    before: 'function fD(e, t) {\n  let $ = J9(20),',
-    after: 'function fD(e, t) {\n  const __host = __claudexHostOffersDisabled();\n  e = e && !__host;\n  let $ = J9(20),',
+    file: "c79197f2b-DTEGCbRC.js",
+    name: "disable-cowork-guest-pass-query-and-banner-eligibility",
+    before: 't=F("cowork_referrals"),n=N1($,0,t,0)',
+    after: 't=F("cowork_referrals")&&!__host,n=N1($,0,t,0)',
   },
   {
-    file: 'shared-18-BX5JXrGK.js',
-    name: 'disable-cowork-referral-share-entry',
-    before: 'function Im(e) {\n  let $ = J9(8),',
-    after: 'function Im(e) {\n  const __host = __claudexHostOffersDisabled();\n  let $ = J9(8),',
+    file: "c10bf8b47-PS2LK6UW.js",
+    name: "skip-membership-onboarding-plan-choice",
+    before:
+      "function ic(e,t,n,r,i,a,o,s,c,l,u,d,m,h,g,_,y,b,x,S,w,T,E,D,O,k){",
+    after:
+      "function ic(e,t,n,r,i,a,o,s,c,l,u,d,m,h,g,_,y,b,x,S,w,T,E,D,O,k){const __host=__claudexHostOffersDisabled();t=t||__host;",
   },
   {
-    file: 'shared-18-BX5JXrGK.js',
-    name: 'disable-cowork-referral-query-and-pending-state',
-    before: '    r = Bz("cowork_referrals"),\n    i = jQ(),\n    a = n && r,',
-    after: '    r = Bz("cowork_referrals"),\n    i = jQ(),\n    a = n && r && !__host,',
+    file: "c10bf8b47-PS2LK6UW.js",
+    name: "identify-host-onboarding-completion",
+    before: "function js(){",
+    after: "function js(){const __host=__claudexHostOffersDisabled();",
   },
   {
-    file: 'shared-6-abVJ5RR0.js',
-    name: 'disable-cowork-guest-pass-chat-banner',
-    before: 'function aZ(e) {\n  let $ = J9(18),',
-    after: 'function aZ(e) {\n  const __host = __claudexHostOffersDisabled();\n  let $ = J9(18),',
-  },
-  {
-    file: 'shared-6-abVJ5RR0.js',
-    name: 'disable-cowork-guest-pass-query-and-banner-eligibility',
-    before: '    i = a9("cowork_referrals"),\n    a = m7(),',
-    after: '    i = a9("cowork_referrals") && !__host,\n    a = m7(),',
-  },
-  {
-    file: 'c10bf8b47-B-CLUGKi.js',
-    name: 'skip-membership-onboarding-plan-choice',
-    before: 'function pf(e, t, n, r, i, a, c, l, u, d, f, p, m, h, g, y, b, x, S, C) {\n  let { account: w,',
-    after: 'function pf(e, t, n, r, i, a, c, l, u, d, f, p, m, h, g, y, b, x, S, C) {\n  const __host = __claudexHostOffersDisabled();\n  t = t || __host;\n  let { account: w,',
-  },
-  {
-    file: 'c10bf8b47-B-CLUGKi.js',
-    name: 'identify-host-onboarding-completion',
-    before: 'function df() {\n  let {\n      activeOrganization: e,',
-    after: 'function df() {\n  const __host = __claudexHostOffersDisabled();\n  let {\n      activeOrganization: e,',
-  },
-  {
-    file: 'c10bf8b47-B-CLUGKi.js',
-    name: 'complete-onboarding-without-membership-redirect',
-    before: '        } else Ee || P ? n() : (a(), Le.replace("/upgrade"));',
-    after: '        } else __host || Ee || P ? n() : (a(), Le.replace("/upgrade"));',
+    file: "c10bf8b47-PS2LK6UW.js",
+    name: "complete-onboarding-without-membership-redirect",
+    before: '}else ot||M?r():(a(),q.replace("/upgrade"))}',
+    after: '}else __host||ot||M?r():(a(),q.replace("/upgrade"))}',
   },
 ];

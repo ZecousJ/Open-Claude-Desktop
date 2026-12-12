@@ -30,7 +30,12 @@ import {
   unhideApps,
 } from "../computer-use/app-visibility";
 import { ControlServer } from "../computer-use/control-server";
-import { DriverHost, readDriverManifest } from "../computer-use/driver-host";
+import {
+  DriverHost,
+  readDriverManifest,
+  type ComputerDriver,
+} from "../computer-use/driver-host";
+import { CuaDriver } from "../computer-use/drivers/cua-driver";
 import { OpenComputerUseDriver } from "../computer-use/drivers/open-computer-use";
 import { electronTranscoder } from "../computer-use/image-transcoder";
 import { FullControlIndicator } from "../computer-use/indicator";
@@ -213,7 +218,7 @@ function openApp(known: KnownApp, background: boolean): Promise<void> {
 
 /** Parts that live as long as the app, whoever is signed in. */
 interface SharedParts {
-  driver?: OpenComputerUseDriver;
+  driver?: ComputerDriver;
   permissions: PermissionMonitor;
   installed: InstalledApps;
   indicator: FullControlIndicator;
@@ -234,16 +239,26 @@ export function registerComputerUseHandlers(
     process.platform === "darwin" || process.platform === "win32"
       ? readDriverManifest(driverDir())
       : undefined;
-  const driverApp = manifest?.platform === "darwin"
-    ? path.resolve(manifest.dir, manifest.executable, "../../..")
-    : undefined;
-  const permissions = new PermissionMonitor(driverApp?.endsWith(".app") ? driverApp : undefined);
+  const driverApp =
+    manifest?.platform === "darwin" && manifest.executable.includes(".app/")
+      ? path.resolve(
+          manifest.dir,
+          manifest.executable.slice(0, manifest.executable.indexOf(".app/") + 4),
+        )
+      : undefined;
+  const permissions = new PermissionMonitor(driverApp);
+  const onAccessibilityDenied = () => {
+    permissions.reportDriverAccessibilityDenied();
+    ctx.push({ type: "computer-use", permissions: permissions.current() });
+  };
   const shared: SharedParts = {
     driver: manifest
-      ? new OpenComputerUseDriver(new DriverHost({ manifest }), () => {
-          permissions.reportDriverAccessibilityDenied();
-          ctx.push({ type: "computer-use", permissions: permissions.current() });
-        })
+      ? manifest.driver === "cua-driver"
+        ? new CuaDriver(new DriverHost({ manifest }), onAccessibilityDenied)
+        : new OpenComputerUseDriver(
+            new DriverHost({ manifest }),
+            onAccessibilityDenied,
+          )
       : undefined,
     permissions,
     installed: new InstalledApps(),

@@ -1,5 +1,11 @@
 import type { NativeHost } from "./host";
 
+export interface SystemContrastSource {
+  readonly shouldUseHighContrastColors: boolean;
+  on?(event: "updated", listener: () => void): unknown;
+  removeListener?(event: "updated", listener: () => void): unknown;
+}
+
 /** Native focus is per window; broadcasting one window's blur greys every window. */
 export function observeWindowActivity(
   window: {
@@ -56,7 +62,10 @@ export function observeWindowPresentation(
   };
 }
 
-export function registerWindowActivity(host: NativeHost) {
+export function registerWindowActivity(
+  host: NativeHost,
+  contrastSource?: SystemContrastSource,
+) {
   host.on("WindowState.getWindowActive", () => {
     const window = host.caller ?? host.window;
     return !!window && !window.isDestroyed() && window.isFocused();
@@ -75,4 +84,16 @@ export function registerWindowActivity(host: NativeHost) {
       !window.isMinimized()
     );
   });
+  host.on("WindowState.getCuDockHolder", () => null);
+  const contrastStore = host.store("WindowState", "systemContrast", {
+    more: Boolean(contrastSource?.shouldUseHighContrastColors),
+  });
+  const onThemeUpdated = () => {
+    const more = Boolean(contrastSource?.shouldUseHighContrastColors);
+    if (contrastStore.get().more !== more) contrastStore.set({ more });
+  };
+  contrastSource?.on?.("updated", onThemeUpdated);
+  return () => {
+    contrastSource?.removeListener?.("updated", onThemeUpdated);
+  };
 }

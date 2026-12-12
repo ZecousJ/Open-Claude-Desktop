@@ -354,7 +354,7 @@ function UsageContent(props: TabProps) {
           </div>
           <div className="usage-balance-side">
             <span>{money(balance)}</span>
-            {checkout && (
+            {checkout?.balance && (
               <Button size="regular" onClick={() => setAddingFunds(true)}>
                 Add funds
               </Button>

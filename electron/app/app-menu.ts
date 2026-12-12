@@ -1,3 +1,4 @@
+import { unsavedWorkDialog } from "../official-ui/native/unsaved-work";
 import {
   openOfficialWindowSettings,
   officialSidebarMenuState,
@@ -61,6 +62,7 @@ import { updateMenuItem } from "../../shared/app-update";
 import type { AppUpdateStatus } from "../../shared/app-update-api";
 import {
   appUpdater,
+  getReleaseChannel,
   onAppUpdateStatus,
   relaunchToUpdate,
 } from "../updates/launch";
@@ -385,6 +387,7 @@ function build() {
             name: app.name,
             version: app.getVersion(),
             commitHash: packagedCommitHash(),
+            channel: getReleaseChannel(),
             buildDate: packagedBuildDate(),
             locale,
             translate,
@@ -431,6 +434,9 @@ export async function reloadFocused(window?: BaseWindow) {
     ]);
     if (answer && browser.host.has(answer)) return browser.host.reload(answer);
   }
+  if (!target || target.isDestroyed()) return;
+  const warning = unsavedWorkDialog([target], "reload", await nativeTranslator(menuLocale()));
+  if (warning && (await dialog.showMessageBox(target, warning)).response !== 0) return;
   if (!contents.isDestroyed()) contents.reload();
 }
 

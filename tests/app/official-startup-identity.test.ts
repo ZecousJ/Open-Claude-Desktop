@@ -13,6 +13,8 @@ test("chat startup includes saved conversation links and excludes other surfaces
     "/new/",
     "/chat/7ac58659-733b-4800-b246-23d4fe59b304",
     "/chat/local_thread/",
+    "/cowork/cse_4e4bb27f1a4480476e99962815bb54e8",
+    "/cowork/session_4e4bb27f1a4480476e99962815bb54e8/",
   ])
     assert.equal(isChatStartupPath(pathname), true, pathname);
   for (const pathname of [
@@ -21,6 +23,9 @@ test("chat startup includes saved conversation links and excludes other surfaces
     "/code",
     "/login",
     "/cowork/projects",
+    "/cowork/agent",
+    "/cowork/devices",
+    "/cowork/new",
     "/chat/id/settings",
   ])
     assert.equal(isChatStartupPath(pathname), false, pathname);

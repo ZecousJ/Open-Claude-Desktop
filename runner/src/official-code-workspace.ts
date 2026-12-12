@@ -78,7 +78,7 @@ export async function readOfficialCodeWorkspace(
           .split("\0")
           .filter(Boolean),
       );
-      const files = parseUnifiedDiff(tree.diff);
+      const files = parseUnifiedDiff(tree.diff, "", { wordChanges: false });
       return json(200, {
         status: "ok",
         diff: {

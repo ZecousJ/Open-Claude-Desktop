@@ -1,5 +1,10 @@
 import "../../../shared/code-rewind";
 import { stripCodeAttachmentMarkers } from "./code-attachments";
+import { codeTerminalOutput } from "./code-tasks";
+import { latestGeneratedFiles } from "../../../shared/generated-files";
+import { projectCoworkOutputLinks } from "./cowork-output-links";
+import { webSearchDetails } from "../web-search-details";
+import { sanitizeDescription } from "../../../shared/tool-description";
 import { codeAgentTranscript } from "./code-agent-transcript";
 /**
  * Converts Claudex Code turns into the official LocalSessions transcript
@@ -9,7 +14,6 @@ import { codeAgentTranscript } from "./code-agent-transcript";
  */
 import { posix as path } from "node:path";
 import type { Attachment, Conversation, GeneratedFile, Item, Settings, Turn } from "../../../shared/types";
-import { sanitizeDescription } from "../../../shared/tool-description";
 import { itemIsRunning } from "../../../shared/activity";
 import { isSteeredMessage } from "../../../shared/agent-api";
 import {
@@ -19,6 +23,7 @@ import {
 import { parseUnifiedDiff, type DiffLine } from "../../../shared/diff-model";
 import { codeTurnStoppedByUser } from "../../../shared/official-code-followup";
 import { visibleThinkingSummary } from "../../../shared/thinking-summaries";
+import { projectWebCitationText } from "../../../shared/web-citation-text";
 import { codeWorkflowTranscript, type CodeWorkflowEvent } from "./code-workflow-transcript";
 import type { CodeOutputAttachment } from "../api/generated-output-files";
 import { mcpAuthRequired } from "../api/connector-auth";
@@ -76,7 +81,7 @@ interface CodeTranscriptEnvelope {
   message: {
     id?: string;
     role: "user" | "assistant";
-    stop_reason?: "end_turn" | "refusal" | "pause_turn";
+    stop_reason?: "end_turn" | "refusal" | "pause_turn" | "tool_use";
     content: string | CodeContentBlock[];
     usage?: { input_tokens: number; cache_read_input_tokens: number; output_tokens: number };
   };
@@ -97,6 +102,7 @@ interface CodeTranscriptEnvelope {
   api_error_params?: { rate_limit_info: CodeLimitVerdict };
   /** Source records stay available for fields without an official equivalent. */
   claudexSourceItem?: Item;
+  claudexOutputLinks?: true;
   claudexSentPrompts?: string[];
   origin?: (AgentMessageOrigin & { from?: string; senderTaskId?: string }) | { kind: "auto-continuation" };
   codeOutput?: { turnId: string; itemId: string; fileId?: string };
@@ -114,6 +120,7 @@ export const codeCompactionProgressUuid = (turnId: string, itemId: string) =>
 export type CodeTranscriptRow = CodeTranscriptEnvelope & (
   | { subtype?: never }
   | ({ type: "system" } & (CodeCompactionState | { subtype: "agents_killed" } |
+    { subtype: "task_started"; task_type: "local_bash"; task_id: string; tool_use_id: string; description: string; prompt: string; is_backgrounded: true } |
     { subtype: "local_command_output"; content: string } |
     { subtype: "model_refusal_fallback"; direction: "retry"; original_model: string; fallback_model: string; content: string } | import("./code-agent-transcript").CodeAgentEvent | CodeWorkflowEvent))
 );
@@ -126,7 +133,7 @@ export type CodeContentBlock =
       type: "tool_use";
       id: string;
       name: "Bash";
-      input: { command: string; description?: string };
+      input: { command: string; description?: string; run_in_background?: true };
     }
   | {
       type: "tool_use";
@@ -301,7 +308,13 @@ function recordedActivity(
   }
   if (item.type === "webSearch") {
     const action = item.action;
-    if (action?.type === "openPage" || action?.type === "findInPage") {
+    const actionType = action?.type;
+    if (
+      actionType === "openPage" ||
+      actionType === "open_page" ||
+      actionType === "findInPage" ||
+      actionType === "find_in_page"
+    ) {
       if (typeof action.url !== "string") return;
       // Codex's page-open record has no fetched body. Keep that distinction
       // instead of inventing page contents or an HTTP success response.
@@ -311,7 +324,7 @@ function recordedActivity(
           name: "WebFetch",
           input: {
             url: action.url,
-            ...(action.type === "findInPage"
+            ...(actionType === "findInPage" || actionType === "find_in_page"
               ? { prompt: action.pattern ?? "" }
               : {}),
           },
@@ -323,26 +336,7 @@ function recordedActivity(
         },
       ];
     }
-    const queries = Array.isArray(action?.queries) ? action.queries : [];
-    const query =
-      typeof item.query === "string"
-        ? item.query
-        : typeof action?.query === "string"
-          ? action.query
-          : queries.join("\n");
-    const content = Array.isArray(item.sources) ? item.sources : [];
-    const result = { query, results: [{ content }], queries };
-    return [
-      {
-        ...base,
-        name: "WebSearch",
-        input: { query },
-        output: item.error
-          ? transcriptToolText(item.error)
-          : JSON.stringify(result),
-        result,
-      },
-    ];
+    return [{ ...base, name: "WebSearch", ...webSearchDetails(item) }];
   }
   if (item.type === "outputFiles" && Array.isArray(item.generatedFiles)) {
     return item.generatedFiles.map((file) => {
@@ -376,11 +370,19 @@ function recordedActivity(
     });
   }
   if (
-    mode === "code" &&
     item.type === "imageGeneration" &&
     typeof item.savedPath === "string" &&
     item.savedPath
   ) {
+    if (mode === "cowork") {
+      return [
+        recordedOutput(base, {
+          path: item.savedPath,
+          size: 0,
+          isImage: true,
+        }),
+      ];
+    }
     return [
       recordedOutput(
         base,
@@ -487,7 +489,7 @@ function fileChangeTranscript(
   }
   if (kind !== "update" ||
       files.some((file) => file.operation !== "update" || file.previousPath)) return;
-  const parsed = parseUnifiedDiff(diff, filePath);
+  const parsed = parseUnifiedDiff(diff, filePath, { wordChanges: false });
   const file = parsed[0];
   if (parsed.length !== 1 || file.binary || file.oldPath || !file.hunks.length ||
       (file.path !== filePath &&
@@ -553,6 +555,7 @@ export function convertCodeTranscript(
     mcpServers?: Settings["mcpServers"];
     onTurnEnd?: (turn: Turn, rowCount: number) => void;
     appendSettledNotices?: boolean;
+    coworkOutput?: { organization: string } | { workspace: string };
     onPartialCoworkReply?: (reply: { id: string; text: string }) => void;
   } = {},
 ): CodeTranscriptConversion {
@@ -564,6 +567,7 @@ export function convertCodeTranscript(
   const unsupported = new Set<string>();
   let parentUuid: string | null = null;
   for (const turn of conversation.turns) {
+    const outputFiles = options.coworkOutput ? latestGeneratedFiles([turn]) : undefined;
     if (turn.importedCodeTranscript?.length) {
       for (const source of turn.importedCodeTranscript) {
         rows.push({ ...source, sessionId: conversation.id } as CodeTranscriptRow);
@@ -662,7 +666,18 @@ export function convertCodeTranscript(
           workflowCalls.add(item.id);
       }
     }
-    for (const sourceItem of turn.items) {
+    // Files captured by a direct Write are excluded from the engine's
+    // outputFiles scan. Only files handed to the user in a reply get a card.
+    const projectedItems = outputFiles?.size ? [...turn.items] : turn.items;
+    const delivered = new Set<string>();
+    if (outputFiles?.size) {
+      for (const item of turn.items) {
+        if (item.type === "outputFiles")
+          for (const file of item.generatedFiles ?? []) delivered.add(file.path);
+        if (item.type === "imageGeneration" && item.savedPath) delivered.add(item.savedPath);
+      }
+    }
+    for (const sourceItem of projectedItems) {
       const callId = sourceItem.type === "dynamicToolCall" && sourceItem.tool === "Workflow"
         ? sourceItem.id
         : undefined;
@@ -762,6 +777,17 @@ export function convertCodeTranscript(
       // result and SendUserFile.attachments (c7b82dfaf, c06cf64bb, shared-11).
       const activity = recordedActivity(item, mode);
       if (activity) {
+        if (
+          options.onPartialCoworkReply &&
+          item.type === "webSearch" &&
+          activity.length === 1 &&
+          activity[0].running &&
+          activity[0].name === "WebSearch" &&
+          !activity[0].input.query
+        ) {
+          unsupported.add("running-tool-call");
+          continue;
+        }
         for (const [index, tool] of activity.entries()) {
           const toolId = run
             ? `${turn.id}:tool:${callId}`
@@ -971,6 +997,7 @@ export function convertCodeTranscript(
       ) {
         const toolId = `${turn.id}:tool:${item.id}`;
         const toolUuid = `${toolId}:use`;
+        const taskId = mode === "code" && item.backgroundTerminalId ? `terminal-${item.id}` : undefined;
         const description = sanitizeDescription(item.description);
         rows.push({
           type: "assistant",
@@ -988,6 +1015,7 @@ export function convertCodeTranscript(
                 name: "Bash",
                 input: {
                   command: item.command,
+                  ...(taskId && { run_in_background: true as const }),
                   ...(description ? { description } : {}),
                 },
               },
@@ -995,12 +1023,20 @@ export function convertCodeTranscript(
           },
         });
         parentUuid = toolUuid;
-        const commandStatus = item.lifecycleStatus ?? item.status;
-        if (
-          !["completed", "failed", "declined", "interrupted"].includes(
-            commandStatus ?? "",
-          )
-        ) {
+        if (taskId) {
+          const uuid = `${toolId}:task_started`;
+          rows.push({
+            type: "system", uuid, parentUuid, sessionId: conversation.id,
+            timestamp: new Date(item.startedAt ?? turn.createdAt).toISOString(), isSidechain: false,
+            subtype: "task_started", task_type: "local_bash", task_id: taskId, tool_use_id: toolId,
+            is_backgrounded: true, description: description ?? item.command, prompt: item.command,
+            message: { role: "assistant", content: [] },
+          });
+          parentUuid = uuid;
+        }
+        const commandStatus = taskId ? item.status : item.lifecycleStatus ?? item.status;
+        const runningTerminal = taskId && (commandStatus === "inProgress" || commandStatus === "running");
+        if (!runningTerminal && !["completed", "failed", "declined", "interrupted"].includes(commandStatus ?? "")) {
           unsupported.add(
             (commandStatus === "inProgress" || commandStatus === "running")
               ? "running-command"
@@ -1014,6 +1050,7 @@ export function convertCodeTranscript(
         rows.push({
           type: "user",
           uuid: resultUuid,
+          ...(taskId && { toolUseResult: { backgroundTaskId: taskId } }),
           parentUuid,
           sessionId: conversation.id,
           timestamp,
@@ -1026,7 +1063,7 @@ export function convertCodeTranscript(
                 tool_use_id: toolId,
                 content: turn.userStopped && item.lifecycleStatus === "interrupted" && !item.aggregatedOutput
                   ? "Tool execution stopped by user"
-                  : item.aggregatedOutput ?? "",
+                  : codeTerminalOutput(item),
                 is_error:
                   ["failed", "declined", "interrupted"].includes(
                     item.status ?? "",
@@ -1040,6 +1077,19 @@ export function convertCodeTranscript(
           },
         });
         parentUuid = resultUuid;
+        if (taskId && !runningTerminal) {
+          const uuid = `${toolId}:task_notification`;
+          const status = item.backgroundTerminalStopped || commandStatus === "interrupted" ? "stopped" :
+            commandStatus !== "completed" || (typeof item.exitCode === "number" && item.exitCode !== 0) ? "failed" : "completed";
+          rows.push({
+            type: "system", uuid, parentUuid, sessionId: conversation.id,
+            timestamp: new Date(item.startedAt !== undefined && typeof item.durationMs === "number"
+              ? item.startedAt + item.durationMs : item.completedAt ?? turn.createdAt).toISOString(), isSidechain: false,
+            subtype: "task_notification", task_id: taskId, tool_use_id: toolId, status,
+            summary: description ?? item.command, message: { role: "assistant", content: [] },
+          });
+          parentUuid = uuid;
+        }
         continue;
       }
       if (item.type === "mcpToolCall" || item.type === "dynamicToolCall") {
@@ -1132,8 +1182,17 @@ export function convertCodeTranscript(
         );
         continue;
       }
+      const hasUnsupportedCitations =
+        Array.isArray(item.citations) &&
+        item.citations.some((citation: any) => {
+          if (!citation || typeof citation !== "object" || Array.isArray(citation)) return true;
+          if (typeof citation.url !== "string" || !citation.url.trim()) return true;
+          return Object.keys(citation).some(
+            (key) => !["url", "title", "start", "end", "startIndex", "endIndex"].includes(key),
+          );
+        });
       if (
-        item.citations?.length ||
+        hasUnsupportedCitations ||
         item.resource_links?.length ||
         item.generatedFiles?.length ||
         item.content?.length
@@ -1141,12 +1200,30 @@ export function convertCodeTranscript(
         unsupported.add("message-resources");
         turnWarnings.push("message-resources");
       }
+      const citedText =
+        item.type === "agentMessage" || item.type === "plan"
+          ? projectWebCitationText(text, turn.status === "inProgress" && itemIsRunning(item)).text
+          : text;
       const uuid = `${turn.id}:item:${item.id}`;
       if (options.onPartialCoworkReply && item.type === "agentMessage" &&
           turn.status === "inProgress" && itemIsRunning(item)) {
-        if (text) options.onPartialCoworkReply({ id: uuid, text });
+        if (citedText) options.onPartialCoworkReply({ id: uuid, text: citedText });
         continue;
       }
+      const linked = item.type === "agentMessage" && outputFiles && options.coworkOutput
+        ? projectCoworkOutputLinks(citedText, outputFiles, { ...options.coworkOutput, sessionId: conversation.id, turnId: turn.id })
+        : undefined;
+      if (linked && turn.status === "completed") {
+        for (const file of linked.deliveries) {
+          if (delivered.has(file.path)) continue;
+          delivered.add(file.path);
+          projectedItems.push({
+            id: `delivery:${file.id}`, type: "outputFiles",
+            lifecycleStatus: "completed", generatedFiles: [file],
+          });
+        }
+      }
+      const linkedText = linked?.text;
       rows.push({
         type: "assistant",
         uuid,
@@ -1154,10 +1231,11 @@ export function convertCodeTranscript(
         sessionId: conversation.id,
         timestamp,
         isSidechain: false,
+        ...(linkedText !== undefined && { claudexOutputLinks: true }),
         message: {
           ...(options.onPartialCoworkReply && item.type === "agentMessage" ? { id: uuid } : {}),
           role: "assistant",
-          content: [{ type: "text", text }],
+          content: [{ type: "text", text: linkedText ?? citedText }],
         },
       });
       parentUuid = uuid;
@@ -1175,12 +1253,17 @@ export function convertCodeTranscript(
     if (turnWarnings.length)
       diagnostic(`${turn.id}:notice:metadata`, timestamp, [...new Set(turnWarnings)]);
     for (const entry of pendingNotices) writeNotice(entry);
-    if (options.onPartialCoworkReply && turn.status === "inProgress") {
+    if (options.onPartialCoworkReply) {
       for (let index = firstRow; index < rows.length; index++) {
         const row = rows[index];
-        if (row.type === "assistant" && !row.parent_tool_use_id &&
-            Array.isArray(row.message.content) && row.message.content.at(-1)?.type === "text")
-          row.message.stop_reason = "pause_turn";
+        if (row.type === "assistant" && !row.parent_tool_use_id) {
+          row.message.id ??= row.uuid;
+          if (turn.status === "inProgress" && Array.isArray(row.message.content)) {
+            const last = row.message.content.at(-1);
+            if (last?.type === "text") row.message.stop_reason = "pause_turn";
+            else if (last?.type === "tool_use") row.message.stop_reason = "tool_use";
+          }
+        }
       }
     }
     if (codeTurnStoppedByUser(turn)) {

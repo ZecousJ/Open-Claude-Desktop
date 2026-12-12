@@ -229,17 +229,41 @@ export async function pluginReadRoute(
     }
   }
   if (match[2] === "list-plugins") {
-    const allowed = new Set(["enabled_only", "limit", "offset"]);
+    const singleAllowed = new Set([
+      "enabled_only",
+      "limit",
+      "offset",
+      "include_wrapped",
+      "compact",
+    ]);
+    const multiAllowed = new Set(["installation_preference", "plugin_id"]);
     if (
-      [...params.keys()].some((key) => !allowed.has(key)) ||
-      [...allowed].some((key) => params.getAll(key).length > 1)
+      [...params.keys()].some(
+        (key) => !singleAllowed.has(key) && !multiAllowed.has(key),
+      ) ||
+      [...singleAllowed].some((key) => params.getAll(key).length > 1)
     )
       return bad("Unsupported plugin list query.");
+    for (const flag of ["enabled_only", "include_wrapped", "compact"] as const) {
+      if (
+        params.has(flag) &&
+        !["true", "false"].includes(params.get(flag)!)
+      )
+        return bad(`Invalid plugin ${flag} filter.`);
+    }
+    const prefs = params.getAll("installation_preference");
     if (
-      params.has("enabled_only") &&
-      !["true", "false"].includes(params.get("enabled_only")!)
+      prefs.length > 16 ||
+      prefs.some((pref) => !/^[a-z0-9_-]{1,64}$/i.test(pref))
     )
-      return bad("Invalid plugin enabled filter.");
+      return bad("Invalid plugin installation preference filter.");
+    const requestedIds = params.getAll("plugin_id");
+    if (
+      requestedIds.length > 100 ||
+      requestedIds.some((id) => !id || id.length > 400)
+    )
+      return bad("Invalid plugin identifier filter.");
+    const requestedIdSet = requestedIds.length ? new Set(requestedIds) : null;
     const limit = params.get("limit") ?? "1000",
       offset = params.get("offset") ?? "0";
     if (
@@ -263,7 +287,11 @@ export async function pluginReadRoute(
           claudex_organization_plugin: item.claudex_organization_plugin,
           ...item.viewer.installed!,
         })),
-      ].filter((entry) => params.get("enabled_only") !== "true" || entry.enabled);
+      ].filter(
+        (entry) =>
+          (params.get("enabled_only") !== "true" || entry.enabled) &&
+          (!requestedIdSet || requestedIdSet.has(entry.id)),
+      );
       const end = Number(offset) + Number(limit);
       return send({
         plugins: entries.slice(Number(offset), end),

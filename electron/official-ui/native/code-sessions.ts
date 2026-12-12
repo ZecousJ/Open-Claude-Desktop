@@ -19,6 +19,31 @@ import {
   type CodeApiRetryMessage,
 } from "../../../shared/official-code-retry";
 import { parseCodeAutoCompact } from "../../../shared/official-code-context";
+import {
+  DEFAULT_CODE_AUTOCOMPACT_TOKENS,
+  clearSessionAutoCompactTokens,
+  getSessionAutoCompactTokens,
+  resolveCodeAutoCompactTokens,
+  setSessionAutoCompactTokens,
+} from "../../engine/engine-turn-setup";
+import {
+  listCedarLeavesForDir,
+  readCedarLeafInDir,
+  removeCedarLeafInDir,
+  restoreCedarLeafInDir,
+  writeCedarLeafInDir,
+} from "./cedar-ledger";
+import {
+  autoModeRulesSchema,
+  evaluateManagedHooksGuard,
+  resolveCodeDefaultPermissionMode,
+} from "./code-sandbox";
+import type {
+  RemoteFileDownloadOutcome,
+  RemoteFileDownloadPolicy,
+  SshFolderEntriesResult,
+} from "../../ssh/remote-workspace";
+import { checkRemotePath } from "../../ssh/remote-scripts";
 import { parseReviewArguments } from "../../../shared/code-review-target";
 import { builtInOutputStyles, outputStyleNames } from "../../../shared/output-styles";
 import { parsePullRequestUrl, sessionPullRequests } from "../../../shared/pull-request";
@@ -30,6 +55,7 @@ import { codeCloudSideSessionTarget, officialCodeSideSessionTarget, type CodeSid
 import { browserMcpServerName } from "../../browser/mcp-tools";
 import { editorApprovalServerName } from "../../../shared/editors";
 import { parseSkillReferences } from "../../../shared/skill-references";
+import { searchLocalSessions } from "./session-search";
 /** Experimental LocalSessions adapter for local Claudex Code sessions. */
 import fs from "node:fs";
 import os from "node:os";
@@ -68,7 +94,9 @@ import {
   isReservedCodeSlashCommand,
   leadingSlashCommand,
   nativeSlashCommandRows,
+  parseAutoCompactSlashCommand,
   parseCodeCommandScope,
+  parsePluginSlashCommand,
   prepareNativeSshCommand,
   readNativeSshCommands,
   type PreparedNativeCommand,
@@ -159,6 +187,29 @@ type NextPrWait = {
   finish: (result: NextPrArmResult) => void;
 };
 
+function codeTaskSuggestions(c: Conversation) {
+  const proposals = c.codeModelProposals ?? [];
+  const proposalTurn = c.turns.at(-1);
+  const visibleProposals = proposals.filter(p => p.expiresAt > Date.now() &&
+    (p.kind === "offer"
+      ? p.state.kind === "pending" && proposalTurn?.id === p.sourceTurnId && proposalTurn?.status === "inProgress"
+      : p.state.kind === "pending" || p.state.kind === "claimed"));
+  return [
+    ...visibleProposals.map(p => ({
+      id: p.id, title: p.title, prompt: p.brief, context: p.context,
+      createdAt: p.createdAt, expiresAt: p.expiresAt,
+      ...(p.worktree === undefined ? {} : { useWorktree: p.worktree }),
+      ...(p.kind === "offer" ? { offer: true } : {}),
+      ...(p.sourceToolCallId ? { toolUseId: `${p.sourceTurnId}:tool:${p.sourceToolCallId}` } : {}),
+    })),
+    ...(!c.incognito ? c.backgroundTaskSuggestions ?? [] : []),
+    ...(c.codeNewTask?.nativeInput ? [{
+      id: c.codeNewTask.id, title: c.codeNewTask.text.slice(0, 100), prompt: c.codeNewTask.text,
+      createdAt: c.codeNewTask.nativeInput.createdAt, context: "fresh", offer: true,
+    }] : []),
+  ];
+}
+
 export function codeSession(
   c: Conversation,
   permissions: ToolPermission[] = [],
@@ -186,25 +237,7 @@ export function codeSession(
       return disabled.map((tool) => `${uuid}:${tool}`);
     },
   );
-  const proposals = c.codeModelProposals ?? [];
-  const proposalTurn = c.turns.at(-1);
-  const visibleProposals = proposals.filter(p => p.expiresAt > Date.now() &&
-    (p.kind === "offer"
-      ? p.state.kind === "pending" && proposalTurn?.id === p.sourceTurnId && proposalTurn?.status === "inProgress"
-      : p.state.kind === "pending" || p.state.kind === "claimed"));
-  const suggestions = [
-    ...visibleProposals.map(p => ({
-      id: p.id, title: p.title, prompt: p.brief, context: p.context,
-      createdAt: p.createdAt, expiresAt: p.expiresAt,
-      ...(p.worktree === undefined ? {} : { useWorktree: p.worktree }),
-      ...(p.kind === "offer" ? { offer: true } : {}),
-      ...(p.sourceToolCallId ? { toolUseId: `${p.sourceTurnId}:tool:${p.sourceToolCallId}` } : {}),
-    })),
-    ...(c.codeNewTask?.nativeInput ? [{
-      id: c.codeNewTask.id, title: c.codeNewTask.text.slice(0, 100), prompt: c.codeNewTask.text,
-      createdAt: c.codeNewTask.nativeInput.createdAt, context: "fresh", offer: true,
-    }] : []),
-  ];
+  const suggestions = codeTaskSuggestions(c);
   const permissionMode = (
     {
       bypass: "bypassPermissions",
@@ -334,9 +367,148 @@ export function codeSession(
   };
 }
 
+const WINDOWS_RESERVED_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+// eslint-disable-next-line no-control-regex
+const UNSAFE_FILENAME_CHARS = /[\u0000-\u001f\u007f<>:"/\\|?*]/;
+
+/**
+ * Extracts and strictly validates a local download filename from a remote
+ * POSIX file path. Rejects backslashes, traversal (`.` / `..`), control or
+ * illegal filename characters, trailing dots/spaces, and Windows reserved
+ * device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`).
+ */
+export function sanitizeRemoteDownloadFilename(rawFilePath: string): string | null {
+  if (typeof rawFilePath !== "string" || !rawFilePath || rawFilePath.includes("\\")) {
+    return null;
+  }
+  const base = path.posix.basename(rawFilePath);
+  if (
+    !base ||
+    base === "." ||
+    base === ".." ||
+    base.length > 255 ||
+    base.endsWith(".") ||
+    base.endsWith(" ") ||
+    UNSAFE_FILENAME_CHARS.test(base) ||
+    WINDOWS_RESERVED_DEVICE_NAME.test(base)
+  ) {
+    return null;
+  }
+  return base;
+}
+
+export interface ScheduledLoopRecord {
+  loopId: string;
+  startedAt: number;
+  reason?: string;
+}
+
+export interface SideChatWriteGuardResult {
+  allowed: boolean;
+  reason?: "scheduled_loop_active";
+  loopId?: string;
+  message?: string;
+}
+
+/**
+ * Checks whether a side-chat session is allowed to write files: blocks
+ * side-chat file writes whenever a scheduled loop/check-in is active in the
+ * same session (or its parent session sharing the same workspace).
+ */
+export function evaluateSideChatWriteGuard(
+  session: Pick<Conversation, "id" | "parentSessionId" | "nativeSideSession" | "scheduledTaskId" | "scheduledRun" | "turns" | "cwd" | "worktree">,
+  activeScheduledLoops: ReadonlyMap<string, ScheduledLoopRecord>,
+  allSessions: readonly Conversation[] = [],
+): SideChatWriteGuardResult {
+  const isSideChat = Boolean(session.nativeSideSession || session.parentSessionId);
+  const directLoop = activeScheduledLoops.get(session.id);
+  const parentLoop = session.parentSessionId
+    ? activeScheduledLoops.get(session.parentSessionId)
+    : undefined;
+  const activeLoop = directLoop ?? parentLoop;
+  if (isSideChat && activeLoop) {
+    return {
+      allowed: false,
+      reason: "scheduled_loop_active",
+      loopId: activeLoop.loopId,
+      message:
+        "Side-chat file writes are blocked while a scheduled loop or check-in is active in this session.",
+    };
+  }
+  if (isSideChat) {
+    const parentId = session.parentSessionId;
+    const activeScheduledTurn = allSessions.find((other) => {
+      const sameSessionTree =
+        other.id === session.id ||
+        (parentId !== undefined &&
+          (other.id === parentId || other.parentSessionId === parentId));
+      if (!sameSessionTree) return false;
+      const isScheduled = Boolean(other.scheduledTaskId || other.scheduledRun);
+      return isScheduled && other.turns.some((turn) => turn.status === "inProgress");
+    });
+    if (activeScheduledTurn) {
+      return {
+        allowed: false,
+        reason: "scheduled_loop_active",
+        loopId: activeScheduledTurn.scheduledTaskId ?? activeScheduledTurn.id,
+        message:
+          "Side-chat file writes are blocked while a scheduled loop or check-in is active in this session.",
+      };
+    }
+  }
+  return { allowed: true };
+}
+
+export interface RemoteDownloadRecord {
+  id: string;
+  sessionId: string;
+  filePath: string;
+  status: "downloading" | "completed" | "cancelled" | "refused" | "failed";
+  destinationPath?: string;
+  bytes?: number;
+  reason?: string;
+  error?: string;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+export interface CodeSessionsParityOptions {
+  /** Override session memory directory lookup for `LocalSessions.*CedarLeaf*`. */
+  memoryDirForSession?: (conversation: Conversation) => string;
+  /** Optional SSH folder entries reader for `LocalSessions.listSSHFolderEntries`. */
+  listSSHFolderEntries?: (sshConfigId: string, folder: string) => Promise<SshFolderEntriesResult>;
+  /** Optional remote file downloader for `LocalSessions.startRemoteFileDownload`. */
+  downloadRemoteFile?: (
+    conversation: Conversation,
+    remoteFile: string,
+    destinationPath: string,
+    options: { policy: RemoteFileDownloadPolicy; signal: AbortSignal },
+  ) => Promise<RemoteFileDownloadOutcome>;
+  /** Downloads directory for remote file downloads. */
+  downloadsDirectory?: () => string;
+  /** Reveal downloaded file in OS file manager. */
+  revealFile?: (filePath: string) => void;
+  /** Optional SSH host capabilities / notices lookup. */
+  sshHostDiagnostics?: (hostId: string) => {
+    programsPreinstalled?: boolean;
+    sandboxUnavailable?: boolean;
+    programsNeeded?: { appVersion?: string; missing: string[]; checked: string[]; preinstalledPolicy?: boolean } | null;
+    notices?: string[];
+  } | undefined;
+}
+
 /** Local Code operations used by the official desktop composer and transcript. */
-export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFolder?: (cwd: string) => boolean) {
+export function registerExperimentalCodeSessions(
+  host: NativeHost,
+  isDetectedFolder?: (cwd: string) => boolean,
+  parityOptions: CodeSessionsParityOptions = {},
+) {
   const { ctx } = host;
+  const activeScheduledLoops = new Map<string, ScheduledLoopRecord>();
+  const worktreeFallbackNotices = new Map<string, { reason: string; notice: string; cwd: string }>();
+  const autoModeProposalFiles = new Set<string>();
+  const remoteDownloads = new Map<string, RemoteDownloadRecord>();
+  const remoteDownloadControllers = new Map<string, AbortController>();
   const sshEnvironment = (c: Conversation) =>
     c.mode === "code" && !c.incognito && !c.cloudHosted && !c.cloudEnvironmentId &&
     c.environment?.kind === "ssh" ? ctx.sshCodeEnvironment?.(c) : undefined;
@@ -415,7 +587,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
   const isStopping = (id: string) => [...stopping.keys()].some(key =>
     (JSON.parse(key) as [string, unknown])[0] === id);
   const managing = new Set<string>();
-  const metadataUpdates = new Map<string, Promise<void>>();
+  const metadataUpdates = new Map<string, Promise<{ titleUpdated: boolean }>>();
   const queued = new Map<string, QueuedCodeMessage[]>();
   const legacyMigrations = new Map<string, Promise<Conversation | undefined>>();
   const startingIds = new Map<string, CodeSendStart>();
@@ -433,6 +605,20 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
   const permissionRevisions = new Map<string, number>();
   const revisions = new Map<string, number>();
   const announced = new Map<string, Map<string, string>>();
+  const emittedUuids = new Map<string, Set<string>>();
+  const noteEmittedUuid = (sessionId: string, uuid: string | undefined) => {
+    if (!uuid) return;
+    let seen = emittedUuids.get(sessionId);
+    if (!seen) {
+      seen = new Set();
+      emittedUuids.set(sessionId, seen);
+    }
+    if (seen.size >= 4000) {
+      const oldest = seen.values().next().value;
+      if (oldest !== undefined) seen.delete(oldest);
+    }
+    seen.add(uuid);
+  };
   const partialReplies = new Map<string, string[]>();
   const pendingReplies = (c: Conversation) => {
     const turn = c.turns.at(-1);
@@ -477,6 +663,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
     permissionRevisions.clear();
     revisions.clear();
     announced.clear();
+    emittedUuids.clear();
     partialReplies.clear();
     activeRetries.clear();
     promptSuggestions.clear();
@@ -578,7 +765,18 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       !converted.unsupported.includes("running-turn")
     )
       converted.unsupported.push("running-turn");
-    const ids = messageIds.get(c.id);
+    const startingUuid = startingIds.get(c.id)?.nativeMessageUuid;
+    let ids = messageIds.get(c.id);
+    if (
+      startingUuid &&
+      c.turns.length &&
+      !c.turns[0].officialCodeEventId &&
+      !ids?.has(`${c.turns[0].id}:user`)
+    ) {
+      ids = ids ?? new Map<string, string>();
+      ids.set(`${c.turns[0].id}:user`, startingUuid);
+      messageIds.set(c.id, ids);
+    }
     if (ids)
       for (const row of converted.rows) {
         row.uuid = ids.get(row.uuid) ?? row.uuid;
@@ -1400,6 +1598,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
         hasPreClearSession: !!saved.preClearHistory,
       });
     });
+  on("LocalSessions.canClearInProcess", () => false);
   on("LocalSessions.clearSession", clearSession);
   on("LocalSessions.resumePreClearSession", (id: string) =>
     changeHistory(id, async () => {
@@ -1410,6 +1609,62 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
     }));
   on("LocalSessions.forkSession", (parent: unknown, requested: unknown, message?: unknown, targetCwd?: unknown) =>
     changeHistory(parent, () => forkSession(parent, requested, message, targetCwd)));
+  on("LocalSessions.canRewindTo", async (id: unknown, target: unknown) => {
+    if (
+      typeof id !== "string" ||
+      !id.startsWith("local_") ||
+      typeof target !== "string" ||
+      !target ||
+      target.length > 500
+    )
+      return false;
+    const c = await get(id, true);
+    if (
+      !c ||
+      !localCode(c) ||
+      c.incognito ||
+      c.cloudHosted ||
+      c.cloudEnvironmentId ||
+      c.archived ||
+      c.worktree?.state === "deleted" ||
+      c.codeNewTask ||
+      !c.cwd ||
+      c.turns.some((t) => t.status === "inProgress" || t.id.startsWith("pending-"))
+    )
+      return false;
+    const converted = convert(c);
+    if (converted.unsupported.length) return false;
+    if (converted.rows.filter((row) => row.uuid === target).length !== 1) return false;
+    const matches = c.turns.flatMap((t) => {
+      const row = convert({ ...c, turns: [t] }).rows[0];
+      const targets = !t.compaction && row?.type === "user" && row.uuid === target ? [1] : [];
+      for (const item of t.items) {
+        const steer = codeSteerTranscriptInput(t, item);
+        if (steer?.uuid === target) targets.push(1);
+      }
+      return targets;
+    });
+    return matches.length === 1;
+  });
+  on("LocalSessions.getSshGitInfoIfConnected", async (target: unknown, cwd: unknown) => {
+    if (!ctx.account() || !ctx.localCall || typeof cwd !== "string" || !cwd)
+      return { connected: false };
+    let ssh: { kind: "ssh"; hostId: string };
+    try {
+      ssh = (await localCall("officialSshTarget", target)) as { kind: "ssh"; hostId: string };
+    } catch {
+      scope.sync();
+      return { connected: false };
+    }
+    if (!ssh?.hostId) return { connected: false };
+    const status = (await localCall("sshStatus", ssh.hostId)) as { state?: string } | undefined;
+    if (status?.state !== "ready") return { connected: false };
+    const info = await localCall("officialGitRead", { kind: "info", cwd }, { sshConfig: target });
+    return { connected: true, info };
+  });
+  on("LocalSessions.firstStartStatus", () => ({ status: "unknown" }));
+  on("LocalSessions.beginTearOffHalo", () => undefined);
+  on("LocalSessions.endTearOffHalo", () => undefined);
   on("LocalSessions.rewindFiles", (id: unknown, message: unknown, dryRun: unknown) =>
     changeHistory(id, () => rewindSession.files(id, message, dryRun)));
   on("LocalSessions.switchRewindMark", (id: unknown, mark: unknown) =>
@@ -1423,6 +1678,10 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
     sessions: await listed(),
     archivedPending: false,
   }));
+  on("LocalSessions.loadArchivedSessions", async () => undefined);
+  on("LocalSessions.searchSessions", async (query: unknown, options?: unknown) =>
+    searchLocalSessions(await list(), query, options, publicId),
+  );
   on("LocalSessions.getRemoteControlStartState", remoteControlStartState);
   on("LocalSessions.toggleRemoteControl", async (id: string, raw: unknown) => {
     const enabled = z.boolean().parse(raw);
@@ -1839,6 +2098,13 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
   on("LocalSessions.setPermissionMode", async (id: string, mode: unknown) => {
     const parsed = codePermissionMode.safeParse(mode);
     if (!parsed.success) return false;
+    const rawSettings = ctx.settings?.() as unknown as Record<string, unknown> | undefined;
+    if (
+      parsed.data === "auto" &&
+      (rawSettings?.disableAutoMode === "disable" || rawSettings?.disableAutoMode === true)
+    ) {
+      return false;
+    }
     const c = await readOpenedSession(id, true);
     if (c.archived || c.worktree?.state === "deleted" || managing.has(c.id)) return false;
     const selected = codePermissionModes[parsed.data];
@@ -1907,6 +2173,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
     async (cwd: string) =>
       ((await localCall("checkWorkspaceTrust", cwd)) as WorkspaceTrust).trusted,
   );
+  on("LocalSessions.getDamagedTrustStoreName", () => null);
   on("LocalSessions.saveTrust", async (cwd: string) => {
     if (isDetectedFolder?.(cwd))
       await localCall("saveWorkspaceTrust", cwd, undefined, trustFromDetectedProject);
@@ -2004,11 +2271,23 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       if (value && (typeof value !== "object" || Object.keys(value).length))
         throw new Error(`Code start does not support ${key} yet.`);
     }
-    const mode = codePermissionMode.safeParse(info.permissionMode ?? "default");
+    const settings = ctx.settings();
+    const rawSettings = settings as unknown as Record<string, unknown>;
+    const autoDisabled =
+      rawSettings.disableAutoMode === "disable" ||
+      rawSettings.disableAutoMode === true ||
+      (ctx.chatPermissionModes !== undefined && !ctx.chatPermissionModes.includes("auto"));
+    const resolvedDefaultMode =
+      info.permissionMode === undefined
+        ? resolveCodeDefaultPermissionMode(rawSettings) ??
+          (autoDisabled || rawSettings.taskPermission === "default" ? "default" : "auto")
+        : info.permissionMode;
+    const mode = codePermissionMode.safeParse(resolvedDefaultMode);
     if (!mode.success)
       throw new Error("This Code permission mode is not supported.");
+    if (mode.data === "auto" && autoDisabled)
+      throw new Error("Auto mode is disabled by settings.");
     const permission = codePermissionModes[mode.data];
-    const settings = ctx.settings();
     const remoteControlAtStart = z.boolean().optional().parse(info.remoteControlAtStart);
     if (!environment && remoteControlAtStart === true && !remoteControlStartState().overridable)
       throw Error("Remote Control is unavailable on this computer.");
@@ -2061,7 +2340,7 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       selectedFiles(caller, info.message, "new", selectedPaths),
     );
     if (start.cancelledBeforeDispatch) throw new CodeSendCancelled();
-    const c = (await localCall("send", {
+    const buildSendPayload = (useWorktree: boolean) => ({
       mode: "code",
       ...connectorChoices,
       ...(requestedId ? { newConversationId: requestedId } : {}),
@@ -2081,30 +2360,61 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       ...(typeof info.thinkingSummariesWanted === "boolean"
         ? { thinkingSummariesWanted: info.thinkingSummariesWanted }
         : {}),
-      ...(info.useWorktree ? { worktree: true } : {}),
-      ...(info.useWorktree && typeof info.sourceBranch === "string"
+      ...(useWorktree ? { worktree: true } : {}),
+      ...(useWorktree && typeof info.sourceBranch === "string"
         ? { worktreeBranch: info.sourceBranch } : {}),
       ...(typeof info.branchHint === "string" ? { worktreeBranchHint: info.branchHint } : {}),
       ...(Array.isArray(info.additionalDirectories)
         ? { additionalFolders: info.additionalDirectories }
         : {}),
       ...(additionalWorktreeFolders?.length ? { additionalWorktreeFolders } : {}),
-    }, {
+    });
+    const buildSendMeta = (useWorktree: boolean) => ({
       [officialCodeSendStart]: start,
       [officialCodeSessionEnvironment]: sessionEnvironment,
       ...(prepared.command ? { slashInput: {
         text: prepared.message,
         ...(typeof info.messageUuid === "string" ? { uuid: info.messageUuid } : {}),
-      } } : {}),
-      ...(!environment && !info.useWorktree && typeof info.sourceBranch === "string"
+      } } : typeof info.messageUuid === "string" && info.messageUuid ? {
+        initialMessageUuid: info.messageUuid,
+      } : {}),
+      ...(!environment && !useWorktree && typeof info.sourceBranch === "string"
         ? { folderBranch: info.sourceBranch } : {}),
-    })) as Conversation;
+    });
+    const isWorktreeCreationError = (msg: string) =>
+      /worktree|not a git repository|already checked out|git checkout|git_not_found|worktree_hook_failed/i.test(
+        msg,
+      );
+    let c: Conversation | undefined;
+    let worktreeFallback: { cwd: string; reason: string; notice: string } | undefined;
+    try {
+      c = (await localCall(
+        "send",
+        buildSendPayload(Boolean(info.useWorktree)),
+        buildSendMeta(Boolean(info.useWorktree)),
+      )) as Conversation;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (info.useWorktree && info.requireWorktree !== true && isWorktreeCreationError(reason)) {
+        c = (await localCall("send", buildSendPayload(false), buildSendMeta(false))) as Conversation;
+        worktreeFallback = {
+          cwd: c?.cwd ?? info.cwd,
+          reason,
+          notice: `Could not create a git worktree (${reason}). Started directly in the project folder on the current branch.`,
+        };
+      } else {
+        throw error;
+      }
+    }
     if (!c?.id || !(localCode(c) || wslCode(c) || sshEnvironment(c)))
       throw new Error("The Code session could not be started locally.");
     const initialTurn = c.turns[0];
     if (info.useWorktree && !c.worktree && initialTurn?.status === "failed")
-      throw Error(initialTurn.error ?? "The Code worktree could not be created.");
-    if (typeof info.messageUuid === "string" && c.turns.length)
+      throw Error(initialTurn.error || "The Code worktree could not be created.");
+    if (worktreeFallback) {
+      worktreeFallbackNotices.set(c.id, worktreeFallback);
+    }
+    if (typeof info.messageUuid === "string" && c.turns.length && !c.turns[0].officialCodeEventId)
       messageIds.set(
         c.id,
         new Map([[`${c.turns[0].id}:user`, info.messageUuid]]),
@@ -2113,10 +2423,25 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
     host.emit("LocalSessions", "onEvent", {
       type: "session_updated",
       sessionId: publicId(c.id),
-      session: { ...sessionDetails(c),
-        ...remoteControlSession(c) },
+      session: {
+        ...sessionDetails(c),
+        ...remoteControlSession(c),
+        ...(worktreeFallback ? { worktreeFallbackNotice: worktreeFallback.notice } : {}),
+      },
     });
-    return { sessionId: publicId(c.id) };
+    if (worktreeFallback) {
+      host.emit("LocalSessions", "onEvent", {
+        type: "worktree_fallback",
+        sessionId: publicId(c.id),
+        cwd: worktreeFallback.cwd,
+        reason: worktreeFallback.reason,
+        notice: worktreeFallback.notice,
+      });
+    }
+    return {
+      sessionId: publicId(c.id),
+      ...(worktreeFallback ? { worktreeFallback } : {}),
+    };
   };
   on("LocalSessions.start", async (info: Record<string, any>) => {
     const caller = host.caller;
@@ -2137,8 +2462,18 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
         useWorktree: info.useWorktree,
       });
       const parent = await get(source.sessionId, true);
-      if (!parent || !localCode(parent) || parent.archived || ctx.readOnly)
+      if (!parent || parent.archived || parent.incognito || ctx.readOnly || ctx.isCurrent?.() === false)
         throw Error("The proposal is no longer available.");
+      if (parent.backgroundTaskSuggestions?.some(task => task.id === source.taskId)) {
+        const child = await localCall("launchBackgroundTaskSuggestion", parent.id, source.taskId, {
+          newConversationId: requestedId,
+          worktree: target.useWorktree ?? target.picks?.useWorktree,
+          officialCodeEventId: info.messageUuid,
+        });
+        if (typeof child !== "string" || !child) throw Error("The suggested task is no longer pending.");
+        return { sessionId: publicId(child) };
+      }
+      if (!localCode(parent)) throw Error("The proposal is no longer available.");
       return localCall("officialCodeModelProposal", parent.id, source.taskId, {
         kind: "start", ...(requestedId ? { requestedId } : {}),
         ...(target.picks ? { picks: target.picks } : {}),
@@ -2166,7 +2501,9 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       throw new Error("Invalid Code session identifier.");
     const requestedId =
       info.sessionId === undefined ? undefined : internalId(info.sessionId);
-    const reservation = new CodeSendStart();
+    const reservation = new CodeSendStart(
+      typeof info.messageUuid === "string" && info.messageUuid ? info.messageUuid : undefined,
+    );
     if (requestedId) {
       if (startingIds.has(requestedId))
         throw new Error("This Code session is already being started.");
@@ -2211,6 +2548,12 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       const marks = z.strictObject({
         personSent: z.boolean().optional(),
         skillReferences: z.unknown().optional(),
+        limitContinue: z.boolean().optional(),
+        rejectUndelivered: z.boolean().optional(),
+        textNotTyped: z.boolean().optional(),
+        retryNudge: z.boolean().optional(),
+        eagerCookie: z.boolean().optional(),
+        amberThistle: z.boolean().optional(),
       }).nullish().parse(other[9] === false || other[9] === "" ? undefined : other[9]);
       const skillReferences = typeof message === "string"
         ? parseSkillReferences(message, marks?.skillReferences ?? []) : [];
@@ -2228,12 +2571,13 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
           throw Error("Use /clear without arguments.");
       }
       const autoCompact = name === "autocompact" ? slash?.args : undefined;
+      const pluginCmd = name === "plugin" ? slash?.args : undefined;
       const review = name === "review" ? slash?.args : undefined;
       const compact = name === "compact" && !slash?.args.trim();
       if (!compact && name === "compact")
         throw Error("Compaction instructions are not supported here. Use /compact without arguments.");
       // Metadata/compact reads must not migrate or drain saved user input.
-      const c = clear || compact || autoCompact !== undefined || review !== undefined
+      const c = clear || compact || autoCompact !== undefined || pluginCmd !== undefined || review !== undefined
         ? await readOpenedSession(id, clear) : await get(id, true);
       if (!c) throw new Error("Code session not found");
       if (c.importedSessionResumePending)
@@ -2267,15 +2611,16 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       const paneAnchors = () => new Set([
         uuid,
         ...convert(c).rows.map((row) => row.uuid),
+        ...(emittedUuids.get(publicId(c.id)) ?? []),
         ...queueFor(c.id).map((entry) => entry.uuid),
-        ...c.turns.flatMap((turn) => turn.items.flatMap((item) =>
-          item.type === "contextCompaction" ? [codeCompactionProgressUuid(turn.id, item.id)] : [],
-        )),
-        ...c.turns.flatMap((turn) =>
-          turn.status !== "inProgress" && !turn.compaction && !turn.id.startsWith("pending-")
+        ...[...c.turns, ...(c.savedBranches ?? []).flatMap((branch) => branch.turns)].flatMap((turn) => [
+          ...turn.items.flatMap((item) =>
+            item.type === "contextCompaction" ? [codeCompactionProgressUuid(turn.id, item.id)] : [],
+          ),
+          ...(turn.status !== "inProgress" && !turn.compaction && !turn.id.startsWith("pending-")
             ? [resultUuid(turn.id)]
-            : [],
-        ),
+            : []),
+        ]),
       ]);
       const unsupported = other.findIndex((value, index) => {
         if (
@@ -2316,20 +2661,36 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
           typeof value === "object" &&
           !Array.isArray(value)
         ) {
-          // The official pane reports the rows it holds. Our source is the full
-          // Claudex transcript, so it is safe only if those anchors are present.
-          const held = value as { uuids?: unknown; earlierCursor?: unknown };
-          const known = paneAnchors();
-          if (
+          // The official 18.35363.2 renderer passes `paneHolds` as an advisory
+          // resume/telemetry hint containing held row UUIDs (including client
+          // notices and ephemeral progress/streaming rows). Accept valid shapes
+          // as long as the list is empty, client-only, or anchored to this
+          // session; reject only foreign-only payloads with zero session match.
+          const held = value as Record<string, unknown>;
+          const keysOk = Object.keys(held).every((key) => key === "uuids" || key === "earlierCursor");
+          const uuidsOk =
             Array.isArray(held.uuids) &&
-            held.uuids.every(
-              (uuid) => typeof uuid === "string" && known.has(uuid),
-            ) &&
-            (held.earlierCursor === undefined ||
-              (typeof held.earlierCursor === "string" &&
-                known.has(held.earlierCursor)))
-          )
-            return false;
+            held.uuids.length <= 5000 &&
+            held.uuids.every((item) => typeof item === "string" && item.length <= 500);
+          const cursorOk =
+            held.earlierCursor === undefined ||
+            (typeof held.earlierCursor === "string" && held.earlierCursor.length <= 500);
+          if (keysOk && uuidsOk && cursorOk) {
+            const heldUuids = held.uuids as string[];
+            const known = paneAnchors();
+            const isClientSynthetic = (item: string) => item.startsWith("client-hostnotice-");
+            const cursorAnchored =
+              typeof held.earlierCursor === "string" && known.has(held.earlierCursor);
+            const allKnownOrClient = heldUuids.every((item) => known.has(item) || isClientSynthetic(item));
+            const anyAnchored = heldUuids.some((item) => known.has(item));
+            if (
+              heldUuids.length === 0 ||
+              (allKnownOrClient && (held.earlierCursor === undefined || cursorAnchored)) ||
+              anyAnchored ||
+              cursorAnchored
+            )
+              return false;
+          }
         }
         return (
           value !== undefined &&
@@ -2434,15 +2795,99 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       if (autoCompact !== undefined) {
         if (images?.length || attachments?.length)
           throw Error("Remove attachments before changing auto-compact settings.");
-        const tokens = parseCodeAutoCompact(autoCompact);
-        if (tokens === undefined)
-          throw Error("Use /autocompact auto or enter a context limit of at least 1,000 tokens.");
         if (!localCode(c) || c.incognito)
           throw Error("Auto-compact settings are unavailable for this Code session.");
-        const settings = await localCall("saveSettings", { ...ctx.settings(), codeAutoCompactTokens: tokens });
+        const parsed = parseAutoCompactSlashCommand(autoCompact);
+        if (parsed.kind === "error") throw Error(parsed.message);
+        if (parsed.kind === "status") {
+          const effective = resolveCodeAutoCompactTokens({
+            mode: "code",
+            conversationId: c.id,
+            configuredTokens: ctx.settings().codeAutoCompactTokens,
+            modelWindow: c.tokenUsage?.modelContextWindow ?? 1_000_000,
+          }) ?? DEFAULT_CODE_AUTOCOMPACT_TOKENS;
+          host.emit("LocalSessions", "onEvent", {
+            type: "autocompact_status",
+            sessionId: id,
+            thresholdTokens: effective,
+            defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS,
+            sessionOverride: getSessionAutoCompactTokens(c.id),
+          });
+          return;
+        }
+        if (parsed.scope === "session") {
+          setSessionAutoCompactTokens(c.id, parsed.tokens);
+          host.emit("LocalSessions", "onEvent", {
+            type: "autocompact_updated",
+            sessionId: id,
+            scope: "session",
+            tokens: parsed.tokens,
+            defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS,
+          });
+          return;
+        }
+        const settings = await localCall("saveSettings", { ...ctx.settings(), codeAutoCompactTokens: parsed.tokens });
         if (!settings || typeof settings !== "object" || !("codeAutoCompactTokens" in settings) ||
-            settings.codeAutoCompactTokens !== tokens)
+            settings.codeAutoCompactTokens !== parsed.tokens)
           throw Error("The auto-compact setting could not be confirmed.");
+        setSessionAutoCompactTokens(c.id, parsed.tokens === 0 ? null : parsed.tokens);
+        host.emit("LocalSessions", "onEvent", {
+          type: "autocompact_updated",
+          sessionId: id,
+          scope: "global",
+          tokens: parsed.tokens,
+          defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS,
+        });
+        return;
+      }
+      if (pluginCmd !== undefined) {
+        if (images?.length || attachments?.length)
+          throw Error("Remove attachments before managing plugins.");
+        if (!localCode(c) || c.incognito)
+          throw Error("Plugin management is unavailable for this Code session.");
+        const parsed = parsePluginSlashCommand(pluginCmd);
+        if (parsed.kind === "error") throw Error(parsed.message);
+        if (parsed.kind === "install") {
+          let result: unknown;
+          try {
+            result = await localCall("pluginInstallFromGit", parsed.target, {
+              ...(parsed.pluginName ? { pluginName: parsed.pluginName } : {}),
+            });
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            if (/unknown|not implemented|no handler/i.test(msg)) {
+              result = await localCall("addMarketplace", parsed.source.primarySource);
+            } else {
+              throw error;
+            }
+          }
+          host.emit("LocalSessions", "onEvent", {
+            type: "plugin_command_result",
+            sessionId: id,
+            action: "install",
+            source: parsed.source.httpsUrl,
+            result,
+          });
+          return;
+        }
+        if (parsed.kind === "list") {
+          const result = await localCall("listPlugins");
+          host.emit("LocalSessions", "onEvent", {
+            type: "plugin_command_result",
+            sessionId: id,
+            action: "list",
+            result,
+          });
+          return;
+        }
+        const result = await localCall("uninstallPlugin", parsed.id);
+        host.emit("LocalSessions", "onEvent", {
+          type: "plugin_command_result",
+          sessionId: id,
+          action: "remove",
+          id: parsed.id,
+          result,
+        });
         return;
       }
       if (review !== undefined) {
@@ -2654,15 +3099,32 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       return true;
     } finally { if (resolvingOffers.get(c.id) === resolution) resolvingOffers.delete(c.id); }
   };
-  on("LocalSessions.popBackgroundTaskSuggestionById", async (id: string, taskId: string, launched: boolean) => {
+  on("LocalSessions.getTaskBacklog", (cwd: string, limit?: number) =>
+    localCall("getTaskBacklog", cwd, limit),
+  );
+  on("LocalSessions.dismissTaskBacklogItem", (id: string, taken: boolean) => {
+    if (ctx.readOnly || ctx.isCurrent?.() === false) throw Error("The task backlog is unavailable.");
+    return localCall("dismissTaskBacklogItem", id, taken);
+  });
+  const popSuggestion = async (id: string, taskId: string | undefined, launched: boolean) => {
     if (typeof launched !== "boolean") return false;
     const c = await get(id, true);
-    if (!c || ctx.readOnly) return false;
+    if (!c || c.incognito || ctx.readOnly || ctx.isCurrent?.() === false) return false;
+    taskId ??= codeTaskSuggestions(c)[0]?.id;
+    if (!taskId) return false;
+    if (c.backgroundTaskSuggestions?.some(task => task.id === taskId))
+      return localCall("popBackgroundTaskSuggestionById", c.id, taskId, launched);
     if (c.codeModelProposals?.some(p => p.id === taskId))
       return localCall("officialCodeModelProposal", c.id, taskId, { kind: "pop", launched },
         () => stillCurrent() && ctx.isCurrent?.() !== false && !ctx.readOnly);
     return launched === false ? resolveNativeOffer(c, taskId, "here") : false;
-  });
+  };
+  on("LocalSessions.popBackgroundTaskSuggestion", (id: string, launched: boolean) =>
+    popSuggestion(id, undefined, launched),
+  );
+  on("LocalSessions.popBackgroundTaskSuggestionById", (id: string, taskId: string, launched: boolean) =>
+    typeof taskId === "string" && popSuggestion(id, taskId, launched),
+  );
   const startCloudOffer = async (c: Conversation, taskId: string, selection: Extract<
     z.infer<typeof officialCodeSideSessionTarget>, { target: "cloud" }
   >) => {
@@ -2991,35 +3453,15 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
       const allowed = new Set(["title", "titleSource", "isStarred"]);
       if (Object.keys(options).some((key) => !allowed.has(key)))
         throw new Error("This Code session update is not supported yet.");
-      // The renderer sends this marker when its starred-session cache starts empty.
-      if (id === "local_star-sync-notice" && options.isStarred === false &&
-          Object.keys(options).length === 1) {
-        if (ctx.readOnly || ctx.isCurrent?.() === false)
-          throw Error("Local Code session updates are unavailable.");
-        return;
-      }
       if (
         options.titleSource !== undefined &&
         options.titleSource !== "user" && options.titleSource !== "auto"
       )
         throw new Error("This Code title source is not supported yet.");
-      const c = await readOpenedSession(id, true).catch(error => {
-        if (error instanceof Error && /not found/.test(error.message) &&
-            options.titleSource === "auto" && options.title === "" &&
-            Object.keys(options).every(key => key === "title" || key === "titleSource"))
-          return undefined;
-        throw error;
-      });
-      // The landing page clears its automatic title before start creates the session.
-      // A nonempty title must never report success without a stored session.
-      if (
-        !c && options.titleSource === "auto" && options.title === "" &&
-        Object.keys(options).every(
-          (key) => key === "title" || key === "titleSource",
-        )
-      )
-        return;
-      if (!c) throw new Error("Code session not found");
+      // An empty sidebar sends a sync notice instead of a session ID.
+      if (id === "local_star-sync-notice" && options.isStarred === false &&
+          Object.keys(options).length === 1)
+        return { titleUpdated: false };
       if (options.titleSource !== undefined && options.title === undefined)
         throw new Error("A title is required with its source.");
       const patch: {
@@ -3041,7 +3483,9 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
           throw new Error("Invalid starred state.");
         patch.pinned = options.isStarred;
       }
-      if (!Object.keys(patch).length) return;
+      // The landing page clears its automatic title before start creates the session.
+      if (!Object.keys(patch).length) return { titleUpdated: false };
+      const c = await readOpenedSession(id, true);
 
       // The official page may submit a generated title while the user renames
       // the same session. Finish metadata writes in order without racing the
@@ -3058,14 +3502,18 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
           throw Error("A Code session change is already in progress.");
         managing.add(c.id);
         try {
-          await localCall("updateConversation", c.id, patch);
+          const saved = await localCall("updateConversation", c.id, patch) as Conversation;
+          return {
+            titleUpdated: patch.title !== undefined &&
+              !(patch.titleSource === "auto" && saved.titleSetByUser),
+          };
         } finally {
           if (stillCurrent()) managing.delete(c.id);
         }
       });
       metadataUpdates.set(c.id, update);
       try {
-        await update;
+        return await update;
       } finally {
         if (metadataUpdates.get(c.id) === update) metadataUpdates.delete(c.id);
       }
@@ -3171,6 +3619,9 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
           (await scope.guard(() => ctx.localListConversations!())).some(row => row.id === c.id))
         throw Error("The Code deletion could not be confirmed. Refresh before retrying.");
       // Release adapter receipts only after a confirmed removal, never on a rejected attempt.
+      clearSessionAutoCompactTokens(c.id);
+      activeScheduledLoops.delete(c.id);
+      worktreeFallbackNotices.delete(c.id);
       queued.delete(c.id);
       messageIds.delete(c.id);
       commandReceipts.delete(c.id);
@@ -3195,6 +3646,555 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
         return { outcome: "not_kept" };
       return localCall("officialCodeWorktreeLifecycle", { kind: "discardKept", sessionId: c.id });
     }));
+
+  /* ---------------------------------------------------------------------- */
+  /* Claude Code 2.1.337 / Desktop 18.35363.2 Parity Operations             */
+  /* ---------------------------------------------------------------------- */
+
+  const memoryDirFor = (c: Conversation): string => {
+    if (parityOptions.memoryDirForSession) return parityOptions.memoryDirForSession(c);
+    const root = ctx.stateDirectory?.() ?? path.join(os.homedir(), ".claude");
+    const slug = (c.worktree?.origin ?? c.cwd ?? c.id).replace(/[^A-Za-z0-9._-]+/g, "-");
+    return path.join(root, "projects", slug, "memory");
+  };
+
+  // Context window & per-session autocompact helpers
+  on("LocalSessions.contextWindowAhead", async (rawModel: unknown, rawEnvScopeId?: unknown) => {
+    const model = z.string().min(1).max(256).parse(rawModel);
+    z.string().max(256).optional().parse(rawEnvScopeId);
+    const catalog = await scope.guard(() => ctx.modelCatalog());
+    const found = catalog?.items.find((item) => item.id === model);
+    return typeof found?.contextWindow === "number" && found.contextWindow > 0
+      ? found.contextWindow
+      : null;
+  });
+  on("LocalSessions.getSessionAutoCompact", async (id: string) => {
+    const c = await readOpenedSession(id, true);
+    const configured = ctx.settings?.().codeAutoCompactTokens;
+    const sessionOverride = getSessionAutoCompactTokens(c.id);
+    const effectiveTokens =
+      resolveCodeAutoCompactTokens({
+        mode: "code",
+        conversationId: c.id,
+        configuredTokens: configured,
+        modelWindow: c.tokenUsage?.modelContextWindow ?? 1_000_000,
+      }) ?? DEFAULT_CODE_AUTOCOMPACT_TOKENS;
+    return {
+      defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS,
+      configuredTokens: configured ?? 0,
+      ...(sessionOverride !== undefined ? { sessionOverride } : {}),
+      effectiveTokens,
+    };
+  });
+  on("LocalSessions.setSessionAutoCompact", async (id: string, rawValue: unknown) => {
+    const c = await readOpenedSession(id, true);
+    if (!localCode(c) || c.incognito)
+      throw Error("Auto-compact settings are unavailable for this Code session.");
+    const parsed =
+      typeof rawValue === "number"
+        ? { kind: "set" as const, tokens: rawValue, scope: "session" as const, defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS }
+        : parseAutoCompactSlashCommand(`session ${z.string().parse(rawValue)}`);
+    if (parsed.kind !== "set") throw Error(parsed.kind === "error" ? parsed.message : "Enter a token budget or auto.");
+    setSessionAutoCompactTokens(c.id, parsed.tokens);
+    host.emit("LocalSessions", "onEvent", {
+      type: "autocompact_updated",
+      sessionId: id,
+      scope: "session",
+      tokens: parsed.tokens,
+      defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS,
+    });
+    return {
+      tokens: parsed.tokens,
+      defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS,
+    };
+  });
+
+  // CedarLeaf session memory note operations (18.35363.2)
+  on("LocalSessions.listCedarLeaves", async (id: string) => {
+    const c = await get(id, true);
+    if (!c) return { status: "not_running" as const };
+    if (!localCode(c)) return { status: "unavailable" as const };
+    return listCedarLeavesForDir(memoryDirFor(c));
+  });
+  on("LocalSessions.readCedarLeaf", async (id: string, rawName: unknown) => {
+    const name = z.string().min(1).max(512).parse(rawName);
+    const c = await get(id, true);
+    if (!c) return { status: "not_running" as const };
+    if (!localCode(c)) return { status: "failed" as const };
+    return readCedarLeafInDir(memoryDirFor(c), name);
+  });
+  on("LocalSessions.writeCedarLeaf", async (id: string, rawName: unknown, rawText: unknown, rawHash: unknown) => {
+    const name = z.string().min(1).max(512).parse(rawName);
+    const text = z.string().max(1_048_576).parse(rawText);
+    const hash = z.string().min(1).max(256).parse(rawHash);
+    const c = await get(id, true);
+    if (!c) return { status: "not_running" as const };
+    if (!localCode(c) || ctx.readOnly) return { status: "blocked" as const };
+    const guard = evaluateSideChatWriteGuard(c, activeScheduledLoops, await list());
+    if (!guard.allowed) return { status: "blocked" as const };
+    return writeCedarLeafInDir(memoryDirFor(c), name, text, hash);
+  });
+  on("LocalSessions.removeCedarLeaf", async (id: string, rawName: unknown, rawHash: unknown) => {
+    const name = z.string().min(1).max(512).parse(rawName);
+    const hash = z.string().min(1).max(256).parse(rawHash);
+    const c = await get(id, true);
+    if (!c) return { status: "not_running" as const };
+    if (!localCode(c) || ctx.readOnly) return { status: "blocked" as const };
+    const guard = evaluateSideChatWriteGuard(c, activeScheduledLoops, await list());
+    if (!guard.allowed) return { status: "blocked" as const };
+    return removeCedarLeafInDir(memoryDirFor(c), name, hash);
+  });
+  on("LocalSessions.restoreCedarLeaf", async (id: string, rawName: unknown) => {
+    const name = z.string().min(1).max(512).parse(rawName);
+    const c = await get(id, true);
+    if (!c) return { status: "not_running" as const };
+    if (!localCode(c) || ctx.readOnly) return { status: "blocked" as const };
+    return restoreCedarLeafInDir(memoryDirFor(c), name);
+  });
+
+  // Scheduled-loop side-chat write protection
+  on("LocalSessions.setScheduledLoopState", async (id: string, rawActive: unknown, rawLoopId?: unknown) => {
+    const c = await readOpenedSession(id, true);
+    const active = z.boolean().parse(rawActive);
+    const loopId = z.string().min(1).max(256).optional().parse(rawLoopId) ?? `loop_${c.id}`;
+    if (active) {
+      activeScheduledLoops.set(c.id, { loopId, startedAt: Date.now() });
+    } else {
+      activeScheduledLoops.delete(c.id);
+    }
+    return { active, loopId };
+  });
+  on("LocalSessions.canSideChatWrite", async (id: string) => {
+    const c = await get(id, true);
+    if (!c) return { allowed: false, reason: "not_found" };
+    return evaluateSideChatWriteGuard(c, activeScheduledLoops, await list());
+  });
+  on("LocalSessions.guardSideChatFileWrite", async (id: string, rawFilePath: unknown) => {
+    z.string().min(1).max(4096).parse(rawFilePath);
+    const c = await get(id, true);
+    if (!c) throw Error("Code session not found");
+    const verdict = evaluateSideChatWriteGuard(c, activeScheduledLoops, await list());
+    if (!verdict.allowed) {
+      throw Error(verdict.message ?? "Side-chat file writes are blocked during an active scheduled loop.");
+    }
+    return verdict;
+  });
+
+  // Permission rules, auto-mode proposal files & managed hooks guard
+  const safeProjectSettingsPath = (
+    cwd: string,
+    fileName: "settings.local.json" | "settings.json" = "settings.local.json",
+  ): { ok: true; file: string; claudeDir: string; rootReal: string } | { ok: false; reason: "symlink_not_allowed" | "invalid_folder" } => {
+    let rootReal: string;
+    try {
+      const rootStat = fs.statSync(cwd);
+      if (!rootStat.isDirectory()) return { ok: false, reason: "invalid_folder" };
+      rootReal = fs.realpathSync(cwd);
+    } catch {
+      return { ok: false, reason: "invalid_folder" };
+    }
+    const isWithin = (candidate: string) => {
+      const rel = path.relative(rootReal, candidate);
+      return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+    };
+    const claudeDir = path.join(rootReal, ".claude");
+    try {
+      const dirStat = fs.lstatSync(claudeDir);
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+        return { ok: false, reason: "symlink_not_allowed" };
+      }
+      if (!isWithin(fs.realpathSync(claudeDir))) {
+        return { ok: false, reason: "symlink_not_allowed" };
+      }
+    } catch (error: any) {
+      if (error?.code !== "ENOENT") return { ok: false, reason: "invalid_folder" };
+    }
+    const file = path.join(claudeDir, fileName);
+    try {
+      const fileStat = fs.lstatSync(file);
+      if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+        return { ok: false, reason: "symlink_not_allowed" };
+      }
+      if (!isWithin(fs.realpathSync(file))) {
+        return { ok: false, reason: "symlink_not_allowed" };
+      }
+    } catch (error: any) {
+      if (error?.code !== "ENOENT") return { ok: false, reason: "invalid_folder" };
+    }
+    return { ok: true, file, claudeDir, rootReal };
+  };
+  const readProjectSettings = (
+    cwd: string,
+    fileName: "settings.local.json" | "settings.json" = "settings.local.json",
+  ): { ok: true; file: string; claudeDir: string; data: Record<string, unknown> } | { ok: false; reason: "symlink_not_allowed" | "invalid_folder" } => {
+    const resolved = safeProjectSettingsPath(cwd, fileName);
+    if (!resolved.ok) return resolved;
+    try {
+      const stat = fs.lstatSync(resolved.file);
+      if (stat.isFile() && !stat.isSymbolicLink() && stat.size <= 524_288) {
+        const parsed = JSON.parse(fs.readFileSync(resolved.file, "utf8"));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return { ok: true, file: resolved.file, claudeDir: resolved.claudeDir, data: parsed as Record<string, unknown> };
+        }
+      }
+    } catch {
+      /* missing or unreadable */
+    }
+    return { ok: true, file: resolved.file, claudeDir: resolved.claudeDir, data: {} };
+  };
+  const writeProjectSettingsAtomic = (
+    cwd: string,
+    fileName: "settings.local.json" | "settings.json",
+    payload: Record<string, unknown>,
+  ): { ok: true; file: string } | { ok: false; reason: "symlink_not_allowed" | "invalid_folder" } => {
+    const pre = safeProjectSettingsPath(cwd, fileName);
+    if (!pre.ok) return pre;
+    fs.mkdirSync(pre.claudeDir, { recursive: true });
+    const post = safeProjectSettingsPath(cwd, fileName);
+    if (!post.ok) return post;
+    const tmp = `${post.file}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n", { mode: 0o644 });
+      fs.renameSync(tmp, post.file);
+    } catch (error) {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      throw error;
+    }
+    return { ok: true, file: post.file };
+  };
+  on("LocalSessions.listPermissionRules", async (id: string) => {
+    const c = await get(id, true);
+    if (!c || !localCode(c) || !c.cwd) return { status: "unavailable" as const, rules: [] };
+    const loaded = readProjectSettings(c.worktree?.origin ?? c.cwd);
+    if (!loaded.ok) return { status: "unavailable" as const, rules: [] };
+    const { data } = loaded;
+    const perms = (data.permissions && typeof data.permissions === "object" && !Array.isArray(data.permissions))
+      ? (data.permissions as Record<string, unknown>)
+      : {};
+    const rules: Array<{ rule: string; behavior: "allow" | "ask" | "deny"; source: "project" }> = [];
+    for (const behavior of ["allow", "ask", "deny"] as const) {
+      const entries = Array.isArray(perms[behavior]) ? perms[behavior] : [];
+      for (const rule of entries) {
+        if (typeof rule === "string" && rule.trim()) {
+          rules.push({ rule, behavior, source: "project" });
+        }
+      }
+    }
+    return { status: "ok" as const, rules };
+  });
+  const projectAllowRuleRequest = z.object({
+    sessionId: z.string().min(1).max(256),
+    rule: z.string().min(1).max(1000),
+    file: z.enum(["settings.local.json", "settings.json"]).optional(),
+  });
+  on("LocalSessions.planProjectAllowRule", async (raw: unknown) => {
+    const parsed = projectAllowRuleRequest.safeParse(raw);
+    if (!parsed.success) return { status: "refused" as const, reason: "invalid_request" };
+    const c = await get(parsed.data.sessionId, true);
+    if (!c || !localCode(c) || !c.cwd) return { status: "refused" as const, reason: "unknown_session" };
+    const fileName = parsed.data.file ?? "settings.local.json";
+    const resolved = safeProjectSettingsPath(c.worktree?.origin ?? c.cwd, fileName);
+    if (!resolved.ok) return { status: "refused" as const, reason: resolved.reason };
+    return { status: "ok" as const, file: resolved.file, rule: parsed.data.rule };
+  });
+  on("LocalSessions.addProjectAllowRule", async (raw: unknown) => {
+    const parsed = projectAllowRuleRequest.safeParse(raw);
+    if (!parsed.success || ctx.readOnly) return { status: "refused" as const, reason: "invalid_request" };
+    const c = await get(parsed.data.sessionId, true);
+    if (!c || !localCode(c) || !c.cwd) return { status: "refused" as const, reason: "unknown_session" };
+    const baseDir = c.worktree?.origin ?? c.cwd;
+    const fileName = parsed.data.file ?? "settings.local.json";
+    const loaded = readProjectSettings(baseDir, fileName);
+    if (!loaded.ok) return { status: "refused" as const, reason: loaded.reason };
+    const existing = loaded.data;
+    const rawSettings = ctx.settings?.() as unknown as Record<string, unknown> | undefined;
+    const guard = evaluateManagedHooksGuard(rawSettings ?? {}, existing, existing);
+    if (!guard.allowed) return { status: "refused" as const, reason: guard.reason };
+    const perms = (existing.permissions && typeof existing.permissions === "object" && !Array.isArray(existing.permissions))
+      ? { ...(existing.permissions as Record<string, unknown>) }
+      : {};
+    const allow = Array.isArray(perms.allow) ? [...(perms.allow as string[])] : [];
+    if (!allow.includes(parsed.data.rule)) allow.push(parsed.data.rule);
+    perms.allow = allow;
+    const next = { ...existing, permissions: perms };
+    const written = writeProjectSettingsAtomic(baseDir, fileName, next);
+    if (!written.ok) return { status: "refused" as const, reason: written.reason };
+    return { status: "ok" as const, file: written.file, rule: parsed.data.rule };
+  });
+  on("LocalSessions.editPermissionRule", async (raw: unknown) => {
+    const parsed = z.object({
+      sessionId: z.string().min(1).max(256),
+      action: z.enum(["remove", "replace"]),
+      behavior: z.enum(["allow", "ask", "deny"]).optional(),
+      rule: z.string().min(1).max(1000),
+      nextRule: z.string().min(1).max(1000).optional(),
+    }).safeParse(raw);
+    if (!parsed.success || ctx.readOnly) return { status: "refused" as const, reason: "invalid_request" };
+    const c = await get(parsed.data.sessionId, true);
+    if (!c || !localCode(c) || !c.cwd) return { status: "refused" as const, reason: "unknown_session" };
+    const baseDir = c.worktree?.origin ?? c.cwd;
+    const loaded = readProjectSettings(baseDir, "settings.local.json");
+    if (!loaded.ok) return { status: "refused" as const, reason: loaded.reason };
+    const { data } = loaded;
+    const perms = (data.permissions && typeof data.permissions === "object" && !Array.isArray(data.permissions))
+      ? { ...(data.permissions as Record<string, unknown>) }
+      : {};
+    const bucket = parsed.data.behavior ?? "allow";
+    const listEntries = Array.isArray(perms[bucket]) ? [...(perms[bucket] as string[])] : [];
+    const idx = listEntries.indexOf(parsed.data.rule);
+    if (idx === -1) return { status: "refused" as const, reason: "not_found" };
+    if (parsed.data.action === "remove") listEntries.splice(idx, 1);
+    else if (parsed.data.nextRule) listEntries[idx] = parsed.data.nextRule;
+    perms[bucket] = listEntries;
+    const written = writeProjectSettingsAtomic(baseDir, "settings.local.json", { ...data, permissions: perms });
+    if (!written.ok) return { status: "refused" as const, reason: written.reason };
+    return { status: "ok" as const };
+  });
+  on("LocalSessions.writeAutoModeProposalFile", async (id: string, rawJson: unknown) => {
+    const c = await get(id, true);
+    if (!c) return { ok: false, errorCode: "unknown_session" };
+    if (typeof rawJson !== "string") return { ok: false, errorCode: "invalid_json" };
+    if (Buffer.byteLength(rawJson, "utf8") > 262_144) return { ok: false, errorCode: "too_large" };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      return { ok: false, errorCode: "invalid_json" };
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, errorCode: "invalid_json" };
+    }
+    const candidate = autoModeRulesSchema.safeParse(parsed);
+    if (!candidate.success) return { ok: false, errorCode: "invalid_proposal" };
+    try {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ccd-auto-mode-"));
+      const filePath = path.join(dir, "proposal.json");
+      const buf = Buffer.from(rawJson, "utf8");
+      fs.writeFileSync(filePath, buf, { flag: "wx", mode: 0o600 });
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      autoModeProposalFiles.add(filePath);
+      return { ok: true, path: filePath, sha256 };
+    } catch {
+      return { ok: false, errorCode: "write_failed" };
+    }
+  });
+  on("LocalSessions.cleanupAutoModeProposalFile", async (rawPath: unknown) => {
+    if (typeof rawPath !== "string" || !autoModeProposalFiles.has(rawPath)) return false;
+    autoModeProposalFiles.delete(rawPath);
+    try {
+      fs.rmSync(path.dirname(rawPath), { recursive: true, force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  // SSH folder entries, remote file downloads & host capability notices (18.35363.2)
+  let remoteDownloadsRevision = 0;
+  const remoteDownloadsSnapshot = () => ({
+    revision: remoteDownloadsRevision,
+    downloads: [...remoteDownloads.values()],
+  });
+  const emitRemoteDownloads = () => {
+    remoteDownloadsRevision++;
+    host.emit("LocalSessions", "remoteFileDownloads", remoteDownloadsSnapshot());
+  };
+  const remoteDownloadPolicy = (): RemoteFileDownloadPolicy => {
+    const raw = (ctx.settings?.() as unknown as Record<string, unknown> | undefined)?.remoteFileDownloads;
+    return raw === "all" || raw === "limited" || raw === "none" ? raw : "limited";
+  };
+  on("LocalSessions.listSSHFolderEntries", async (rawHostId: unknown, rawFolder: unknown) => {
+    const sshConfigId = z.string().min(1).max(256).parse(rawHostId);
+    const folder = z.string().min(1).max(4096).parse(rawFolder);
+    try {
+      checkRemotePath(folder);
+    } catch {
+      return { kind: "error", folder, message: "Invalid remote folder path." };
+    }
+    if (parityOptions.listSSHFolderEntries) {
+      return scope.guard(() => parityOptions.listSSHFolderEntries!(sshConfigId, folder));
+    }
+    if (ctx.localCall) {
+      try {
+        return await localCall("officialListSSHFolderEntries", sshConfigId, folder);
+      } catch (error) {
+        return {
+          kind: "error",
+          folder,
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+    return { kind: "error", folder, message: "SSH folder listing is unavailable." };
+  });
+  const runRemoteDownload = async (record: RemoteDownloadRecord, c: Conversation) => {
+    const controller = new AbortController();
+    remoteDownloadControllers.set(record.id, controller);
+    record.status = "downloading";
+    record.reason = undefined;
+    record.error = undefined;
+    emitRemoteDownloads();
+    const policy = remoteDownloadPolicy();
+    const baseName = sanitizeRemoteDownloadFilename(record.filePath);
+    if (!baseName) {
+      record.status = "refused";
+      record.reason = "invalid_filename";
+      record.finishedAt = Date.now();
+      emitRemoteDownloads();
+      return { refused: "invalid_filename", id: record.id };
+    }
+    const destDir = path.resolve(
+      parityOptions.downloadsDirectory?.() ?? path.join(os.homedir(), "Downloads"),
+    );
+    const destinationPath = path.resolve(destDir, baseName);
+    if (
+      path.dirname(destinationPath) !== destDir ||
+      path.relative(destDir, destinationPath) !== baseName
+    ) {
+      record.status = "refused";
+      record.reason = "invalid_filename";
+      record.finishedAt = Date.now();
+      emitRemoteDownloads();
+      return { refused: "invalid_filename", id: record.id };
+    }
+    try {
+      if (!parityOptions.downloadRemoteFile) {
+        record.status = "refused";
+        record.reason = "unavailable";
+        record.finishedAt = Date.now();
+        emitRemoteDownloads();
+        return { refused: "unavailable", id: record.id };
+      }
+      const outcome = await scope.guard(() =>
+        parityOptions.downloadRemoteFile!(c, record.filePath, destinationPath, {
+          policy,
+          signal: controller.signal,
+        }),
+      );
+      record.finishedAt = Date.now();
+      if (outcome.status === "completed") {
+        record.status = "completed";
+        record.destinationPath = outcome.path;
+        record.bytes = outcome.bytes;
+        emitRemoteDownloads();
+        return { ok: true, id: record.id, path: outcome.path, bytes: outcome.bytes };
+      }
+      if (outcome.status === "cancelled") {
+        record.status = "cancelled";
+        emitRemoteDownloads();
+        return { cancelled: true, id: record.id };
+      }
+      if (outcome.status === "refused") {
+        record.status = "refused";
+        record.reason = outcome.reason;
+        emitRemoteDownloads();
+        return { refused: outcome.reason, id: record.id };
+      }
+      record.status = "failed";
+      record.error = outcome.error;
+      emitRemoteDownloads();
+      return { failed: outcome.error, id: record.id };
+    } catch (error) {
+      record.status = controller.signal.aborted ? "cancelled" : "failed";
+      record.error = error instanceof Error ? error.message : String(error);
+      record.finishedAt = Date.now();
+      emitRemoteDownloads();
+      return controller.signal.aborted
+        ? { cancelled: true, id: record.id }
+        : { failed: record.error, id: record.id };
+    } finally {
+      if (remoteDownloadControllers.get(record.id) === controller) {
+        remoteDownloadControllers.delete(record.id);
+      }
+    }
+  };
+  on("LocalSessions.startRemoteFileDownload", async (id: string, rawFilePath: unknown) => {
+    const filePath = z.string().min(1).max(4096).parse(rawFilePath);
+    if (ctx.readOnly) return { refused: "read_only" };
+    if (remoteDownloadPolicy() === "none") return { refused: "policy_disabled" };
+    try {
+      checkRemotePath(filePath);
+    } catch {
+      return { refused: "invalid_path" };
+    }
+    if (!sanitizeRemoteDownloadFilename(filePath)) {
+      return { refused: "invalid_filename" };
+    }
+    const c = await get(id, true);
+    if (!c || !sshEnvironment(c)) return { refused: "unknown_session" };
+    const record: RemoteDownloadRecord = {
+      id: randomUUID(),
+      sessionId: id,
+      filePath,
+      status: "downloading",
+      startedAt: Date.now(),
+    };
+    remoteDownloads.set(record.id, record);
+    return runRemoteDownload(record, c);
+  });
+  on("LocalSessions.retryRemoteFileDownload", async (rawId: unknown) => {
+    const downloadId = z.string().min(1).max(200).parse(rawId);
+    const record = remoteDownloads.get(downloadId);
+    if (!record) return { refused: "unknown_id" };
+    const c = await get(record.sessionId, true);
+    if (!c || !sshEnvironment(c)) return { refused: "unknown_session" };
+    return runRemoteDownload(record, c);
+  });
+  on("LocalSessions.cancelRemoteFileDownload", (rawId: unknown) => {
+    const downloadId = z.string().min(1).max(200).parse(rawId);
+    const controller = remoteDownloadControllers.get(downloadId);
+    if (controller) controller.abort();
+    const record = remoteDownloads.get(downloadId);
+    if (record && record.status === "downloading") {
+      record.status = "cancelled";
+      record.finishedAt = Date.now();
+      emitRemoteDownloads();
+    }
+  });
+  on("LocalSessions.dismissRemoteFileDownload", (rawId: unknown) => {
+    const downloadId = z.string().min(1).max(200).parse(rawId);
+    remoteDownloadControllers.get(downloadId)?.abort();
+    remoteDownloadControllers.delete(downloadId);
+    if (remoteDownloads.delete(downloadId)) emitRemoteDownloads();
+  });
+  on("LocalSessions.revealRemoteFileDownload", (rawId: unknown) => {
+    const downloadId = z.string().min(1).max(200).parse(rawId);
+    const record = remoteDownloads.get(downloadId);
+    if (!record || record.status !== "completed" || !record.destinationPath || !parityOptions.revealFile) {
+      return false;
+    }
+    parityOptions.revealFile(record.destinationPath);
+    return true;
+  });
+  on("LocalSessions.listRemoteFileDownloads", () => remoteDownloadsSnapshot());
+  on("LocalSessions.getSSHProgramsNeeded", (rawConfig: unknown) => {
+    const config = z.object({
+      hostId: z.string().optional(),
+      id: z.string().optional(),
+      sshHost: z.string().optional(),
+    }).passthrough().parse(rawConfig);
+    const hostId = config.hostId ?? config.id ?? config.sshHost ?? "";
+    const diag = hostId ? parityOptions.sshHostDiagnostics?.(hostId) : undefined;
+    const rawSettings = ctx.settings?.() as unknown as Record<string, unknown> | undefined;
+    const preinstalled = diag?.programsPreinstalled ?? rawSettings?.sshHostProgramsPreinstalled === true;
+    const sandboxUnavailable = diag?.sandboxUnavailable ?? rawSettings?.sshHostSandboxUnavailable === true;
+    const notices = [...(diag?.notices ?? [])];
+    if (preinstalled && !notices.some((n) => /preinstalled/i.test(n))) {
+      notices.push("Remote host programs are marked as preinstalled.");
+    }
+    if (sandboxUnavailable && !notices.some((n) => /sandbox/i.test(n))) {
+      notices.push("Remote host sandbox is unavailable; commands will run without OS sandbox isolation.");
+    }
+    if (!diag?.programsNeeded && !preinstalled && !sandboxUnavailable) return null;
+    return {
+      appVersion: ctx.appVersion,
+      missing: diag?.programsNeeded?.missing ?? [],
+      checked: diag?.programsNeeded?.checked ?? [],
+      sshHostProgramsPreinstalled: preinstalled,
+      sshHostSandboxUnavailable: sandboxUnavailable,
+      notices,
+    };
+  });
   const unsubscribe = ctx.onEvent((event) =>
     scope.run(() => {
       scope.sync();
@@ -3403,14 +4403,18 @@ export function registerExperimentalCodeSessions(host: NativeHost, isDetectedFol
                 changed.push(row);
               }
             }
-            for (const row of hydrateTranscript(c, changed))
+            for (const row of hydrateTranscript(c, changed)) {
+              const emittedRow =
+                row.type === "system" && row.subtype === "task_progress" && "workflow_progress" in row
+                  ? { ...row, uuid: randomUUID() }
+                  : row;
+              noteEmittedUuid(id, emittedRow.uuid);
               host.emit("LocalSessions", "onEvent", {
                 type: "message",
                 sessionId: id,
-                message: row.type === "system" && row.subtype === "task_progress" && "workflow_progress" in row
-                  ? { ...row, uuid: randomUUID() }
-                  : row,
+                message: emittedRow,
               });
+            }
             announced.set(id, seen);
           }
           publishRetry(c);

@@ -92,6 +92,10 @@ export async function sharingRoute(
   const checkedCall = async (name: string, ...args: unknown[]) => {
     return checked(() => ctx.call(name, ...args));
   };
+  const readGenerated = async (digest: string) => {
+    const encoded = await checkedCall("readGeneratedFile", digest);
+    if (typeof encoded === "string") return Buffer.from(encoded, "base64");
+  };
   const list = async (): Promise<HostedShare[]> =>
     host
       ? checked(() => host.list("conversation", true))
@@ -274,7 +278,25 @@ export async function sharingRoute(
         ? existing
         : host
           ? await checked(() =>
-              host.publishConversationSnapshot(selected, access),
+              host.publishConversationSnapshot(selected, access, {
+                async upload(attachment) {
+                  const receipt = await checked(async () => ctx.readConfirmedUpload?.(id, attachment.id));
+                  const file = receipt ?? await checkedCall("turnAttachment", id, attachment.id) as
+                    | { name?: unknown; data?: unknown }
+                    | undefined;
+                  return file?.name === attachment.name &&
+                    file.data instanceof Uint8Array && file.data.byteLength === attachment.size
+                    ? file.data
+                    : undefined;
+                },
+                generated: readGenerated,
+                async image(savedPath) {
+                  const image = await checkedCall("imageGenerationSnapshot", savedPath) as
+                    | { digest?: unknown }
+                    | undefined;
+                  if (typeof image?.digest === "string") return readGenerated(image.digest);
+                },
+              }),
             )
           : ((await checkedCall(
               "shareConversation",

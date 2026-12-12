@@ -7,17 +7,17 @@ import { pipeline } from "node:stream/promises";
 
 const output = "build";
 const resources = ["official-ui", "official-usercontent"];
-const asset = "claudex-workspace-0.0.64.tar.gz";
-const publishedRelease = "workspace-0.0.64";
-const digest = "26ced4fd550d71d69e43fe86428662902099abb2800fbbf583be74d0846026b4";
-const buildId = "79979f1379";
-const assembledAt = "2026-11-24T02:40:00.000Z";
-const previousAssemblies = ["2026-11-23T01:47:59.165Z", "2026-11-21T17:56:48.468Z", "2026-11-18T10:30:15.548Z"];
+const asset = "claudex-workspace-0.0.91.tar.gz";
+const publishedRelease = "v0.0.91";
+const digest = "1d113cf3caab0267e0340b6a2f96d79fa62eb6d86d9abfa33225e40b28030da9";
+const buildId = "18.35363.2-46c892d365";
+const assembledAt = "2026-12-12T03:07:28.137Z";
+const previousAssemblies = ["2026-11-24T02:40:00.000Z", "2026-11-23T01:47:59.165Z", "2026-11-21T17:56:48.468Z", "2026-11-18T10:30:15.548Z"];
 
 function hasWorkspace(directory, assembly = assembledAt) {
   try {
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, "official-ui", "manifest.json"), "utf8"));
-    return manifest.buildId === buildId && manifest.generatedAt === assembly &&
+    return manifest.buildId === (assembly === assembledAt ? buildId : "79979f1379") && manifest.generatedAt === assembly &&
       fs.existsSync(path.join(directory, "official-ui", "ui", "index.html")) &&
       fs.existsSync(path.join(directory, "official-usercontent", "manifest.json"));
   } catch {

@@ -11,6 +11,7 @@ import { ClaudexPayment } from "../sub2api/claudex-payment";
 import type { RedeemedCode, RemoteSubscription } from "../sub2api/client";
 import type { PlanChoice } from "../sub2api/provision";
 import { assertAccountOperationCurrent } from "./operation-lease";
+import { Sub2ApiError } from "../sub2api/http";
 import {
   visibleMethod,
   checkoutFrom,
@@ -82,6 +83,7 @@ export class BillingSession {
   private unusable = new Set<string>();
   /** Browser pages of this session's pending orders, for "Open again". */
   private pages = new Map<number, string>();
+  private pendingInfo?: Promise<BillingInfo>;
   readonly watcher: OrderWatcher;
   constructor(
     readonly host: BillingHost,
@@ -135,18 +137,41 @@ export class BillingSession {
     });
   }
   async info(): Promise<BillingInfo> {
-    const backend = this.host.backend;
-    const [user, subscriptions, features] = await Promise.all([
-      this.authorized((token) => backend.client.profile(token)),
-      this.authorized((token) => backend.client.subscriptions(token)),
-      this.paymentFeatures().catch(() => undefined),
-    ]);
-    return billingFrom({
-      balance: user.balance,
-      plan: backend.plan,
-      subscriptions,
-      redeem: features?.redeem ?? true,
+    if (this.pendingInfo) return this.pendingInfo;
+    const read = async (): Promise<BillingInfo> => {
+      const backend = this.host.backend;
+      const attempt = async () => {
+        const [user, subscriptions, features] = await Promise.all([
+          this.authorized((token) => backend.client.profile(token)),
+          this.authorized((token) => backend.client.subscriptions(token)),
+          this.paymentFeatures().catch(() => undefined),
+        ]);
+        return billingFrom({
+          balance: user.balance,
+          plan: backend.plan,
+          subscriptions,
+          redeem: features?.redeem ?? true,
+        });
+      };
+      try {
+        return await attempt();
+      } catch (error) {
+        const transient =
+          !(error instanceof Sub2ApiError) ||
+          error.status === 0 ||
+          error.status === 429 ||
+          error.status >= 500;
+        if (!transient || !this.deps.active()) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        assertAccountOperationCurrent(this.deps.active);
+        return attempt();
+      }
+    };
+    const promise = read().finally(() => {
+      if (this.pendingInfo === promise) this.pendingInfo = undefined;
     });
+    this.pendingInfo = promise;
+    return promise;
   }
   async redeem(code: string): Promise<RedeemResult> {
     const redeemed = await this.authorized((token) =>
@@ -255,6 +280,7 @@ export class BillingSession {
     return this.order(orderId);
   }
   close() {
+    this.pendingInfo = undefined;
     this.watcher.stopAll();
     this.pages.clear();
   }

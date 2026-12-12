@@ -427,4 +427,9 @@ export function registerNativePluginReads(
     "LocalPlugins.getDownloadedRemotePlugins",
     reads.getDownloadedRemotePlugins,
   );
+  host.on("LocalPlugins.materializeEnabledPlugins", () => ({
+    newlyInstalled: [],
+    ranAccountPass: true,
+    refused: [],
+  }));
 }

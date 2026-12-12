@@ -21,6 +21,7 @@ for (const [platform, arch, goarch] of targets) {
     [
       "build",
       "-trimpath",
+      "-ldflags=-s -w",
       "-o",
       path.join(
         directory,

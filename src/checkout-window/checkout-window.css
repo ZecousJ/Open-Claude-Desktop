@@ -43,3 +43,11 @@ body {
   color: #898781;
   font-size: 14px;
 }
+
+:root.billing-embedded,
+:root.billing-embedded body,
+:root.billing-embedded #root {
+  height: auto;
+  background: transparent;
+  overflow: visible;
+}

@@ -68,10 +68,10 @@ export async function startInstall(options: InstallOptions) {
   const platform = options.platform ?? process.platform;
   const target = installTarget(options.execPath, platform);
   const unique = randomUUID();
-  const readyFile =
-    staged.kind === "win-app"
-      ? path.join(dir, `install-update-${unique}.ready`)
-      : undefined;
+  const windows = staged.kind === "win-nsis" || staged.kind === "win-app";
+  const readyFile = windows
+    ? path.join(dir, `install-update-${unique}.ready`)
+    : undefined;
   if (staged.kind === "win-app") {
     if (
       !staged.prepared ||
@@ -104,7 +104,6 @@ export async function startInstall(options: InstallOptions) {
     readyFile,
   };
   let command: { command: string; args: string[] };
-  const windows = staged.kind === "win-nsis" || staged.kind === "win-app";
   const systemRoot = (options.env ?? process.env).SystemRoot;
   if (staged.kind === "mac-zip") {
     const script = path.join(dir, "install-update.sh");

@@ -28,4 +28,4 @@ npm run package:local -- darwin arm64
 
 macOS 打包 DMG 时，通过 `CLAUDEX_MAC_SIGNING_IDENTITY` 指定自己的签名身份。Windows 和 Linux 分别使用 `npm run package:local -- win32 x64` 与 `npm run package:local -- linux x64`。产物位于 `release/local/`。打包脚本会获取指定平台的 Codex 二进制并放入应用资源。
 
-打包脚本从 Release 获取对应的桌面工作区资源。离线构建时，可提前下载 `claudex-workspace-production-0.0.55.tar.gz`，用 `CLAUDEX_WORKSPACE_UI_ARCHIVE` 指定该文件的绝对路径。
+打包脚本从 Release 获取对应的桌面工作区资源。离线构建时，可提前下载 `claudex-workspace-0.0.91.tar.gz`，用 `CLAUDEX_WORKSPACE_UI_ARCHIVE` 指定该文件的绝对路径。

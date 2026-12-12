@@ -386,6 +386,32 @@ test("strict Web and restricted hosts never accept native search descriptors", a
   }
 });
 
+test("explicit allowCompletionWebSearch on restricted host accepts web_search_v0 without opening connector tools", async () => {
+  const f = fixture({ web: true, readOnly: true, strict: true });
+  f.ctx.allowCompletionWebSearch = true;
+  const accepted = await f.run();
+  assert.equal(accepted.status, 200, accepted.text);
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.sends[0].webSearch, true);
+  const badConnector = fixture({ web: true, readOnly: true, strict: true });
+  badConnector.ctx.allowCompletionWebSearch = true;
+  const rejected = await badConnector.run({
+    tools: [
+      descriptor,
+      {
+        name: "tool",
+        description: "desc",
+        integration_name: "conn",
+        mcp_server_uuid: "99999999-9999-4999-8999-999999999999",
+        mcp_server_url: "https://example.test/mcp",
+        backend_execution: true,
+      },
+    ],
+  });
+  assert.equal(rejected.status, 501);
+  assert.equal(badConnector.sends.length, 0);
+});
+
 test("native search checks policy, catalog support and Responses protocol before send", async () => {
   for (const mode of ["policy", "none", "missing", "chat"]) {
     const f = fixture();

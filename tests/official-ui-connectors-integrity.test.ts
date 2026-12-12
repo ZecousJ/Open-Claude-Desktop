@@ -10,8 +10,12 @@ import {
   connectorUuid,
   permissionKeys,
 } from "../electron/official-ui/api/connectors";
+import { chatConnectorPreferences } from "../electron/official-ui/api/chat-connector-preferences";
+import { emptyChatRoute } from "../electron/official-ui/api/chat-creation";
+import { conversationsRoute } from "../electron/official-ui/api/conversations";
 import { organizationUuid } from "../electron/official-ui/api/context";
 import { bootstrapOf } from "../electron/official-ui/api/bootstrap";
+import { HIWONDER_KNOWLEDGE_SERVER } from "../shared/knowledge-api";
 import {
   inAdapterScope,
   newAdapterScope,
@@ -934,4 +938,170 @@ test("managed knowledge stays read-only and a failed offer lookup leaves ordinar
   assert.equal((await f.run("remote_servers/" + uuid)).status, 404);
   const hidden = (await f.run("v2/bootstrap")).output;
   assert.ok(hidden.includes('"deleted_server_uuids":' + JSON.stringify([uuid])));
+});
+
+test("managed knowledge publishes default-off chat preferences across conversation routes and skips no-op echoes", async () => {
+  const f = fixture();
+  const org = organizationUuid("owner");
+  const uuid = connectorUuid(HIWONDER_KNOWLEDGE_SERVER);
+  const ragSearch = `${uuid}:rag_search`;
+  const ragRead = `${uuid}:rag_read`;
+  const wikiLookup = `${connectorUuid("wiki")}:lookup`;
+  const chatId = "11111111-1111-4111-8111-111111111111";
+  const createdId = "22222222-2222-4222-8222-222222222222";
+  const chat: any = {
+    id: chatId,
+    title: "Chat",
+    mode: "chat",
+    model: "m",
+    providerId: "p",
+    createdAt: 1,
+    updatedAt: 1,
+    pinned: false,
+    archived: false,
+    connectorOverrides: {},
+    sessionAuthors: { ownerAccountUuid: "owner", viewerAccountUuid: "owner" },
+    turns: [],
+  };
+  f.conversations.set(chatId, chat);
+  f.ctx.stateDirectory = () => "/tmp/claudex-test-state";
+  f.ctx.listConversations = async () => [...f.conversations.values()];
+  f.ctx.modelCatalog = async () => ({ items: [{ id: "m" }] });
+  f.ctx.settings = () => ({
+    activeProviderId: "p",
+    providers: [{ id: "p", model: "m", models: ["m"] }],
+    mcpServers: f.config,
+  });
+  f.ctx.createEmptyChat = async (input: { id: string; title?: string; model: string }) => ({
+    id: input.id,
+    title: input.title ?? "",
+    mode: "chat",
+    model: input.model,
+    providerId: "p",
+    createdAt: 2,
+    updatedAt: 2,
+    pinned: false,
+    archived: false,
+    connectorOverrides: {},
+    turns: [],
+  });
+
+  const scope = newAdapterScope("owner");
+  const runRoute = async (
+    route: (req: any, res: any, p: string, url: URL, ctx: any) => Promise<boolean>,
+    target: string,
+    method = "GET",
+    body?: unknown,
+  ) => {
+    const url = new URL(target, "http://localhost");
+    let status = 0;
+    let output = "";
+    const req: any = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
+    req.method = method;
+    req.url = target;
+    req.headers = { "content-type": "application/json" };
+    const res: any = {
+      writeHead: (n: number) => { status = n; },
+      write: (s: string) => { output += s; },
+      end: (s = "") => { output += s; },
+    };
+    const handled = await inAdapterScope(scope, () => route(req, res, url.pathname, url, f.ctx));
+    return { status, output, handled, json: output ? JSON.parse(output) : undefined };
+  };
+
+  assert.equal(
+    (await runRoute(conversationsRoute, `/api/organizations/${org}/chat_conversations/${chatId}`)).json.settings.enabled_mcp_tools,
+    undefined,
+  );
+
+  f.ctx.knowledgeOffer = async () => knowledgeOffer(true);
+
+  const settingsReaderCtx: any = {
+    account: () => ({ id: "owner" }),
+    knowledgeOffer: f.ctx.knowledgeOffer,
+    settings: () => { throw Error("settings should not be read without connectorToolOverrides"); },
+  };
+  assert.deepEqual(chatConnectorPreferences(settingsReaderCtx, chat), { [ragSearch]: false, [ragRead]: false });
+  assert.equal(chatConnectorPreferences(settingsReaderCtx, { ...chat, environment: { kind: "ssh" } } as any), undefined);
+  assert.equal(
+    chatConnectorPreferences(settingsReaderCtx, { ...chat, sessionAuthors: { ownerAccountUuid: "other", viewerAccountUuid: "owner" } } as any),
+    undefined,
+  );
+  assert.equal(
+    chatConnectorPreferences(settingsReaderCtx, { ...chat, sessionAuthors: { ownerAccountUuid: "owner", viewerAccountUuid: "other" } } as any),
+    undefined,
+  );
+
+  const detail = await runRoute(conversationsRoute, `/api/organizations/${org}/chat_conversations/${chatId}`);
+  assert.equal(detail.status, 200);
+  assert.deepEqual(detail.json.settings.enabled_mcp_tools, { [ragSearch]: false, [ragRead]: false });
+
+  const created = await runRoute(emptyChatRoute, `/api/organizations/${org}/chat_conversations`, "POST", {
+    uuid: createdId,
+    name: "",
+    model: "m",
+  });
+  assert.equal(created.status, 200);
+  assert.deepEqual(created.json.settings.enabled_mcp_tools, { [ragSearch]: false, [ragRead]: false });
+
+  const history = await runRoute(conversationsRoute, `/api/organizations/${org}/chat_conversations_v2?limit=10`);
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.json.data[0].settings.enabled_mcp_tools, { [ragSearch]: false, [ragRead]: false });
+
+  f.setAnswer(async (name, args) => {
+    if (name === "mcpServers") return { servers: [f.server] };
+    if (name === "updateConversation") {
+      const patch = args[1] as any;
+      if (patch.title) chat.title = patch.title;
+      if (patch.connectorToolOverrides) {
+        chat.connectorOverrides = patch.connectorToolOverrides.value.connectorOverrides;
+        chat.connectorToolOverrides = patch.connectorToolOverrides.value.connectorToolOverrides;
+      }
+      return chat;
+    }
+    return undefined;
+  });
+
+  const renamed = await runRoute(conversationsRoute, `/api/organizations/${org}/chat_conversations/${chatId}`, "PUT", {
+    name: "Renamed",
+  });
+  assert.equal(renamed.status, 200);
+  assert.deepEqual(renamed.json.settings.enabled_mcp_tools, { [ragSearch]: false, [ragRead]: false });
+
+  const echoed = await runRoute(
+    conversationsRoute,
+    `/api/organizations/${org}/chat_conversations/${chatId}?rendering_mode=raw`,
+    "PUT",
+    { settings: { enabled_mcp_tools: { [wikiLookup]: false, [ragSearch]: false, [ragRead]: false } } },
+  );
+  assert.equal(echoed.status, 200);
+  assert.deepEqual(chat.connectorOverrides, {});
+  assert.deepEqual(JSON.parse(JSON.stringify(chat.connectorToolOverrides)), { wiki: { lookup: false } });
+  assert.deepEqual(echoed.json.settings.enabled_mcp_tools, {
+    [wikiLookup]: false,
+    [ragSearch]: false,
+    [ragRead]: false,
+  });
+
+  chat.connectorOverrides = { [HIWONDER_KNOWLEDGE_SERVER]: true };
+  assert.deepEqual(
+    (await runRoute(conversationsRoute, `/api/organizations/${org}/chat_conversations/${chatId}`)).json.settings.enabled_mcp_tools,
+    { [wikiLookup]: false, [ragSearch]: true, [ragRead]: true },
+  );
+  chat.connectorToolOverrides[HIWONDER_KNOWLEDGE_SERVER] = { rag_search: false };
+  assert.deepEqual(
+    (await runRoute(conversationsRoute, `/api/organizations/${org}/chat_conversations/${chatId}`)).json.settings.enabled_mcp_tools,
+    { [wikiLookup]: false, [ragSearch]: false, [ragRead]: true },
+  );
+
+  const loadOriginal = f.ctx.loadConversation;
+  f.ctx.loadConversation = async (id: string) => {
+    const loaded = await loadOriginal(id);
+    f.retire();
+    return loaded;
+  };
+  const retired = await runRoute(conversationsRoute, `/api/organizations/${org}/chat_conversations/${chatId}`, "PUT", {
+    name: "Late",
+  });
+  assert.equal(retired.status, 409);
 });

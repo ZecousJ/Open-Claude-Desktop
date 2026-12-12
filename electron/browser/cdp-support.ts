@@ -143,12 +143,9 @@ export function describeKey(
     const modifier = raw.toLowerCase();
     if (modifier === "alt" || modifier === "option") modifiers |= 1;
     else if (modifier === "ctrl" || modifier === "control") modifiers |= 2;
-    else if (
-      modifier === "cmd" ||
-      modifier === "meta" ||
-      modifier === "command" ||
-      modifier === "super"
-    )
+    else if (modifier === "cmd" || modifier === "command")
+      modifiers |= platform === "darwin" ? 4 : 2;
+    else if (modifier === "meta" || modifier === "super")
       modifiers |= 4;
     else if (modifier === "shift") modifiers |= 8;
     else throw new Error(`"${raw}" is not a modifier key.`);

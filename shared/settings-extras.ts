@@ -2,6 +2,13 @@ import type { TranscriptView } from "./transcript-view";
 import { previewOrigin, previewOriginUnsafe } from "./preview-origin";
 import { isLocalDevHost } from "./browser";
 import type { RemoteControlSpawnMode, RemoteFolderSpawnMode } from "./remote-devices";
+export {
+  defaultReleaseChannel,
+  normalizeReleaseChannel,
+  parseReleaseChannel,
+  releaseChannels,
+  type ReleaseChannel,
+} from "./update-policy";
 
 /**
  * Settings added with the long Settings pages (Account, General, Claude Code,
@@ -532,7 +539,7 @@ export const preferenceDefaults: Required<
   autoArchiveDays: 0,
   codeOutputStyle: "",
   remoteControlNewSessions: true,
-  taskPermission: "default",
+  taskPermission: "auto",
   computerAccess: true,
   // On by default, as the original's "Keep computer awake while Claude
   // works" and "Keep awake on battery power" (live claude.ai bundle,
@@ -616,7 +623,7 @@ export const preferenceDefaults: Required<
   prAutoCreateDraft: false,
   codeWorktree: false,
   codeWorktreeLocation: "",
-  codeBranchPrefix: "claude",
+  codeBranchPrefix: "claudex",
   codeAutoCompactTokens: 0,
 };
 

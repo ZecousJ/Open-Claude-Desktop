@@ -503,7 +503,7 @@ export function threadOptions(
       web_search: webSearch ? "live" : "disabled",
       ...this.extensions.threadConfigOverrides(ctx),
       ...builtinMcpConfig(this.extensions.builtinMcpServers(ctx)),
-      ...this.contextConfig(provider.id, model),
+      ...this.contextConfig(provider.id, model, { mode, conversationId: c.id }),
       ...connectorThreadConfig(
         JSON.parse(this.mcpConfig()),
         c.connectorOverrides,
@@ -712,21 +712,114 @@ export function turnExtras(this: Engine, ctx: EngineTurnContext) {
   };
 }
 
+/** Default Code-mode autocompact threshold (Claude Code 2.1.337 parity). */
+export const DEFAULT_CODE_AUTOCOMPACT_TOKENS = 400_000;
+
+const MIN_AUTOCOMPACT_TOKENS = 1_000;
+const MAX_AUTOCOMPACT_TOKENS = 100_000_000;
+const sessionAutoCompactOverrides = new Map<string, number>();
+
+/** Set or clear a per-session `/autocompact` token override (`0` = auto default, `null` = clear). */
+export function setSessionAutoCompactTokens(
+  conversationId: string,
+  tokens: number | null,
+): void {
+  if (!conversationId) return;
+  if (tokens === null) {
+    sessionAutoCompactOverrides.delete(conversationId);
+    return;
+  }
+  if (tokens === 0) {
+    sessionAutoCompactOverrides.set(conversationId, 0);
+    return;
+  }
+  if (
+    !Number.isInteger(tokens) ||
+    tokens < MIN_AUTOCOMPACT_TOKENS ||
+    tokens > MAX_AUTOCOMPACT_TOKENS
+  ) {
+    throw new Error(
+      `Invalid autocompact token limit: expected auto (0) or ${MIN_AUTOCOMPACT_TOKENS}..${MAX_AUTOCOMPACT_TOKENS}.`,
+    );
+  }
+  sessionAutoCompactOverrides.set(conversationId, tokens);
+}
+
+/** Read a per-session `/autocompact` override (`0` means explicitly auto). */
+export function getSessionAutoCompactTokens(
+  conversationId: string,
+): number | undefined {
+  return conversationId ? sessionAutoCompactOverrides.get(conversationId) : undefined;
+}
+
+/** Clear a per-session `/autocompact` override. */
+export function clearSessionAutoCompactTokens(conversationId: string): void {
+  if (conversationId) sessionAutoCompactOverrides.delete(conversationId);
+}
+
+/** Resolve the effective autocompact token threshold for a turn. */
+export function resolveCodeAutoCompactTokens({
+  mode,
+  conversationId,
+  configuredTokens,
+  modelWindow,
+  catalogAutoCompactTokens,
+}: {
+  mode?: Mode;
+  conversationId?: string;
+  configuredTokens?: unknown;
+  modelWindow?: unknown;
+  catalogAutoCompactTokens?: unknown;
+}): number | undefined {
+  const positiveInt = (value: unknown) =>
+    Number.isInteger(value) && (value as number) > 0
+      ? (value as number)
+      : undefined;
+  const window = positiveInt(modelWindow);
+  const catalog = positiveInt(catalogAutoCompactTokens);
+  const clamp = (limit: number) => (window ? Math.min(limit, window) : limit);
+
+  const sessionOverride = conversationId
+    ? sessionAutoCompactOverrides.get(conversationId)
+    : undefined;
+  if (sessionOverride !== undefined) {
+    if (sessionOverride > 0) return clamp(sessionOverride);
+    // Explicit session `auto` ignores global `codeAutoCompactTokens` and uses default.
+  } else {
+    const chosen = positiveInt(configuredTokens);
+    if (chosen) return clamp(chosen);
+  }
+
+  if (mode === "code") {
+    if (catalog) return Math.min(catalog, DEFAULT_CODE_AUTOCOMPACT_TOKENS);
+    if (window && window >= DEFAULT_CODE_AUTOCOMPACT_TOKENS)
+      return DEFAULT_CODE_AUTOCOMPACT_TOKENS;
+    return undefined;
+  }
+  return catalog;
+}
+
 /** Codex config for the model's context limits (E0); empty keeps Codex's own. */
-export function contextConfig(this: Engine, providerId: string, model: string) {
+export function contextConfig(
+  this: Engine,
+  providerId: string,
+  model: string,
+  options?: { mode?: Mode; conversationId?: string },
+) {
   const limits = this.modelLimits(providerId, model);
   const tokens = (value: unknown) =>
     Number.isInteger(value) && (value as number) > 0
       ? (value as number)
       : undefined;
   const window = tokens(limits?.contextWindow);
-  // `/autocompact <tokens>` replaces the catalog's limit, never past the window.
-  const chosen = tokens(this.store.settings.codeAutoCompactTokens);
-  const compactAt = chosen
-    ? window
-      ? Math.min(chosen, window)
-      : chosen
-    : tokens(limits?.autoCompactTokens);
+  // `/autocompact <tokens>` replaces the 400k Code default / catalog limit, never past the window.
+  const compactAt = resolveCodeAutoCompactTokens({
+    mode: options?.mode,
+    conversationId: options?.conversationId,
+    configuredTokens: this.store.settings.codeAutoCompactTokens,
+    modelWindow: window,
+    catalogAutoCompactTokens: limits?.autoCompactTokens,
+  });
   return {
     ...(window ? { model_context_window: window } : {}),
     ...(compactAt ? { model_auto_compact_token_limit: compactAt } : {}),

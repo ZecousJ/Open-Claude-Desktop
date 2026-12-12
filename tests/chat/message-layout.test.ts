@@ -111,7 +111,7 @@ test("outcome notices use the official banner and secondary action layout", () =
   assert.doesNotMatch(html, /usage-banner|primary/);
 });
 
-test("shared-session author metadata survives profile import, publishing and reading", () => {
+test("shared-session author metadata survives profile import, publishing and reading", async () => {
   const sessionAuthors = {
     viewerAccountUuid: "viewer",
     ownerAccountUuid: "owner",
@@ -139,7 +139,7 @@ test("shared-session author metadata survives profile import, publishing and rea
     ],
   })!;
   assert.deepEqual(conversation.sessionAuthors, sessionAuthors);
-  const snapshot = buildConversationSnapshot(conversation, {
+  const snapshot = await buildConversationSnapshot(conversation, {
     maxArtifactBytes: 1024,
     maxSnapshotBytes: 10000,
   });

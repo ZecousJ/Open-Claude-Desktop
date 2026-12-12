@@ -27,6 +27,7 @@ import {
 import { loadSub2ApiConfig } from "../../server/sub2api-config";
 import { Sub2ApiClient } from "../sub2api/client";
 import { installTarget, startInstall } from "./apply";
+import { downloadVerified } from "./download";
 import { relocateBundle } from "./relocate";
 import {
   launchDecision,
@@ -34,7 +35,18 @@ import {
   readStaged,
   updatesDir,
 } from "./staging";
-import { AppUpdater } from "./updater";
+import {
+  AppUpdater,
+  getActiveReleaseChannel,
+  isActiveVoiceCallLive,
+  onActiveReleaseChannelChanged,
+  readStoredReleaseChannel,
+  registerUpdaterRuntimeBridge,
+  setActiveReleaseChannel,
+  setActiveVoiceCallLive,
+  writeStoredReleaseChannel,
+} from "./updater";
+export { readStoredReleaseChannel, writeStoredReleaseChannel };
 import { discardWindowsAppPack } from "./windows-pack";
 import { keepDigest } from "./app-pack";
 import { preference } from "../../shared/settings-extras";
@@ -43,7 +55,16 @@ import { StealthUpdate } from "./stealth";
 import { saveStealthWindow } from "./stealth-window";
 import { UpdateLifecycle } from "./lifecycle";
 import { beginUpdateSession } from "./session";
-import { parseUpdatePolicy } from "../../shared/update-policy";
+import {
+  defaultReleaseChannel,
+  normalizeReleaseChannel,
+  parseReleaseChannel,
+  parseUpdatePolicy,
+  type ReleaseChannel,
+  type UpdateDevice,
+  type UpdatePolicy,
+} from "../../shared/update-policy";
+import { setPreferencesReleaseChannelBridge } from "../official-ui/native/preferences";
 import { deviceId } from "../sub2api/provision";
 import {
   NativeAppUpdater,
@@ -161,9 +182,100 @@ let updater: AppUpdater | NativeAppUpdater | undefined;
 let relaunchAfterInstall = false;
 let backgroundInstall = false;
 let quitting = false;
+let releaseChannelUserData: string | undefined;
+let releaseChannelPolicy: UpdatePolicy | undefined;
+let activeDevice: UpdateDevice | undefined;
+let activeSquirrelBaseUrl: string | undefined;
+let triggerReevaluate: (() => void) | undefined;
 let updateSession: ReturnType<typeof beginUpdateSession> | undefined;
 const launchedAt = Date.now();
 let shipItFailureLogged = false;
+
+export function getReleaseChannel(): ReleaseChannel {
+  return getActiveReleaseChannel();
+}
+
+export function onReleaseChannelChanged(
+  listener: (channel: ReleaseChannel) => void,
+) {
+  return onActiveReleaseChannelChanged(listener);
+}
+
+export function releaseChannelUnsupportedCode(): "msix_required" | undefined {
+  return process.env.CLAUDEX_FORCE_MSIX_REQUIRED === "1"
+    ? "msix_required"
+    : undefined;
+}
+
+export function isReleaseChannelAvailable(): boolean {
+  if (releaseChannelUnsupportedCode()) return false;
+  if (releaseChannelPolicy?.disableAutoUpdates) return false;
+  if (process.env.CLAUDEX_DISABLE_UPDATES === "1") return false;
+  if (updater && !updater.supported()) return false;
+  return true;
+}
+
+/**
+ * Persists the desktop release channel (`stable` or `latest`) and updates
+ * the running updater's device query / feed URL when `applyNow` is true.
+ */
+export function setReleaseChannel(
+  next: ReleaseChannel,
+  options: { applyNow?: boolean; userData?: string } = {},
+): boolean {
+  const parsed = parseReleaseChannel(next);
+  if (!parsed) return false;
+  const userDataDir =
+    options.userData ??
+    releaseChannelUserData ??
+    (typeof app?.getPath === "function" ? app.getPath("userData") : undefined);
+  if (userDataDir) {
+    try {
+      writeStoredReleaseChannel(userDataDir, parsed);
+    } catch (error) {
+      log("release channel preference could not be saved", error);
+      return false;
+    }
+  }
+  setActiveReleaseChannel(parsed);
+  if (activeDevice) activeDevice.channel = parsed;
+  if (options.applyNow !== false && updater) {
+    applyReleaseChannelToUpdater(parsed);
+  }
+  return true;
+}
+
+export function applyReleaseChannelToUpdater(
+  channel: ReleaseChannel = getActiveReleaseChannel(),
+) {
+  if (!updater) return;
+  if (activeDevice) activeDevice.channel = channel;
+  if (updater instanceof NativeAppUpdater) {
+    const nextFeed =
+      activeSquirrelBaseUrl && activeDevice
+        ? squirrelFeedUrl(activeSquirrelBaseUrl, activeDevice)
+        : undefined;
+    if (updater.setChannel(channel, nextFeed)) {
+      void updater.check();
+    }
+  } else if (updater.setChannel(channel)) {
+    void updater.check();
+  }
+}
+
+export function setVoiceCallLive(live: boolean) {
+  setActiveVoiceCallLive(live);
+  triggerReevaluate?.();
+}
+
+export function isVoiceCallLive() {
+  return isActiveVoiceCallLive();
+}
+
+setPreferencesReleaseChannelBridge({
+  get: getReleaseChannel,
+  subscribe: (listener) => onReleaseChannelChanged(() => listener()),
+});
 
 export function setUpdateQuitInProgress(value: boolean) {
   quitting = value;
@@ -200,13 +312,23 @@ export function startAppUpdates(ctx: AppContext) {
   }
   const linuxPackage =
     process.platform === "linux" ? linuxPackageOf(process.execPath) : undefined;
-  const device = {
+  releaseChannelUserData = userData;
+  releaseChannelPolicy = policy;
+  const initialChannel =
+    readStoredReleaseChannel(userData) ??
+    policy.releaseChannel ??
+    defaultReleaseChannel;
+  setActiveReleaseChannel(initialChannel);
+  const device: UpdateDevice = {
     deviceId: deviceId(userData),
     version: app.getVersion(),
     osVersion: process.getSystemVersion(),
     maxVersion: policy.maxVersion,
     channelUuid: policy.channelUuid,
+    channel: initialChannel,
   };
+  activeDevice = device;
+  activeSquirrelBaseUrl = policy.squirrelFeedUrl;
   const nativeInstalled =
     process.platform === "darwin" ||
     (process.platform === "win32" &&
@@ -257,9 +379,10 @@ export function startAppUpdates(ctx: AppContext) {
     } catch {
       /* No account yet. */
     }
+    busy = busy || isActiveVoiceCallLive();
     earlyInstall.update({
       mainWindow: !!ctx.appWindows.main(),
-      busy,
+      busy: busy || isActiveVoiceCallLive(),
       ready: updater?.status().phase === "ready",
       enabled:
         !quitting && !!updater?.supported() && process.platform !== "linux",
@@ -299,6 +422,7 @@ export function startAppUpdates(ctx: AppContext) {
       ? new NativeAppUpdater({
           driver: autoUpdater,
           feedUrl: squirrelFeedUrl(policy.squirrelFeedUrl, device),
+          channel: initialChannel,
           selectFeed: async () => {
             const selected = await feedArchitecture.select(
               squirrelFeedUrl(policy.squirrelFeedUrl!, device),
@@ -357,6 +481,7 @@ export function startAppUpdates(ctx: AppContext) {
           linuxPackage,
           packaged: app.isPackaged,
           maxVersion: policy.maxVersion,
+          channel: initialChannel,
           disableAutoUpdates: policy.disableAutoUpdates,
           // Windows: an app pack applies over this install when it runs the
           // same Electron and has the same Codex files (app-pack.ts).
@@ -404,6 +529,15 @@ export function startAppUpdates(ctx: AppContext) {
             offerInterface(release.ui);
             return release;
           },
+          download: (opts) =>
+            downloadVerified({
+              ...opts,
+              fetchImpl:
+                opts.fetchImpl ??
+                (typeof net?.fetch === "function"
+                  ? (url, init) => net.fetch(String(url), init)
+                  : globalThis.fetch),
+            }),
           onStatus,
           onDownloaded,
         });
@@ -452,6 +586,7 @@ export function startAppUpdates(ctx: AppContext) {
     } catch {
       /* No account yet. */
     }
+    busy = busy || isActiveVoiceCallLive();
     const staged = current.staged();
     const phase = current.status().phase;
     lifecycle.update({
@@ -481,6 +616,7 @@ export function startAppUpdates(ctx: AppContext) {
       checking: phase === "checking" || phase === "downloading",
     });
   };
+  triggerReevaluate = reevaluate;
   onAppUpdateStatus(reevaluate);
   ctx.onEvent(reevaluate);
   app.on("browser-window-focus", reevaluate);
@@ -580,6 +716,7 @@ export async function prepareWindowsUpdateForQuit() {
       pid: process.pid,
       execPath: process.execPath,
       currentVersion: app.getVersion(),
+      background: backgroundInstall,
     });
   } catch (error) {
     log("the Windows update helper couldn't start", error);
@@ -608,3 +745,15 @@ export function cancelRelaunchToUpdate() {
   relaunchAfterInstall = false;
   quitConfirmation.interrupt = false;
 }
+
+registerUpdaterRuntimeBridge({
+  appUpdater,
+  onAppUpdateStatus,
+  relaunchToUpdate,
+  getReleaseChannel,
+  setReleaseChannel,
+  applyReleaseChannelToUpdater,
+  isReleaseChannelAvailable,
+  releaseChannelUnsupportedCode,
+  setVoiceCallLive,
+});

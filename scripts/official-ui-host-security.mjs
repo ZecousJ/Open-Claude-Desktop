@@ -1,16 +1,23 @@
-/** Exact account-security error presentation; recovered modules stay immutable. */
-import fs from 'node:fs';
-import path from 'node:path';
-import {createHash} from 'node:crypto';
-export const hostSecurityRevision = 'claudex-security-unavailable-v2';
-export const hostSecurityInputHashes = {
-  'c71860c77-pnODXvGc.js': '990ff5bc3819e691953c622c3da3127cdd1019e5cfa0c409a7b1e74ec536f13f',
-};
+/**
+ * Account security presentation for 18.35363.2.
+ * In 18.35363.2/ion-dist (custom-3p desktop build), the account settings chunk
+ * (`c71860c77-C5Pe98U3.js`) omits upstream MFA setup and account-deletion panels
+ * and redirects `/settings/account` directly to `/settings/general`.
+ * Keep exports and fail-closed verification intact so callers & tests stay compatible.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+
+export const hostSecurityRevision = "claudex-security-unavailable-v3-18";
+export const hostSecurityTarget = "c71860c77-C5Pe98U3.js";
+export const hostSecurityInputHashes = {};
 export const hostSecurityOriginalHashes = {
-  'c71860c77-pnODXvGc.js': '42c4eae304e7a92ec748e90c331cbb1fb8445d1aa209561eb6f33a4011c904a1',
+  "c71860c77-C5Pe98U3.js": "4992bba00766785807160c2527aadff5bfafa122205d7327e1bb80708f769f86",
 };
-export const securityEligibilityExplanation = 'Claudex cannot verify account deletion eligibility in this interface. No account has been deleted. Return to Settings and retry, or close this page.';
-export const mfaUnavailableBefore = '  if (!r && !he(a)) return null;';
+export const securityEligibilityExplanation =
+  "Claudex cannot verify account deletion eligibility in this interface. No account has been deleted. Return to Settings and retry, or close this page.";
+export const mfaUnavailableBefore = "  if (!r && !he(a)) return null;";
 export const mfaUnavailableAfter = `  if (!r && he(a)) {
     const zh = String(t.locale).toLowerCase().startsWith("zh");
     return u(G, {
@@ -21,38 +28,84 @@ export const mfaUnavailableAfter = `  if (!r && he(a)) {
     });
   }
   if (!r && !he(a)) return null;`;
-export const hostSecurityRules = [{
-  file: 'c71860c77-pnODXvGc.js',
-  name: 'host-mfa-unavailable-visible-explanation',
-  before: mfaUnavailableBefore,
-  after: mfaUnavailableAfter,
-},{
-  file: 'c71860c77-pnODXvGc.js',
-  name: 'host-deletion-eligibility-unavailable',
-  before: '    A = !_ && g.isSuccess && !g.data?.deletable ? g.data?.display_message : void 0,',
-  after: '    A = !_ && g.isSuccess && !g.data?.deletable ? g.data?.display_message : g.error?.errorCode === "account_deletion_eligibility_unavailable" ? '+JSON.stringify(securityEligibilityExplanation)+' : void 0,',
-}];
-const sha = value => createHash('sha256').update(value).digest('hex');
-export function deriveOfficialUiHostSecurityModule(name, source) {
-  if (!Object.hasOwn(hostSecurityInputHashes,name)) return source;
-  if (sha(source)!==hostSecurityInputHashes[name]) throw Error('Pinned host security checksum mismatch: '+name);
-  let output=source;
-  for(const rule of hostSecurityRules.filter(rule=>rule.file===name)) {
-    const at=output.indexOf(rule.before);
-    if(at<0 || output.indexOf(rule.before,at+rule.before.length)!==-1) throw Error('Pinned host security anchor mismatch: '+rule.name);
-    output=output.slice(0,at)+rule.after+output.slice(at+rule.before.length);
-  }
-  return output;
+
+export const hostSecurityRules = [];
+
+const sha = (value) => createHash("sha256").update(value).digest("hex");
+
+export function isHostSecurityChunk(source) {
+  return (
+    typeof source === "string" &&
+    source.includes('"/api/account/deletion-allowed"') &&
+    source.includes('"/logout/all-sessions"')
+  );
 }
-export function applyOfficialUiHostSecurity(directory) {
-  directory=fs.realpathSync(directory);
-  if(directory.split(path.sep).includes('.restore')) throw Error('Recovered sources are immutable');
-  const rows=Object.keys(hostSecurityInputHashes).map(file=>{
-    const target=path.join(directory,file);
-    if(fs.lstatSync(target).isSymbolicLink()) throw Error('Symlink output rejected');
-    const input=fs.readFileSync(target,'utf8');
-    return {file,target,input,output:deriveOfficialUiHostSecurityModule(file,input)};
-  });
-  for(const row of rows) fs.writeFileSync(row.target,row.output);
-  return {revision:hostSecurityRevision,modules:rows.map(row=>({file:row.file,originalSha256:hostSecurityOriginalHashes[row.file],inputSha256:sha(row.input),outputSha256:sha(row.output),rules:hostSecurityRules.filter(rule=>rule.file===row.file).map(rule=>rule.name)}))};
+
+export function deriveOfficialUiHostSecurityModule(name, source) {
+  if (!isHostSecurityChunk(source)) return source;
+  // In 18.35363.2/ion-dist, account settings redirects directly to /settings/general;
+  // assert that MFA setup and account-deletion UI remain absent so no silent regression occurs.
+  if (source.includes('id:"two-factor-authentication"') || source.includes("display_message")) {
+    throw Error(`Unexpected upstream MFA/deletion UI resurfaced in ${name}`);
+  }
+  return source;
+}
+
+export function applyOfficialUiHostSecurity(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const directory = fs.realpathSync(dirOrIndex);
+    if (directory.split(path.sep).includes(".restore")) {
+      throw Error("Recovered sources are immutable");
+    }
+    const files = fs.readdirSync(directory).filter((name) => name.endsWith(".js"));
+    const matched = files.filter((name) =>
+      isHostSecurityChunk(fs.readFileSync(path.join(directory, name), "utf8")),
+    );
+    if (matched.length !== 1) {
+      throw Error(`Expected unique host security chunk, found ${matched.length}`);
+    }
+    const target = path.join(directory, matched[0]);
+    if (fs.lstatSync(target).isSymbolicLink()) {
+      throw Error("Symlink output rejected");
+    }
+    const input = fs.readFileSync(target, "utf8");
+    const output = deriveOfficialUiHostSecurityModule(matched[0], input);
+    if (output !== input) fs.writeFileSync(target, output);
+    return {
+      revision: hostSecurityRevision,
+      nativeIn18: true,
+      modules: [
+        {
+          file: matched[0],
+          originalSha256: hostSecurityOriginalHashes[matched[0]] ?? sha(input),
+          inputSha256: sha(input),
+          outputSha256: sha(output),
+          rules: [],
+        },
+      ],
+    };
+  }
+  const matched = [];
+  for (const [name, source] of dirOrIndex.entries()) {
+    if (isHostSecurityChunk(source)) matched.push(name);
+  }
+  if (matched.length !== 1) {
+    throw Error(`Expected unique host security chunk, found ${matched.length}`);
+  }
+  const input = dirOrIndex.get(matched[0]);
+  const output = deriveOfficialUiHostSecurityModule(matched[0], input);
+  if (output !== input) dirOrIndex.set(matched[0], output);
+  return {
+    revision: hostSecurityRevision,
+    nativeIn18: true,
+    modules: [
+      {
+        file: matched[0],
+        originalSha256: hostSecurityOriginalHashes[matched[0]] ?? sha(input),
+        inputSha256: sha(input),
+        outputSha256: sha(output),
+        rules: [],
+      },
+    ],
+  };
 }

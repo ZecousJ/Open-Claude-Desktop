@@ -817,7 +817,7 @@ test("a mismatched sidecar conversation or retired activation authorizes no byte
 
 test("sidecar-only history preserves route account fences and leaves rich REST behavior unchanged", async t => {
   const f = fixture(t);
-  f.conversation.turns.splice(1, 0, { ...source, id: "compact", prompt: "", items: [], compaction: "manual" });
+  f.conversation.turns.splice(1, 0, { ...source, id: "rich", items: [{ id: "card", type: "unsupportedRichCard" }] });
   const query = `/api/organizations/${organizationUuid("owner")}/chat_conversations/${f.conversation.id}?claudex_inline_displays=1`;
   await inAdapterScope(f.scope, async () => {
     const before = fs.readFileSync(f.registryFile, "utf8");

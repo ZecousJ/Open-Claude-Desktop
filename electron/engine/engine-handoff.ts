@@ -2,6 +2,7 @@ import { holdCodeTurnApprovals } from "./code-interrupt-scope";
 import { finishTurn } from "../../shared/activity";
 import { randomUUID } from "node:crypto";
 import { effortForMode } from "../../shared/code-effort";
+import { codexModelSupportsSummaries } from "./codex-model-catalog";
 import {
   handOffInstructions,
   handOffPrompt,
@@ -275,6 +276,7 @@ export async function startWorkflowAgent(
   if (this.policy().update?.state === "required")
     throw new Error(updateRefusal(this.policy().update!));
   await this.ensure(provider);
+  await this.syncRequestOptions(provider);
   const project = this.store.projects.find((p) => p.id === c.projectId);
   const { dynamicTools: _tools, ...options } = this.threadOptions(
     c,
@@ -298,18 +300,26 @@ export async function startWorkflowAgent(
     );
   this.workflowThreads.set(threadId, listener);
   try {
+    const fallbackEffort = ((effort) => (effort === "ultra" ? "xhigh" : effort))(
+      c.effort ??
+        project?.defaultEffort ??
+        effortForMode(this.store.settings, c.mode),
+    );
+    const declaredEfforts = this.modelEfforts(provider.id, model);
+    const effort =
+      request.effort ??
+      (declaredEfforts &&
+      declaredEfforts.length > 0 &&
+      !declaredEfforts.includes(fallbackEffort)
+        ? (declaredEfforts.at(-1) as typeof fallbackEffort)
+        : fallbackEffort);
     const turn = await this.rpc!.call("turn/start", {
       threadId,
       input: [{ type: "text", text: request.prompt, text_elements: [] }],
       model,
       // Agents of an Ultracode turn think at the highest regular effort.
-      effort:
-        request.effort ??
-        ((effort) => (effort === "ultra" ? "xhigh" : effort))(
-          c.effort ??
-            project?.defaultEffort ??
-            effortForMode(this.store.settings, c.mode),
-        ),
+      effort,
+      ...(!codexModelSupportsSummaries(model) ? { summary: "none" as const } : {}),
       ...(request.outputSchema ? { outputSchema: request.outputSchema } : {}),
     });
     return { threadId, turnId: turn?.turn?.id, model };

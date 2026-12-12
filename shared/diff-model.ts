@@ -355,49 +355,137 @@ export function diffTotals(files: DiffFile[]) {
 
 const TOKEN = /\s+|[A-Za-z0-9_$]+|[^\sA-Za-z0-9_$]/g;
 
-/** Character ranges of `a` whose tokens do not appear, in order, in `b` (token LCS). */
-export function changedRanges(a: string, b: string): [number, number][] {
-  const ta = [...a.matchAll(TOKEN)],
-    tb = [...b.matchAll(TOKEN)];
-  if (ta.length * tb.length > 40_000) return [];
-  const table = Array.from({ length: ta.length + 1 }, () =>
-    new Array<number>(tb.length + 1).fill(0),
-  );
-  for (let i = ta.length - 1; i >= 0; i--)
-    for (let j = tb.length - 1; j >= 0; j--)
-      table[i][j] =
-        ta[i][0] === tb[j][0]
-          ? table[i + 1][j + 1] + 1
-          : Math.max(table[i + 1][j], table[i][j + 1]);
-  const ranges: [number, number][] = [];
-  let i = 0,
-    j = 0;
-  const push = (token: RegExpMatchArray) => {
-    const from = token.index!,
-      to = from + token[0].length;
-    const last = ranges.at(-1);
-    if (last && last[1] === from) last[1] = to;
-    else ranges.push([from, to]);
-  };
-  while (i < ta.length) {
-    if (j < tb.length && ta[i][0] === tb[j][0]) {
-      i++;
-      j++;
-    } else if (j < tb.length && table[i][j + 1] >= table[i + 1][j]) j++;
-    else push(ta[i++]);
-  }
+export interface NativeDiffAccelerator {
+  changedRangesPair?: (
+    a: string,
+    b: string,
+  ) => [[number, number][], [number, number][]] | null;
+}
+
+let nativeDiffAccelerator: NativeDiffAccelerator | null = null;
+
+export function setNativeDiffAccelerator(
+  accelerator: NativeDiffAccelerator | null,
+) {
+  nativeDiffAccelerator = accelerator;
+}
+
+function finalizeChangedRanges(
+  text: string,
+  ranges: [number, number][],
+): [number, number][] {
+  if (!ranges.length) return ranges;
   // Short unchanged gaps (a space, a bracket, a short name) join their neighbours,
   // so a rewritten expression reads as one change; indentation is never emphasised.
-  const indent = /^\s*/.exec(a)![0].length;
+  const indent = /^\s*/.exec(text)![0].length;
   const merged: [number, number][] = [];
   for (const range of ranges) {
     const last = merged.at(-1);
     if (last && range[0] - last[1] <= 4) last[1] = range[1];
-    else merged.push([...range]);
+    else merged.push([range[0], range[1]]);
   }
   return merged
     .map(([from, to]) => [Math.max(from, indent), to] as [number, number])
     .filter(([from, to]) => to > from);
+}
+
+function pushTokenRange(ranges: [number, number][], token: RegExpMatchArray) {
+  const from = token.index!;
+  const to = from + token[0].length;
+  const last = ranges.at(-1);
+  if (last && last[1] === from) last[1] = to;
+  else ranges.push([from, to]);
+}
+
+function buildTokenLcsTable(
+  ta: RegExpMatchArray[],
+  tb: RegExpMatchArray[],
+): Uint16Array {
+  const na = ta.length;
+  const nb = tb.length;
+  const cols = nb + 1;
+  const table = new Uint16Array((na + 1) * cols);
+  for (let i = na - 1; i >= 0; i--) {
+    const ai = ta[i][0];
+    const row = i * cols;
+    const nextRow = (i + 1) * cols;
+    for (let j = nb - 1; j >= 0; j--) {
+      table[row + j] =
+        ai === tb[j][0]
+          ? table[nextRow + j + 1] + 1
+          : Math.max(table[nextRow + j], table[row + j + 1]);
+    }
+  }
+  return table;
+}
+
+function changedRangesPair(
+  a: string,
+  b: string,
+): [[number, number][], [number, number][]] {
+  const native = nativeDiffAccelerator?.changedRangesPair?.(a, b);
+  if (native) return native;
+  const ta = [...a.matchAll(TOKEN)];
+  const tb = [...b.matchAll(TOKEN)];
+  if (ta.length * tb.length > 40_000) return [[], []];
+  const na = ta.length;
+  const nb = tb.length;
+  const cols = nb + 1;
+  const table = buildTokenLcsTable(ta, tb);
+
+  const rangesA: [number, number][] = [];
+  let i = 0,
+    j = 0;
+  while (i < na) {
+    if (j < nb && ta[i][0] === tb[j][0]) {
+      i++;
+      j++;
+    } else if (j < nb && table[i * cols + (j + 1)] >= table[(i + 1) * cols + j])
+      j++;
+    else pushTokenRange(rangesA, ta[i++]);
+  }
+
+  const rangesB: [number, number][] = [];
+  i = 0;
+  j = 0;
+  while (j < nb) {
+    if (i < na && tb[j][0] === ta[i][0]) {
+      i++;
+      j++;
+    } else if (i < na && table[(i + 1) * cols + j] >= table[i * cols + (j + 1)])
+      i++;
+    else pushTokenRange(rangesB, tb[j++]);
+  }
+
+  return [
+    finalizeChangedRanges(a, rangesA),
+    finalizeChangedRanges(b, rangesB),
+  ];
+}
+
+/** Character ranges of `a` whose tokens do not appear, in order, in `b` (token LCS). */
+export function changedRanges(a: string, b: string): [number, number][] {
+  const native = nativeDiffAccelerator?.changedRangesPair?.(a, b);
+  if (native) return native[0];
+  const ta = [...a.matchAll(TOKEN)],
+    tb = [...b.matchAll(TOKEN)];
+  if (ta.length * tb.length > 40_000) return [];
+  const na = ta.length,
+    nb = tb.length,
+    cols = nb + 1;
+  const table = buildTokenLcsTable(ta, tb);
+  const ranges: [number, number][] = [];
+  let i = 0,
+    j = 0;
+  while (i < na) {
+    if (j < nb && ta[i][0] === tb[j][0]) {
+      i++;
+      j++;
+    } else if (j < nb && table[i * cols + (j + 1)] >= table[(i + 1) * cols + j])
+      j++;
+    else pushTokenRange(ranges, ta[i++]);
+  }
+  return finalizeChangedRanges(a, ranges);
 }
 
 /** Pairs each run of deleted lines with the added run after it and marks the words that changed. */
@@ -415,8 +503,7 @@ function markChangedRuns(lines: DiffLine[]) {
     for (let k = 0; k < pairs; k++) {
       const del = dels[k],
         add = adds[k];
-      const removed = changedRanges(del.text, add.text);
-      const inserted = changedRanges(add.text, del.text);
+      const [removed, inserted] = changedRangesPair(del.text, add.text);
       const size = (ranges: [number, number][]) =>
         ranges.reduce((sum, [from, to]) => sum + to - from, 0);
       // Lines that share nothing read better without emphasis.
@@ -513,21 +600,27 @@ function pairByContent(dels: DiffLine[], adds: DiffLine[]): DiffLine[] {
   if (dels.length * adds.length > 40_000) return [...dels, ...adds];
   const a = dels.map((line) => blanks(line.text));
   const b = adds.map((line) => blanks(line.text));
-  const table = Array.from({ length: a.length + 1 }, () =>
-    new Array<number>(b.length + 1).fill(0),
-  );
-  for (let i = a.length - 1; i >= 0; i--)
-    for (let j = b.length - 1; j >= 0; j--)
-      table[i][j] =
-        a[i] === b[j]
-          ? table[i + 1][j + 1] + 1
-          : Math.max(table[i + 1][j], table[i][j + 1]);
-  if (!table[0][0]) return [...dels, ...adds];
+  const na = a.length;
+  const nb = b.length;
+  const cols = nb + 1;
+  const table = new Uint16Array((na + 1) * cols);
+  for (let i = na - 1; i >= 0; i--) {
+    const ai = a[i];
+    const row = i * cols;
+    const nextRow = (i + 1) * cols;
+    for (let j = nb - 1; j >= 0; j--) {
+      table[row + j] =
+        ai === b[j]
+          ? table[nextRow + j + 1] + 1
+          : Math.max(table[nextRow + j], table[row + j + 1]);
+    }
+  }
+  if (!table[0]) return [...dels, ...adds];
   const out: DiffLine[] = [];
   let i = 0,
     j = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
+  while (i < na || j < nb) {
+    if (i < na && j < nb && a[i] === b[j]) {
       out.push({
         kind: "context",
         oldNo: dels[i].oldNo,
@@ -537,8 +630,8 @@ function pairByContent(dels: DiffLine[], adds: DiffLine[]): DiffLine[] {
       i++;
       j++;
     } else if (
-      i < a.length &&
-      (j === b.length || table[i + 1][j] >= table[i][j + 1])
+      i < na &&
+      (j === nb || table[(i + 1) * cols + j] >= table[i * cols + (j + 1)])
     )
       out.push(dels[i++]);
     else out.push(adds[j++]);

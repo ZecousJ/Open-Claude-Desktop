@@ -8,6 +8,10 @@ import type { KeyGroup } from "./backend";
 import type { Provider } from "../../shared/types";
 export const sub2apiProviderId = "sub2api";
 
+export function publishedCatalog(boot: ClaudexBootstrap | undefined) {
+  return boot?.features.modelCatalog ? boot.models ?? null : null;
+}
+
 /** Openai groups speak Responses; other platforms go through Chat Completions. */
 export function protocolFor(platform: string): Provider["protocol"] {
   return platform === "openai" ? "responses" : "chat";

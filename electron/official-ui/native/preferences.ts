@@ -9,8 +9,10 @@ import { z } from "zod";
 import path from "node:path";
 import {
   defaultDictationShortcut,
+  normalizeReleaseChannel,
   preference,
   type DictationShortcutPreference,
+  type ReleaseChannel,
   type SettingsPreferences,
 } from "../../../shared/settings-extras";
 import type { Settings } from "../../../shared/types";
@@ -33,6 +35,33 @@ const quickEntryDictation = z.union([
 const chatDictation = z.union([z.enum(["default", "off"]), customShortcut]);
 const startupState = z.object({ runOnStartup: z.boolean() });
 const chromeImportPrompt = z.enum(["pending", "dismissed", "done"]);
+const forbiddenPreferenceKeys = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+const codePreferencePatchEntry = z.object({
+  key: z
+    .string()
+    .min(1)
+    .max(256)
+    .refine((k) => !forbiddenPreferenceKeys.has(k), "Invalid preference key."),
+  value: z.unknown(),
+});
+const codePreferencePatchList = z.array(codePreferencePatchEntry).max(100);
+
+export interface PreferencesReleaseChannelBridge {
+  get: () => ReleaseChannel;
+  subscribe?: (listener: () => void) => () => void;
+}
+
+let releaseChannelBridge: PreferencesReleaseChannelBridge | undefined;
+
+export function setPreferencesReleaseChannelBridge(
+  bridge: PreferencesReleaseChannelBridge | undefined,
+) {
+  releaseChannelBridge = bridge;
+}
 
 function startupOnLoginEnabled(state: unknown) {
   const result = startupState.safeParse(state);
@@ -203,6 +232,11 @@ export function registerPreferences(
       if (key.startsWith("wakeScheduler") && key !== "wakeSchedulerEnabled") delete out[key];
     for (const key of Object.keys(computerUsePreferenceKeys)) delete out[key];
     for (const key of mainOnlyPreferences) delete out[key];
+    out.releaseChannel = normalizeReleaseChannel(
+      releaseChannelBridge?.get() ??
+        bucket.value.releaseChannel ??
+        bucket.value.ancientJournal,
+    );
     Object.assign(out, computerUsePreferences(ctx.computerUseSettingsState?.()));
     delete out.claudexRemoteReachabilityPreference;
     if (ctx.remoteReachabilityPreferenceAvailable?.()) out.claudexRemoteReachabilityPreference = true;
@@ -324,10 +358,44 @@ export function registerPreferences(
       }
       changed();
     });
+  const patchCodePreferences = (changes: unknown) =>
+    account.run(async () => {
+      account.sync();
+      let entries: Array<{ key: string; value: unknown }>;
+      if (Array.isArray(changes)) {
+        entries = codePreferencePatchList.parse(changes);
+      } else if (changes && typeof changes === "object") {
+        const raw = Object.entries(changes as Record<string, unknown>);
+        entries = codePreferencePatchList.parse(
+          raw.map(([key, value]) => ({ key, value })),
+        );
+      } else {
+        throw Error("Choose valid code preference changes.");
+      }
+      const captured = bucket;
+      const existing =
+        captured.value.epitaxyPrefs &&
+        typeof captured.value.epitaxyPrefs === "object" &&
+        !Array.isArray(captured.value.epitaxyPrefs)
+          ? { ...(captured.value.epitaxyPrefs as Record<string, unknown>) }
+          : {};
+      for (const { key, value } of entries) {
+        if (value === undefined) delete existing[key];
+        else existing[key] = value;
+      }
+      captured.value = { ...captured.value, epitaxyPrefs: existing };
+      inAdapterScope(captured.scope, () =>
+        writeState("preferences", () => captured.value),
+      );
+      changed();
+    });
   host
     .on("AppPreferences.getPreferences", all)
     .on("AppPreferences.setPreference", (key: string, value: unknown) =>
       write(key, value),
+    )
+    .on("AppPreferences.patchCodePreferences", (changes: unknown) =>
+      patchCodePreferences(changes),
     )
     .on("AppFeatures.getSupportedFeatures", () => ({
       ...Object(features),
@@ -339,6 +407,11 @@ export function registerPreferences(
     .on("Startup.setMenuBarEnabled", (enabled: unknown) =>
       write("menuBarEnabled", enabled),
     )
+    .on("Startup.getStartupOnLoginDetails", () => ({
+      offByDefault: false,
+      personalComputer: false,
+      justOpenedByPerson: false,
+    }))
     .on("Startup.isStartupOnLoginEnabled", () =>
       account.run(async () =>
         startupOnLoginEnabled(await account.guard(() => ctx.call("systemState"))),
@@ -363,9 +436,11 @@ export function registerPreferences(
   // A Claudex settings change (this window or another) reaches the page.
   const unsubscribe = ctx.onEvent((event) => {
     if (event.type === "settings" || event.type === "policy" || (event.type === "computer-use" && event.changed)) changed();
+    if (event.type === "settings") host.emit("AppPreferences", "codePreferencesStale");
     if (event.type === "policy" || event.type === "resync") host.emit("AppFeatures", "supportedFeaturesChanged");
   });
   const unsubscribeChrome = ctx.chromeExtension?.onStatusChanged?.(changed);
+  const unsubscribeReleaseChannel = releaseChannelBridge?.subscribe?.(changed);
   const resetChromeImportPrompt = () => account.run(async () => {
     if (bucket.value.launchChromeImportPrompt === "done")
       await write("launchChromeImportPrompt", "pending");
@@ -374,6 +449,7 @@ export function registerPreferences(
     dispose: () => {
       unsubscribe();
       unsubscribeChrome?.();
+      unsubscribeReleaseChannel?.();
     },
     autoOpenFiles,
     resetChromeImportPrompt,

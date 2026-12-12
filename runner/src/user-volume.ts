@@ -37,8 +37,41 @@ function hasData(dir: string) {
   }
 }
 
+function findOrphanedMoves(dir: string): string[] {
+  const parent = path.dirname(dir);
+  const prefix = `${path.basename(dir)}.moving-`;
+  try {
+    return fs
+      .readdirSync(parent)
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => path.join(parent, name));
+  } catch {
+    return [];
+  }
+}
+
 function prepareNow(quota: DiskQuota, dir: string, mb: number): QuotaStatus {
   fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+  // Recover any orphaned `<dir>.moving-<oldpid>` left behind by a crash mid-migration.
+  const orphaned = findOrphanedMoves(dir);
+  if (orphaned.length > 0) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const ready = tryPrepare(quota, dir, mb);
+    if (ready) {
+      for (const aside of orphaned) {
+        for (const name of fs.readdirSync(aside)) {
+          fs.cpSync(path.join(aside, name), path.join(dir, name), {
+            recursive: true,
+            force: false,
+            preserveTimestamps: true,
+            verbatimSymlinks: true,
+          });
+        }
+        fs.rmSync(aside, { recursive: true, force: true });
+      }
+      return quota.status(dir, mb) ?? ready;
+    }
+  }
   // A mounted volume or a folder with no data yet: prepare in place.
   const status = tryPrepare(quota, dir, mb);
   if (status) return status;

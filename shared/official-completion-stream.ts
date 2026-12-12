@@ -22,6 +22,8 @@ const eventNames = new Set([
   "content_block_stop",
   "content_block_retract",
   "mcp_auth_required",
+  "mcp_elicitation",
+  "mcp_elicitation_complete",
   "message_delta",
   "message_stop",
   "conversation_ready",
@@ -35,6 +37,7 @@ type Batch = {
   cursor: number;
   events: { event: string; data: unknown }[];
   done: boolean;
+  has_more?: boolean;
 };
 function batch(answer: OfficialUiReadResponse, previous?: Batch): Batch {
   if (
@@ -58,6 +61,7 @@ function batch(answer: OfficialUiReadResponse, previous?: Batch): Batch {
     !Number.isSafeInteger(value.cursor) ||
     value.cursor < 0 ||
     typeof value.done !== "boolean" ||
+    (value.has_more !== undefined && typeof value.has_more !== "boolean") ||
     !Array.isArray(value.events) ||
     value.events.length > 64
   )
@@ -214,6 +218,7 @@ export async function openOfficialCompletion(
       .then((answer) => {
         if (!answer) return;
         if (stopped) return;
+        if (answer.status === 503) return;
         if (answer.status !== 200) {
           let message =
             "The completion stream could not be refreshed. Check the conversation before retrying.";
@@ -224,7 +229,15 @@ export async function openOfficialCompletion(
           } catch {}
           throw Error(message);
         }
-        emit(batch(answer, current));
+        const next = batch(answer, current);
+        emit(next);
+        if (
+          !next.done &&
+          (next.has_more === true ||
+            next.events.length === 64 ||
+            answer.body.byteLength > 40 * 1024)
+        )
+          dirty = true;
       })
       .catch((error) =>
         fail(

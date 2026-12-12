@@ -23,6 +23,22 @@ import {
 import { connectorUuid } from "./connector-auth";
 import { organizationUuid, type AdapterContext } from "./context";
 
+export interface McpAppResolvedFile {
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  base64: string;
+}
+
+export interface McpAppWriteToolApprovalRequest {
+  serverName: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
+  codeScope?: OfficialMcpCodeScope;
+}
+
 export interface McpAppToolboxHost {
   activation: object;
   settings(): Pick<Settings, "mcpServers" | "disableNonessentialServices">;
@@ -34,6 +50,21 @@ export interface McpAppToolboxHost {
     scope: OfficialMcpCodeScope,
     target: { serverName: string; toolName: string },
   ): Promise<boolean>;
+  /**
+   * Optional interactive user approval gate for widget write tools that are not
+   * pre-approved under Always allow. Default-deny when absent or returning false.
+   */
+  approveWriteTool?(
+    request: McpAppWriteToolApprovalRequest,
+  ): Promise<boolean>;
+  /**
+   * Optional scoped attachment resolver for widget file uploads (`mcp-file-argument`).
+   * Accepts only verified opaque file IDs (never raw filesystem paths).
+   */
+  resolveFileArgument?(
+    fileId: string,
+    context: { serverName: string; toolName: string },
+  ): Promise<McpAppResolvedFile | undefined>;
   onRetire?(close: () => void): () => void;
 }
 
@@ -98,6 +129,78 @@ const toolCall = z.looseObject({
 const visibilitySchema = z.object({
   ui: z.object({ visibility: z.array(z.string()).optional() }).optional(),
 });
+const opaqueFileIdRe = /^[a-zA-Z0-9_-]{8,128}$/;
+const maxFileArgumentsPerCall = 10;
+const maxResolvedFileBytes = 10 * 1024 * 1024;
+
+function extractFileReferenceId(value: unknown): string | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.__mcp_file_id === "string") return obj.__mcp_file_id;
+  if (obj.type === "mcp-file-argument" && typeof obj.file_id === "string") {
+    return obj.file_id;
+  }
+  return undefined;
+}
+
+async function resolveWidgetFileArguments(
+  value: unknown,
+  resolver: McpAppToolboxHost["resolveFileArgument"],
+  context: { serverName: string; toolName: string },
+  state: { count: number },
+  depth = 0,
+): Promise<unknown> {
+  if (depth > 16 || value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (const item of value) {
+      out.push(
+        await resolveWidgetFileArguments(item, resolver, context, state, depth + 1),
+      );
+    }
+    return out;
+  }
+  const refId = extractFileReferenceId(value);
+  if (refId !== undefined) {
+    if (!opaqueFileIdRe.test(refId)) {
+      throw new RpcError(-32602, "Invalid MCP App file upload reference.");
+    }
+    state.count += 1;
+    if (state.count > maxFileArgumentsPerCall) {
+      throw new RpcError(-32602, "Too many file upload arguments in one tool call.");
+    }
+    if (!resolver) {
+      throw new RpcError(-32000, "Widget file uploads are unavailable on this host.");
+    }
+    const resolved = await resolver(refId, context);
+    if (
+      !resolved ||
+      !Number.isSafeInteger(resolved.sizeBytes) ||
+      resolved.sizeBytes < 0 ||
+      resolved.sizeBytes > maxResolvedFileBytes ||
+      typeof resolved.base64 !== "string" ||
+      typeof resolved.fileName !== "string" ||
+      !resolved.fileName
+    ) {
+      throw new RpcError(-32602, "Referenced upload file is unavailable.");
+    }
+    return {
+      file_id: resolved.fileId,
+      file_name: resolved.fileName,
+      mime_type: resolved.mimeType,
+      size_bytes: resolved.sizeBytes,
+      content_base64: resolved.base64,
+    };
+  }
+  const obj = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    out[k] = await resolveWidgetFileArguments(v, resolver, context, state, depth + 1);
+  }
+  return out;
+}
 
 type Rpc = (method: string, params: unknown) => Promise<unknown>;
 type Session = {
@@ -190,6 +293,11 @@ async function appRequest(
     scope: OfficialMcpCodeScope,
     toolName: string,
   ) => Promise<boolean> | undefined,
+  extras?: {
+    serverName: string;
+    approveWriteTool?: McpAppToolboxHost["approveWriteTool"];
+    resolveFileArgument?: McpAppToolboxHost["resolveFileArgument"];
+  },
 ) {
   switch (method) {
     case "ping":
@@ -243,26 +351,80 @@ async function appRequest(
             "This tool is unavailable in the originating Code session.",
           );
       };
-      const allowed = () =>
+      const approvalMode = () => toolApprovalMode(config, input.name);
+      const preApproved = () =>
         enabled(config, input.name) &&
         policy().approvalsAlwaysAllow &&
-        toolApprovalMode(config, input.name) === "approve";
-      if (!allowed())
+        approvalMode() === "approve";
+      if (!enabled(config, input.name)) {
+        throw new RpcError(
+          -32000,
+          "This connector tool is disabled by your settings.",
+        );
+      }
+      const needsInteractiveApproval = !preApproved();
+      if (needsInteractiveApproval && !extras?.approveWriteTool) {
         throw new RpcError(
           -32000,
           "This connector tool needs Always allow permission.",
         );
+      }
       await assertCodeScope();
       const callable = (tool: Tool) =>
         tool.name === input.name && appVisible(tool);
-      if (!(await listedTools(rpc, config, callable)).some(callable))
+      const matchedTool = (await listedTools(rpc, config, callable)).find(
+        callable,
+      );
+      if (!matchedTool)
         throw new RpcError(-32602, "This tool is unavailable to the MCP App.");
       await assertCodeScope();
-      if (!allowed())
+      const resolvedArguments = input.arguments
+        ? ((await resolveWidgetFileArguments(
+            input.arguments,
+            extras?.resolveFileArgument,
+            {
+              serverName: extras?.serverName ?? "",
+              toolName: input.name,
+            },
+            { count: 0 },
+          )) as Record<string, unknown>)
+        : undefined;
+      if (needsInteractiveApproval) {
+        const annotations =
+          matchedTool.annotations &&
+          typeof matchedTool.annotations === "object" &&
+          !Array.isArray(matchedTool.annotations)
+            ? (matchedTool.annotations as Record<string, unknown>)
+            : undefined;
+        const approved = await extras!.approveWriteTool!({
+          serverName: extras?.serverName ?? "",
+          toolName: input.name,
+          arguments: resolvedArguments ?? {},
+          annotations,
+          codeScope: scope,
+        });
+        if (!approved) {
+          throw new RpcError(
+            -32000,
+            "The user declined this connector tool action.",
+          );
+        }
+        await assertCodeScope();
+        if (!enabled(config, input.name)) {
+          throw new RpcError(
+            -32000,
+            "This connector tool is no longer enabled.",
+          );
+        }
+      } else if (!preApproved()) {
         throw new RpcError(
           -32000,
           "This connector tool needs Always allow permission.",
         );
+      }
+      if (resolvedArguments !== undefined) {
+        input.arguments = resolvedArguments;
+      }
       if (input._meta?.claudex_code_scope) {
         delete input._meta.claudex_code_scope;
         if (!Object.keys(input._meta).length) delete input._meta;
@@ -497,6 +659,11 @@ export class McpAppToolbox {
         () => host.policy(),
         (scope, toolName) =>
           host.codeScope?.(scope, { serverName: name, toolName }),
+        {
+          serverName: name,
+          approveWriteTool: host.approveWriteTool?.bind(host),
+          resolveFileArgument: host.resolveFileArgument?.bind(host),
+        },
       );
       if (!session.current() || !sessions.has(sessionId ?? ""))
         return httpResult(404, { error: "The MCP session ended." });

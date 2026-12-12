@@ -20,14 +20,14 @@ function errorText(error: unknown) {
   );
 }
 
-export default function BillingView({ email }: { email: string }) {
+export default function BillingView({ email, inline = false }: { email: string; inline?: boolean }) {
   const [error, setError] = useState("");
   // The tab reads only these two of the settings dialog's props.
   const props = { email, onError: (reason: unknown) => setError(errorText(reason)) } as unknown as TabProps;
   return (
-    <div className="billing-window">
+    <div className={inline ? "billing-window billing-window-inline" : "billing-window"}>
       <main className="settings-page billing-window-page">
-        <h1 className="billing-window-title">Billing</h1>
+        {!inline && <h1 className="billing-window-title">Billing</h1>}
         {error && (
           <p className="error-text" role="alert">
             {error}

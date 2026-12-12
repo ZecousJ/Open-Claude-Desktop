@@ -102,10 +102,22 @@ export async function target(
   app: KnownApp,
 ) {
   if (this.deps.platform !== "win32") return app.id;
-  const running = (await this.driverApps(conversationId, true)).filter(
+  const targetKey = appKey(app.id);
+  const pathExe =
+    app.path && /\.exe$/i.test(app.path)
+      ? appKey(app.path.split(/[\\/]/).pop() ?? "")
+      : "";
+  const allRunning = await this.driverApps(conversationId, true);
+  let running = allRunning.filter(
     (candidate) =>
-      appKey(candidate.id) === appKey(app.id) && candidate.pid !== undefined,
+      appKey(candidate.id) === targetKey && candidate.pid !== undefined,
   );
+  if (!running.length && pathExe) {
+    running = allRunning.filter(
+      (candidate) =>
+        appKey(candidate.id) === pathExe && candidate.pid !== undefined,
+    );
+  }
   if (!running.length)
     throw new Refusal(
       `${app.name} isn't running. Call open_application first.`,

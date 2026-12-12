@@ -405,20 +405,27 @@ export class LoopQuota implements DiskQuota {
         );
       const fd = fs.openSync(image, "wx", 0o600);
       try {
-        fs.ftruncateSync(fd, bytes);
-      } finally {
-        fs.closeSync(fd);
+        try {
+          fs.ftruncateSync(fd, bytes);
+        } finally {
+          fs.closeSync(fd);
+        }
+        this.runner.run([
+          "mkfs.ext4",
+          "-q",
+          "-F",
+          "-m",
+          "0",
+          "-E",
+          `root_owner=${this.owner.uid}:${this.owner.gid}`,
+          image,
+        ]);
+      } catch (error) {
+        try {
+          fs.rmSync(image, { force: true });
+        } catch {}
+        throw error;
       }
-      this.runner.run([
-        "mkfs.ext4",
-        "-q",
-        "-F",
-        "-m",
-        "0",
-        "-E",
-        `root_owner=${this.owner.uid}:${this.owner.gid}`,
-        image,
-      ]);
     }
     const mount = this.mounted(dir);
     if (!mount)

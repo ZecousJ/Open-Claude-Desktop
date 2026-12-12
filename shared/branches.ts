@@ -2,6 +2,15 @@ import type { Conversation, ConversationBranch, Turn } from "./types";
 
 export const responseGroup = (turn: Turn) => turn.responseGroupId ?? turn.id;
 
+/** Manual compaction belongs to the engine thread but has no Chat message IDs. */
+export const isChatMessageTurn = (turn: Turn) => !turn.compaction;
+
+export function chatLeafTurn(turns: readonly Turn[]) {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (isChatMessageTurn(turns[i])) return turns[i];
+  }
+}
+
 /** Find a completed reply even when its version is on a saved branch. */
 export function completedReply(c: Conversation, turnId: string): Turn | undefined {
   return [c.turns, ...(c.savedBranches ?? []).map((branch) => branch.turns)]
@@ -141,7 +150,7 @@ export function selectChatLeaf(c: Conversation, target: ChatLeafTarget): boolean
   const activeBranchId = c.activeBranchId ?? "original";
   if (
     (target.branchId === null || target.branchId === activeBranchId) &&
-    isTarget(c.turns.at(-1))
+    isTarget(chatLeafTurn(c.turns))
   )
     return false;
   const branches = (c.savedBranches ?? []).filter(
@@ -151,7 +160,7 @@ export function selectChatLeaf(c: Conversation, target: ChatLeafTarget): boolean
   if (
     !next ||
     next.id === activeBranchId ||
-    !isTarget(next.turns.at(-1)) ||
+    !isTarget(chatLeafTurn(next.turns)) ||
     next.turns.some((turn) => turn.status === "inProgress")
   )
     throw new Error("The saved Chat version changed. Reopen the conversation.");

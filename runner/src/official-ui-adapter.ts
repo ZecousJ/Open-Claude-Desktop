@@ -1,6 +1,9 @@
 import { bootstrapCompactor } from "./official-bootstrap-catalog";
 import { isBootstrapRead } from "../../shared/official-bootstrap-catalog";
-import { officialDesignArtifactKind } from "../../shared/official-design-artifacts";
+import {
+  officialDesignArtifactKind, officialFrameMetadata,
+} from "../../shared/official-design-artifacts";
+import type { FrameArtifactCreationInput } from "../../electron/official-ui/api/design-artifacts";
 import { officialOrganizationProjectTarget } from "../../shared/official-project-organizations";
 import { officialDirectorySubmissionTarget } from "../../shared/official-directory-submissions";
 import { isOfficialDesignCreateRetry, isOfficialResearchStop, officialSpendLimitActionOrganization } from "../../shared/official-ui-web";
@@ -33,7 +36,7 @@ import { fromBinary, isFieldSet } from "@bufbuild/protobuf";
 import { z } from "zod";
 import type { AppEvent, Conversation, PublicAccount, Settings, Snapshot } from "../../shared/types";
 import type { ModelCatalog } from "../../shared/model-catalog-api";
-import { isOfficialUiQuery, isOfficialUiDocumentConversion, isOfficialUiFileReadPath, isOfficialUiConversationCreation, isOfficialUiProjectMove, isOfficialUiModelPreference, isOfficialUiProjectMetadataUpdate, isOfficialUiProjectCreation, isOfficialUiProjectDeletion, isOfficialUiProjectMemoryUpdate, officialUiProjectKnowledgeMutation, officialUiTransferMaxBytes, officialUiRequestLimit, officialChatMemoryMode, officialUiReadMaxBytes, officialUiRequestMaxBytes, officialUiTimelinePath, officialUiActionPath, type OfficialUiReadRequest, type OfficialUiReadResponse } from "../../shared/official-ui-web";
+import { isOfficialUiQuery, isOfficialUiDocumentConversion, isOfficialUiFileReadPath, isOfficialUiConversationCreation, isOfficialUiProjectMove, isOfficialUiModelPreference, isOfficialUiProjectMetadataUpdate, isOfficialUiProjectCreation, isOfficialUiProjectDeletion, isOfficialUiProjectMemoryUpdate, isOfficialUiBannerMutation, isOfficialUiWellbeingMutation, officialUiProjectKnowledgeMutation, officialUiTransferMaxBytes, officialUiRequestLimit, officialChatMemoryMode, officialUiReadMaxBytes, officialUiRequestMaxBytes, officialUiTimelinePath, officialUiActionPath, type OfficialUiReadRequest, type OfficialUiReadResponse } from "../../shared/official-ui-web";
 import { effortOf } from "../../electron/official-ui/api/model-selection-preferences";
 import { createApiAdapter } from "../../electron/official-ui/api/index";
 import { organizationUuid } from "../../electron/official-ui/api/context";
@@ -53,7 +56,9 @@ import { officialOrganizationPluginMutation } from "../../shared/official-plugin
 import type { AdapterContext } from "../../electron/official-ui/api/context";
 
 export interface RunnerOfficialHost {
-  designArtifacts?: AdapterContext["designArtifacts"];
+  frameArtifacts?: {
+    create(input: FrameArtifactCreationInput): Promise<{ slug: string }>;
+  };
   organizationProjects?: AdapterContext["organizationProjects"];
   organizationPlugins?: Pick<AdapterContext, "readPluginOrganization" | "readOrganizationPluginStates" |
     "readOrganizationPluginDetails" | "setOrganizationPluginEnabled" | "removeOrganizationPlugin">;
@@ -62,6 +67,7 @@ export interface RunnerOfficialHost {
   readonly directoryTermsUrl?: string;
   readonly spendLimitMutation?: import("../../electron/official-ui/api/context").AdapterContext["spendLimitMutation"];
   readonly allowCompletionConnectorMetadata?: boolean;
+  readonly allowCompletionWebSearch?: boolean;
   remoteConnectorSkills?: import("../../electron/official-ui/api/context").AdapterContext["remoteConnectorSkills"];
   knowledgeOffer?: import("../../electron/official-ui/api/context").AdapterContext["knowledgeOffer"];
   chatPermissionModes?: import("../../electron/official-ui/api/context").AdapterContext["chatPermissionModes"];
@@ -169,7 +175,7 @@ class CapturedResponse extends Writable {
 export function createRunnerOfficialAdapter(host: RunnerOfficialHost, dispatch: GuardedRunnerCall, root: string, guard: GuardOptions, options: { allowTextActions?: boolean; allowChatArtifactReview?: boolean; allowConversationProjectMove?: boolean; allowMemoryControls?: boolean; allowAppearanceSettings?: boolean; isChatBulkDeleteCurrent?: (lease: string) => boolean } = {}) {
   type ConnectorChoices = { pageId: string; tools: OfficialToolPreferences };
   type MetadataWrite = { conversationId: string; patch: { title: string } | { pinned: boolean } | { archived: boolean } };
-  const actionLease = new AsyncLocalStorage<{ current: () => boolean; metadataWrite?: MetadataWrite; feedbackConversation?: string; connectorChoices?: ConnectorChoices; customConnector?: "add" | "probe"; connectorLifecycle?: OfficialConnectorLifecycleTarget; triggerKind?: OfficialCodeTriggerRequest["kind"]; chatLeaf?: boolean; chatForkSource?: string; chatForkDestination?: string; skillUpload?: boolean; chatRootEdit?: boolean; chatBulkDelete?: boolean; incognitoDiscard?: string; incognitoDraft?: string }>();
+  const actionLease = new AsyncLocalStorage<{ current: () => boolean; metadataWrite?: MetadataWrite; feedbackConversation?: string; connectorChoices?: ConnectorChoices; customConnector?: "add" | "probe"; connectorLifecycle?: OfficialConnectorLifecycleTarget; triggerKind?: OfficialCodeTriggerRequest["kind"]; chatLeaf?: boolean; chatForkSource?: string; chatForkDestination?: string; skillUpload?: boolean; chatRootEdit?: boolean; chatEdit?: boolean; chatBulkDelete?: boolean; incognitoDiscard?: string; incognitoDraft?: string }>();
   const triggerWrites = new Set<unknown>();
   const call = async (method: string, ...args: unknown[]) => {
     const scope = currentAdapterScope();
@@ -227,11 +233,14 @@ export function createRunnerOfficialAdapter(host: RunnerOfficialHost, dispatch: 
     get allowCompletionConnectorMetadata() {
       return options.allowTextActions === true && host.allowCompletionConnectorMetadata === true;
     },
+    get allowCompletionWebSearch() {
+      return options.allowTextActions === true && host.allowCompletionWebSearch === true;
+    },
     get remoteConnectorSkills() {
       return options.allowTextActions && guard.modes.some((mode) => mode === "chat" || mode === "cowork")
         ? host.remoteConnectorSkills : undefined;
     },
-    knowledgeOffer: host.knowledgeOffer,
+    get knowledgeOffer() { return host.knowledgeOffer; },
     get chatElicitation() { return options.allowTextActions ? host.chatElicitation : undefined; },
     get chatPermissionModes() { return options.allowTextActions ? host.chatPermissionModes : undefined; },
     get sideQuestionGateway() { return options.allowTextActions && host.richQuoteActions === true ? host.sideQuestionGateway : undefined; },
@@ -245,7 +254,8 @@ export function createRunnerOfficialAdapter(host: RunnerOfficialHost, dispatch: 
     get createProject() { return options.allowTextActions ? host.createProject : undefined; },
     get deleteProject() { return options.allowTextActions ? host.deleteProject : undefined; },
     get createEmptyChat() { return options.allowTextActions ? host.createEmptyChat : undefined; },
-    get designArtifacts() { return options.allowTextActions ? host.designArtifacts : undefined; },
+    get frameArtifacts() { return options.allowTextActions && guard.modes.includes("chat") ? host.frameArtifacts : undefined; },
+    get allowFrameChanges() { return options.allowTextActions === true && host.richQuoteActions === true && guard.modes.includes("chat"); },
     get allowArtifactPublishing() { return options.allowChatArtifactReview === true; },
     get allowConversationSharing() { return options.allowTextActions === true && options.allowChatArtifactReview === true; },
     artifactPublishing: host.artifactPublishing,
@@ -289,6 +299,10 @@ export function createRunnerOfficialAdapter(host: RunnerOfficialHost, dispatch: 
     get allowChatBulkDelete() { return actionLease.getStore()?.chatBulkDelete === true; },
     get allowChatRetry() { return options.allowTextActions === true && guard.modes.includes("chat"); },
     get allowChatRootEdit() { return actionLease.getStore()?.chatRootEdit === true; },
+    get allowChatEdit() {
+      return options.allowTextActions === true && guard.modes.includes("chat") &&
+        actionLease.getStore()?.chatEdit === true;
+    },
     get allowChatLeafSelection() { return actionLease.getStore()?.chatLeaf === true; },
     isCurrent: () => {
       const scope = currentAdapterScope();
@@ -362,6 +376,28 @@ export function createRunnerOfficialAdapter(host: RunnerOfficialHost, dispatch: 
   let receiptIdentity: unknown = host.sessionIdentity();
   let receiptOwner: string | undefined, receiptRoot: string | undefined;
   const compactBootstrap = bootstrapCompactor(root);
+  const isFrameRuntimeReadPath = (method: string, pathname: string) =>
+    method === "GET" &&
+    (/^\/api\/frame\/runtime\/contracts\/[0-9]+\.[0-9]+\.[0-9]+(?:\/index\.json)?$/.test(
+      pathname,
+    ) ||
+      pathname === "/api/frame/resident" ||
+      /^\/api\/frame\/perm\/[0-9a-fA-F-]{36}(?:\/compartment|\/org)?$/.test(
+        pathname,
+      ) ||
+      /^\/api\/frame\/read-token\/[0-9a-fA-F-]{36}$/.test(pathname));
+  const isFrameRuntimeWritePath = (method: string, pathname: string) =>
+    !!officialFrameMetadata(method, pathname) || (method === "POST" || method === "PUT") &&
+    (/^\/api\/frame\/nonce\/(?:prepare|commit|decline)$/.test(pathname) ||
+      /^\/api\/frame\/perm\/[0-9a-fA-F-]{36}(?:\/compartment|\/org)?$/.test(
+        pathname,
+      ) ||
+      /^\/api\/frame\/compartment-claim\/[0-9a-fA-F-]{36}$/.test(pathname) ||
+      /^\/api\/frame\/read-token\/[0-9a-fA-F-]{36}$/.test(pathname) ||
+      /^\/api\/frame\/share-key\/[0-9a-fA-F-]{36}\/rotate$/.test(pathname) ||
+      pathname === "/api/frame/sync" ||
+      pathname === "/api/frame/track" ||
+      pathname === "/api/frame/artifacts/by-session");
   const adapter = createApiAdapter(context, { scoped: true, migrateLegacy: false, restCompletion: true,
     timelineWaitMs: options.allowTextActions ? undefined : 0, nextTimelineVersion: () => String(++timelineVersion) });
   const run = async (request: OfficialUiReadRequest, stream?: (run: (response: http.ServerResponse) => Promise<boolean>) => Promise<OfficialUiReadResponse>): Promise<OfficialUiReadResponse> => {
@@ -444,7 +480,11 @@ export function createRunnerOfficialAdapter(host: RunnerOfficialHost, dispatch: 
     const organizationProjectWrite = options.allowTextActions && host.organizationProjects && request.method !== "GET" &&
       organizationProject && "organization" in organizationProject &&
       organizationProject.organization !== organizationUuid(host.account()?.id ?? "") && !url.search;
-    if (url.origin !== "http://localhost" || isOfficialUiFileReadPath(url.pathname) && !!url.search || !isOfficialUiQuery(request.method, url.pathname, url.search) && !action && !chatElicitationResult && !researchStop && !restFeedback && !leaf && !sideQuestion && !melange && !privacy && !connector && !customConnector && !connectorLifecycle && !mutation && !completion && !chatBulkDelete && !incognitoDiscard && !designCreation && !createChat && !createProject && !createSkill && !skillUpload && !skillChange && !deleteProject && !projectKnowledge && !projectMove && !projectMetadata && !projectMemory && !memory && !appearance && !modelPreference && !codeUpload && !chatUpload && !publication && !sharing && !triggerWrite && !spendLimitWrite && !directorySubmission && !pluginMutation && !organizationProjectWrite)
+    const frameRuntimeRead = isFrameRuntimeReadPath(request.method, url.pathname);
+    const frameRuntimeWrite = options.allowTextActions === true && isFrameRuntimeWritePath(request.method, url.pathname);
+    const bannerMutation = options.allowTextActions === true && !url.search && isOfficialUiBannerMutation(request.method, url.pathname);
+    const wellbeingMutation = options.allowTextActions === true && !url.search && isOfficialUiWellbeingMutation(request.method, url.pathname);
+    if (url.origin !== "http://localhost" || isOfficialUiFileReadPath(url.pathname) && !!url.search || !isOfficialUiQuery(request.method, url.pathname, url.search) && !frameRuntimeRead && !frameRuntimeWrite && !bannerMutation && !wellbeingMutation && !action && !chatElicitationResult && !researchStop && !restFeedback && !leaf && !sideQuestion && !melange && !privacy && !connector && !customConnector && !connectorLifecycle && !mutation && !completion && !chatBulkDelete && !incognitoDiscard && !designCreation && !createChat && !createProject && !createSkill && !skillUpload && !skillChange && !deleteProject && !projectKnowledge && !projectMove && !projectMetadata && !projectMemory && !memory && !appearance && !modelPreference && !codeUpload && !chatUpload && !publication && !sharing && !triggerWrite && !spendLimitWrite && !directorySubmission && !pluginMutation && !organizationProjectWrite)
       return { status: 501, contentType: "application/json", body: Buffer.from('{"error":"This official Web request is not supported yet."}') };
     if (publication && request.method === "POST" && (!(request.body instanceof Uint8Array) || request.body.byteLength > officialUiRequestLimit(request.method, url.pathname) || !/^application\/json(?:\s*;.*)?$/i.test(request.contentType ?? "")))
       return {status:400,contentType:"application/json",body:Buffer.from('{"error":"Invalid publication request."}')};
@@ -465,11 +505,11 @@ export function createRunnerOfficialAdapter(host: RunnerOfficialHost, dispatch: 
     if (leaf && (!(request.body instanceof Uint8Array) ||
         request.body.byteLength > 4096 || !/^application\/json(?:\s*;.*)?$/i.test(request.contentType ?? "")))
       return { status: 400, contentType: "application/json", body: Buffer.from('{"error":"Invalid version selection request."}') };
-    if (mutation && !validateOfficialConversationMutation(request))
+    if (mutation && !validateOfficialConversationMutation(request, { allowWebSearch: context.allowCompletionWebSearch }))
       return { status: 400, contentType: "application/json", body: Buffer.from('{"error":"Invalid conversation mutation."}') };
     if (request.method === "GET" && (request.body !== undefined || request.contentType !== undefined))
       return { status: 400, contentType: "application/json", body: Buffer.from('{"error":"Invalid official Web query."}') };
-    if (!directorySubmission && !mutation && !publication && !incognitoDiscard && !connectorLifecycle && !memory && privacy?.operation !== "cleanup-start" && (request.method === "POST" || projectMetadata) && (!(request.body instanceof Uint8Array) || request.body.byteLength > officialUiRequestLimit(request.method, codeUpload || skillUpload ? request.path : url.pathname) ||
+    if (!directorySubmission && !mutation && !publication && !incognitoDiscard && !connectorLifecycle && !memory && !((bannerMutation || wellbeingMutation || officialFrameMetadata(request.method, url.pathname)?.operation === "favorite") && !request.body?.byteLength) && privacy?.operation !== "cleanup-start" && (request.method === "POST" || projectMetadata) && (!(request.body instanceof Uint8Array) || request.body.byteLength > officialUiRequestLimit(request.method, codeUpload || skillUpload ? request.path : url.pathname) ||
         !(codeUpload || chatUpload || documentConversion || skillUpload || projectKnowledge === "upload" ? /^multipart\/form-data(?:\s*;.*)?$/i : /^application\/(?:json|proto|connect\+proto)(?:\s*;.*)?$/i).test(request.contentType ?? "")))
       return { status: 400, contentType: "application/json", body: Buffer.from('{"error":"Invalid official Web query."}') };
     let incognitoDraft: string | undefined;
@@ -696,6 +736,9 @@ export function createRunnerOfficialAdapter(host: RunnerOfficialHost, dispatch: 
       return { status: 404, contentType: "application/json", body: Buffer.from('{"error":"Organization not found."}') };
     const execute = async (): Promise<OfficialUiReadResponse> => {
     if (!actionCurrent()) return retiredAction();
+    if (wellbeingMutation && request.method === "POST" && url.pathname.endsWith("/reflections/time_spent")) {
+      return { status: 204, contentType: "application/json", body: Buffer.alloc(0) };
+    }
     const input = Readable.from(request.body ? [Buffer.from(request.body)] : []) as http.IncomingMessage;
     input.method = request.method; input.url = `${url.pathname}${url.search}`;
     input.headers = {
@@ -752,9 +795,10 @@ export function createRunnerOfficialAdapter(host: RunnerOfficialHost, dispatch: 
     }
     return answer;
     };
+    const chatEditLease = !!completion && !!request.capabilityLease && host.richQuoteActions === true && guard.modes.includes("chat");
     const scopedExecute = () => action || chatElicitationResult || restFeedback || leaf || trigger || skillUpload || skillChange || completion || researchStop || chatBulkDelete || incognitoDiscard || customConnector || connectorLifecycle
       ? actionLease.run({ current: actionCurrent, metadataWrite, feedbackConversation, connectorChoices, customConnector: customConnector?.kind, connectorLifecycle: connectorLifecycle ?? undefined, triggerKind: trigger?.kind, chatLeaf, chatForkSource, chatForkDestination, skillUpload, chatBulkDelete, incognitoDiscard: incognitoDiscard || undefined, incognitoDraft,
-          chatRootEdit: !!completion && !!request.capabilityLease && host.richQuoteActions === true && guard.modes.includes("chat") }, execute)
+          chatRootEdit: chatEditLease, chatEdit: chatEditLease }, execute)
       : execute();
     const writeOwner = host.sessionIdentity();
     if (triggerWrite && triggerWrites.has(writeOwner))

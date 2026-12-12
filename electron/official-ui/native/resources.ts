@@ -1,8 +1,10 @@
 /** Account-scoped Resources reads. Focus is navigation state, never a folder grant. */
-import { readdir, realpath, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { preference } from "../../../shared/settings-extras";
 import type { MentionFile } from "../../../shared/composer-api";
 import { mentionSkippedFolders } from "../../engine/composer-files";
 import { sameEnvironment } from "../../engine/engine-types";
@@ -41,14 +43,45 @@ const text = (value: unknown, max: number) => {
 
 export function registerResources(host: NativeHost) {
   const { ctx } = host;
-  let draft: Focus | undefined;
-  let sessionId: string | undefined;
-  let revision = 0;
-  let listingVersion = 0;
-  let lastListing: { paths: string; version: string } | undefined;
-  const files = new Map<string, string>();
-  const changed = () => { files.clear(); lastListing = undefined; revision++; };
-  const reset = () => { draft = undefined; sessionId = undefined; changed(); };
+  type WindowFocus = {
+    draft?: Focus;
+    sessionId?: string;
+    sessionMode?: "code" | "cowork";
+    revision: number;
+    listingVersion: number;
+    lastListing?: { paths: string; version: string };
+    files: Map<string, string>;
+  };
+  const defaultFocusKey: object = {};
+  const focusByWindow = new Map<object, WindowFocus>();
+  const callerKey = (): object =>
+    (host.caller as { webContents?: object } | undefined)?.webContents ??
+    host.caller ??
+    (host.window as { webContents?: object } | undefined)?.webContents ??
+    host.window ??
+    defaultFocusKey;
+  const stateFor = (key: object = callerKey()): WindowFocus => {
+    let entry = focusByWindow.get(key);
+    if (!entry) {
+      entry = { revision: 0, listingVersion: 0, files: new Map() };
+      focusByWindow.set(key, entry);
+    }
+    return entry;
+  };
+  const changed = (entry: WindowFocus) => {
+    entry.files.clear();
+    entry.lastListing = undefined;
+    entry.revision++;
+  };
+  const reset = () => {
+    for (const entry of focusByWindow.values()) {
+      entry.draft = undefined;
+      entry.sessionId = undefined;
+      entry.sessionMode = undefined;
+      changed(entry);
+    }
+    focusByWindow.clear();
+  };
   const scope = sessionAccountScope(ctx, reset);
   const current = () => {
     if (ctx.readOnly || !scope.sync().owner || ctx.isCurrent?.() === false)
@@ -62,12 +95,19 @@ export function registerResources(host: NativeHost) {
     ctx.localCall!(connect ? "sshConnect" : "sshStatus", hostId)) as Promise<SshStatus>;
   const snapshot = () => {
     current();
-    const version = revision;
+    const entry = stateFor();
+    const version = entry.revision;
     const check = () => {
       current();
-      if (revision !== version) throw Error("The focused folder changed during this read. Retry.");
+      if (entry.revision !== version) throw Error("The focused folder changed during this read. Retry.");
     };
-    return { draft, sessionId, check };
+    return {
+      entry,
+      draft: entry.draft,
+      sessionId: entry.sessionId,
+      sessionMode: entry.sessionMode,
+      check,
+    };
   };
   const read = async <T>(check: () => void, fn: () => Promise<T>) => {
     check();
@@ -75,23 +115,35 @@ export function registerResources(host: NativeHost) {
     check();
     return result;
   };
-  const owned = (c: Conversation, id: string) => c.id === id &&
-    c.mode === "code" && !c.cloudHosted && !c.cloudEnvironmentId &&
-    (!c.sessionAuthors || (c.sessionAuthors.ownerAccountUuid === ctx.account()?.id &&
-      c.sessionAuthors.viewerAccountUuid === ctx.account()?.id));
+  const sameOwner = (c: Conversation) =>
+    !c.sessionAuthors ||
+    (c.sessionAuthors.ownerAccountUuid === ctx.account()?.id &&
+      c.sessionAuthors.viewerAccountUuid === ctx.account()?.id);
+  const owned = (c: Conversation, id: string) =>
+    c.id === id &&
+    c.mode === "code" &&
+    !c.cloudHosted &&
+    !c.cloudEnvironmentId &&
+    sameOwner(c);
+  const ownedFocusConversation = (c: Conversation, id: string) =>
+    c.id === id &&
+    (c.mode === "code" || c.mode === "cowork") &&
+    !c.cloudHosted &&
+    !c.cloudEnvironmentId &&
+    sameOwner(c);
   const focused = async (s: ReturnType<typeof snapshot>): Promise<Focus | undefined> => {
     const id = s.sessionId;
     if (!id) return s.draft;
     if (!ctx.localLoadConversation) return;
     const c = await read(s.check, () => ctx.localLoadConversation!(id));
-    if (!c || !owned(c, id) || c.environment?.kind === "space") return;
+    if (!c || !ownedFocusConversation(c, id) || c.environment?.kind === "space") return;
     const folder = c.worktree?.state === "deleted" ? c.worktree.origin : c.cwd;
-    if (!folder) return;
+    if (!folder) return c.mode === "cowork" ? s.draft : undefined;
     const environment = c.environment?.kind === "local" ? undefined : c.environment;
     return { folder, environment };
   };
   const localTarget = async (s: ReturnType<typeof snapshot>, folder: string) => {
-    if (s.sessionId) return s.sessionId;
+    if (s.sessionId && s.sessionMode !== "cowork") return s.sessionId;
     if (!ctx.localListConversations || !ctx.localLoadConversation || !ctx.localCall)
       throw Error("Local project file reads are unavailable.");
     const rows = await read(s.check, () => ctx.localListConversations!());
@@ -102,10 +154,10 @@ export function registerResources(host: NativeHost) {
       throw Error("The project no longer belongs to this local session.");
     return c.id;
   };
-  const versioned = (paths: string) => {
-    if (lastListing?.paths !== paths)
-      lastListing = { paths, version: String(++listingVersion) };
-    return lastListing;
+  const versioned = (entry: WindowFocus, paths: string) => {
+    if (entry.lastListing?.paths !== paths)
+      entry.lastListing = { paths, version: String(++entry.listingVersion) };
+    return entry.lastListing;
   };
   const listing = async () => {
     const s = snapshot();
@@ -116,7 +168,7 @@ export function registerResources(host: NativeHost) {
       const entries = await read(s.check, () => ctx.localCall!("officialSessionFile", {
         operation: "index", cwd: folder, environment, path: "",
       })) as MentionFile[];
-      return versioned(entries.filter(entry => relativePath(entry.path))
+      return versioned(s.entry, entries.filter(entry => relativePath(entry.path))
         .map(entry => entry.path + (entry.kind === "folder" ? "/" : "")).sort().join("\n"));
     }
     const target = await localTarget(s, folder);
@@ -148,7 +200,7 @@ export function registerResources(host: NativeHost) {
     const paths = found.join("\n");
     if (Buffer.byteLength(paths) > 4 * 1024 * 1024) throw Error("Project index is too large.");
     s.check();
-    return versioned(paths);
+    return versioned(s.entry, paths);
   };
   on("FileSystem.browseFolder", async (title?: string, _restrictToHomeDir?: boolean, _coworkMount?: boolean, wslDistro?: string) => {
     const caller = host.caller;
@@ -318,11 +370,314 @@ export function registerResources(host: NativeHost) {
       host.recordFolderSelection(caller, folders);
     return folders;
   });
+  const isInsideReal = (rootDir: string, candidate: string) => {
+    const rel = path.relative(rootDir, candidate);
+    return (
+      rel === "" ||
+      (!rel.startsWith(".." + path.sep) && rel !== ".." && !path.isAbsolute(rel))
+    );
+  };
+  const collectAuthorizedRoots = async (
+    s: ReturnType<typeof snapshot>,
+    rawSessionId: unknown,
+    includeAutoMemory: boolean,
+  ) => {
+    const candidates = new Set<string>();
+    if (
+      typeof rawSessionId === "string" &&
+      rawSessionId.startsWith("local_") &&
+      ctx.localLoadConversation
+    ) {
+      const id = rawSessionId.slice(6);
+      const c = await read(s.check, () => ctx.localLoadConversation!(id));
+      if (
+        c &&
+        ownedFocusConversation(c, id) &&
+        (c.environment?.kind ?? "local") === "local" &&
+        !c.linkedToComputer &&
+        !c.chatDeviceBinding
+      ) {
+        if (c.cwd && path.isAbsolute(c.cwd)) candidates.add(c.cwd);
+        if (
+          c.worktree?.state !== "deleted" &&
+          c.worktree?.path &&
+          path.isAbsolute(c.worktree.path)
+        ) {
+          candidates.add(c.worktree.path);
+        }
+        for (const extra of c.additionalFolders ?? []) {
+          if (typeof extra === "string" && path.isAbsolute(extra)) {
+            candidates.add(extra);
+          }
+        }
+      }
+    }
+    const settingsObj = ctx.settings() as unknown as Record<string, unknown>;
+    const prefTrusted = preference(
+      ctx.settings(),
+      "localAgentModeTrustedFolders" as any,
+    );
+    for (const list of [
+      prefTrusted,
+      settingsObj.localAgentModeTrustedFolders,
+      settingsObj.coworkTrustedFolders,
+    ]) {
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (typeof item === "string" && path.isAbsolute(item)) {
+            candidates.add(item);
+          }
+        }
+      }
+    }
+    if (includeAutoMemory) {
+      candidates.add(path.join(os.homedir(), ".claude", "projects"));
+      const stateDir = ctx.stateDirectory?.();
+      if (stateDir && path.isAbsolute(stateDir)) {
+        candidates.add(path.join(stateDir, "projects"));
+        candidates.add(path.join(stateDir, "cowork-memory"));
+        candidates.add(path.join(stateDir, "cowork-memory-spaces"));
+      }
+    }
+    const resolvedRoots: string[] = [];
+    for (const candidate of candidates) {
+      try {
+        const real = await read(s.check, () => realpath(candidate));
+        resolvedRoots.push(real);
+      } catch {
+        if (includeAutoMemory) {
+          resolvedRoots.push(path.resolve(candidate));
+        }
+      }
+    }
+    return resolvedRoots;
+  };
+  const isFolderAuthorized = async (
+    s: ReturnType<typeof snapshot>,
+    rawFolder: string,
+    realFolder: string,
+    roots: readonly string[],
+  ) => {
+    if (roots.some((root) => isInsideReal(root, realFolder))) return true;
+    const caller = host.caller ?? host.window;
+    if (
+      host.hasFolderSelection(caller, rawFolder) ||
+      host.hasFolderSelection(caller, realFolder)
+    )
+      return true;
+    if (ctx.localCall) {
+      try {
+        const access = (await read(s.check, () =>
+          ctx.localCall!("coworkFolderAccess", realFolder),
+        )) as { state?: string } | null;
+        if (access?.state === "trusted") return true;
+      } catch {}
+    }
+    return false;
+  };
+  on(
+    "FileSystem.listFilesInFolder",
+    async (rawSessionId: unknown, rawFolderPath: unknown) => {
+      if (
+        typeof rawFolderPath !== "string" ||
+        !path.isAbsolute(rawFolderPath) ||
+        rawFolderPath.length > 4096 ||
+        rawFolderPath.includes("\0")
+      )
+        return [];
+      const s = snapshot();
+      let realFolder: string;
+      try {
+        realFolder = await read(s.check, () => realpath(rawFolderPath));
+        const info = await read(s.check, () => stat(realFolder));
+        if (!info.isDirectory()) return [];
+      } catch {
+        current();
+        return [];
+      }
+      const roots = await collectAuthorizedRoots(s, rawSessionId, false);
+      if (!(await isFolderAuthorized(s, rawFolderPath, realFolder, roots)))
+        return [];
+      try {
+        const entries = await read(s.check, () =>
+          readdir(realFolder, { withFileTypes: true }),
+        );
+        const out: { name: string; path: string; isDirectory: boolean }[] = [];
+        for (const entry of entries) {
+          if (entry.name === ".DS_Store") continue;
+          if (out.length >= 5000) break;
+          let isDirectory = entry.isDirectory();
+          if (entry.isSymbolicLink()) {
+            try {
+              const targetReal = await read(s.check, () =>
+                realpath(path.join(realFolder, entry.name)),
+              );
+              if (isInsideReal(realFolder, targetReal)) {
+                isDirectory = (
+                  await read(s.check, () => stat(targetReal))
+                ).isDirectory();
+              } else {
+                continue;
+              }
+            } catch {
+              continue;
+            }
+          }
+          out.push({
+            name: entry.name,
+            path: path.join(rawFolderPath, entry.name),
+            isDirectory,
+          });
+        }
+        out.sort((a, b) =>
+          a.isDirectory === b.isDirectory
+            ? a.name.localeCompare(b.name)
+            : a.isDirectory
+              ? -1
+              : 1,
+        );
+        return out;
+      } catch {
+        current();
+        return [];
+      }
+    },
+  );
+  on(
+    "FileSystem.writeLocalFile",
+    async (
+      rawSessionId: unknown,
+      rawEncodedPath: unknown,
+      rawContent: unknown,
+    ) => {
+      if (
+        typeof rawSessionId !== "string" ||
+        !/^local_[A-Za-z0-9_.-]{1,500}$/.test(rawSessionId)
+      )
+        throw Error("Choose an active local session before saving files.");
+      if (typeof rawEncodedPath !== "string" || rawEncodedPath.length > 8192)
+        throw Error("Invalid file path.");
+      let decodedPath: string;
+      try {
+        decodedPath = decodeURIComponent(rawEncodedPath);
+      } catch {
+        throw Error("Invalid encoded file path.");
+      }
+      if (
+        !path.isAbsolute(decodedPath) ||
+        decodedPath.length > 4096 ||
+        decodedPath.includes("\0")
+      )
+        throw Error("File path must be an absolute local path.");
+      if (
+        typeof rawContent !== "string" ||
+        Buffer.byteLength(rawContent, "utf8") > 2 * 1024 * 1024
+      )
+        throw Error("File content exceeds the 2 MiB editor limit.");
+      const normalized = path.resolve(decodedPath);
+      const parts = normalized.split(path.sep);
+      const lowerExt = path.extname(normalized).toLowerCase();
+      if (
+        parts.some((segment) =>
+          [".git", ".husky", ".githooks", ".lefthook"].includes(
+            segment.toLowerCase(),
+          ),
+        ) ||
+        path.basename(normalized).toLowerCase() === "package.json" ||
+        [
+          ".exe",
+          ".dll",
+          ".so",
+          ".dylib",
+          ".app",
+          ".bat",
+          ".cmd",
+          ".com",
+          ".msi",
+          ".scr",
+          ".vbs",
+          ".ps1",
+          ".sh",
+          ".zsh",
+          ".bash",
+          ".command",
+          ".pkg",
+          ".dmg",
+          ".bin",
+          ".wasm",
+          ".node",
+        ].includes(lowerExt)
+      )
+        throw Error("Writing protected repository configuration files is denied.");
+      const s = snapshot();
+      const roots = await collectAuthorizedRoots(s, rawSessionId, true);
+      let existingAncestor = normalized;
+      const missingSegments: string[] = [];
+      let realAncestor: string | undefined;
+      while (true) {
+        try {
+          const lst = await read(s.check, () => lstat(existingAncestor));
+          if (lst.isSymbolicLink())
+            throw Error("Writing through symbolic links is denied.");
+          realAncestor = await read(s.check, () => realpath(existingAncestor));
+          break;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+          const parent = path.dirname(existingAncestor);
+          if (parent === existingAncestor)
+            throw Error("Target path has no existing parent directory.");
+          missingSegments.unshift(path.basename(existingAncestor));
+          existingAncestor = parent;
+        }
+      }
+      const prospectiveTarget = path.join(realAncestor!, ...missingSegments);
+      const inAuthorizedRoot =
+        roots.some(
+          (root) =>
+            isInsideReal(root, prospectiveTarget) && prospectiveTarget !== root,
+        ) ||
+        (await isFolderAuthorized(
+          s,
+          path.dirname(normalized),
+          path.dirname(prospectiveTarget),
+          [],
+        ));
+      if (!inAuthorizedRoot)
+        throw Error("File path is outside authorized workspace folders.");
+      if (missingSegments.length === 0) {
+        const info = await read(s.check, () => lstat(prospectiveTarget));
+        if (info.isSymbolicLink() || !info.isFile())
+          throw Error("Target path is not a regular local file.");
+      } else {
+        await read(s.check, () =>
+          mkdir(path.dirname(prospectiveTarget), { recursive: true }),
+        );
+      }
+      const tempPath = `${prospectiveTarget}.${randomUUID()}.tmp`;
+      try {
+        await read(s.check, () => writeFile(tempPath, rawContent, "utf8"));
+        await read(s.check, () => rename(tempPath, prospectiveTarget));
+      } finally {
+        await rm(tempPath, { force: true }).catch(() => {});
+      }
+      return true;
+    },
+  );
   const setDraft = (focus: Focus | undefined) => {
-    if (draft?.folder === focus?.folder &&
-      sameEnvironment(draft?.environment, focus?.environment)) return;
-    draft = focus;
-    changed();
+    const entry = stateFor();
+    const clearedSession = focus !== undefined && entry.sessionId !== undefined;
+    if (focus !== undefined) {
+      entry.sessionId = undefined;
+      entry.sessionMode = undefined;
+    }
+    if (
+      !clearedSession &&
+      entry.draft?.folder === focus?.folder &&
+      sameEnvironment(entry.draft?.environment, focus?.environment)
+    )
+      return;
+    entry.draft = focus;
+    changed(entry);
   };
   on("Resources.setFocusedCwd", (folder: unknown) => {
     if (folder !== null && (typeof folder !== "string" || !path.isAbsolute(folder) || folder.length > 4096 || /[\0\r\n]/.test(folder)))
@@ -366,14 +721,14 @@ export function registerResources(host: NativeHost) {
     return result.map(file => {
       const paths = environment ? path.posix : path;
       const id = `file-${paths.join(folder, file.path)}`;
-      if (files.size >= 2000) files.clear();
-      files.set(id, paths.basename(file.path));
+      if (s.entry.files.size >= 2000) s.entry.files.clear();
+      s.entry.files.set(id, paths.basename(file.path));
       return { id, label: file.path, icon: file.kind === "folder" ? "directory" : "file", category: "Files",
         metadata: JSON.stringify({ path: file.path, isDirectory: file.kind === "folder" }) };
     });
   });
   on("Resources.handleMentionSelect", (id: string) => {
-    const known = files.get(id);
+    const known = stateFor().files.get(id);
     if (!known) throw Error("This file suggestion expired. Search again.");
     return { chipText: known };
   });
@@ -389,13 +744,33 @@ export function registerResources(host: NativeHost) {
     query: unknown,
     maxResults: number,
     options?: Pick<ProjectSearchOptions, "matchCase" | "wholeWord" | "regexp">,
+    explicitSessionId?: string,
   ) => {
     const q = text(query, 1000);
     if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > projectSearchMaxResults)
       throw Error("Invalid content search result limit.");
     const s = snapshot();
-    const focus = await focused(s);
-    if (!focus || focus.environment?.kind === "ssh") return { matches: [], patternRefused: false };
+    let focus: Focus | undefined;
+    if (explicitSessionId !== undefined) {
+      if (explicitSessionId.startsWith("local_") && ctx.localLoadConversation) {
+        const id = explicitSessionId.slice(6);
+        const c = await read(s.check, () => ctx.localLoadConversation!(id));
+        if (c && ownedFocusConversation(c, id) && c.environment?.kind !== "space") {
+          const folder = c.worktree?.state === "deleted" ? c.worktree.origin : c.cwd;
+          if (folder) {
+            focus = {
+              folder,
+              environment: c.environment?.kind === "local" ? undefined : c.environment,
+            };
+          }
+        }
+      }
+      if (!focus) focus = await focused(s);
+    } else {
+      focus = await focused(s);
+    }
+    if (!focus || focus.environment?.kind === "ssh")
+      return { matches: [], patternRefused: false };
     const { folder, environment } = focus;
     const target = environment ? { cwd: folder, environment } : await localTarget(s, folder);
     const result = await read(s.check, () => ctx.localCall!("searchProjectFiles", target, q, {
@@ -429,11 +804,40 @@ export function registerResources(host: NativeHost) {
     }).strict().parse(raw);
     return search(input.query, input.maxResults, input.options);
   });
-  return (id?: string | null) => {
+  on("Resources.searchContents", (raw: unknown) => {
+    const input = z.object({
+      query: z.string().max(1000),
+      sessionId: z.string().max(512).optional(),
+      maxResults: z.number().int().min(1).max(projectSearchMaxResults).default(200),
+      options: z.object({
+        matchCase: z.boolean().optional(),
+        wholeWord: z.boolean().optional(),
+        regexp: z.boolean().optional(),
+      }).strict().optional(),
+    }).strict().parse(raw);
+    return search(input.query, input.maxResults, input.options, input.sessionId);
+  });
+  const setFocusedSession = (
+    id?: string | null,
+    mode: "code" | "cowork" = "code",
+  ) => {
     scope.sync();
-    const next = typeof id === "string" && id.startsWith("local_") ? id.slice(6) : undefined;
-    if (sessionId === next) return;
-    sessionId = next;
-    changed();
+    const entry = stateFor();
+    const next =
+      typeof id === "string" && id.startsWith("local_")
+        ? id.slice(6)
+        : undefined;
+    const nextMode = next ? mode : undefined;
+    if (entry.sessionId === next && entry.sessionMode === nextMode) return;
+    entry.sessionId = next;
+    entry.sessionMode = nextMode;
+    changed(entry);
   };
+  host.on("LocalAgentModeSessions.setFocusedSession", (id?: unknown) => {
+    setFocusedSession(
+      typeof id === "string" || id === null ? id : undefined,
+      "cowork",
+    );
+  });
+  return (id?: string | null) => setFocusedSession(id, "code");
 }

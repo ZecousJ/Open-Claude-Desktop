@@ -31,9 +31,25 @@ export class ClaudexBootstrapSource implements BootstrapSource {
   rawSection(name: string): unknown {
     return this.raw?.[name];
   }
+  /** The full raw `data` object of the last answer, for startup cache persistence. */
+  rawData(): Record<string, unknown> | undefined {
+    return this.raw;
+  }
   /** The ETag of the last answer. */
   get tag() {
     return this.etag;
+  }
+  /** Hydrates from a previously verified on-disk cache without emitting a change event. */
+  hydrate(raw: Record<string, unknown>, etag?: string): boolean {
+    try {
+      const parsed = parseBootstrap(raw);
+      this.value = parsed;
+      this.raw = raw;
+      this.etag = etag;
+      return true;
+    } catch {
+      return false;
+    }
   }
   /**
    * Asks the service now and rejects when it cannot answer (unreachable,

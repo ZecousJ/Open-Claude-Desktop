@@ -8,6 +8,7 @@ import type {
 import type { ClientPolicy } from "../../shared/client-policy";
 import { updateRefusal } from "../../shared/client-policy-rules";
 import { effortForMode } from "../../shared/code-effort";
+import { codexModelSupportsSummaries } from "./codex-model-catalog";
 import {
   isContextLimitError,
   isLengthLimitError,
@@ -184,6 +185,9 @@ export class SideChats {
             input: [{ type: "text", text, text_elements: [] }],
             environments: [],
             model: c.model,
+            ...(!codexModelSupportsSummaries(c.model)
+              ? { summary: "none" as const }
+              : {}),
             effort:
               c.effort ??
               this.host

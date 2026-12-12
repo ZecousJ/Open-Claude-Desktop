@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import { shippedModule } from "./support/official-module.mjs";
 import {
   bootstrapOf,
   bootstrapRoute,
@@ -59,18 +60,18 @@ test("initial bootstrap and access refresh report the desktop host's supported f
       .status,
     "blocked_by_platform",
   );
-  assert.deepEqual(
-    initial.features,
-    defaults.features.map((row) =>
+  assert.deepEqual(initial.features.filter((row: any) => defaults.features.some(f => f.feature === row.feature) || row.feature === "claude_code_web"), [
+    ...defaults.features.map((row) =>
       ["work_across_apps", "dramatic_shrimp"].includes(row.feature)
         ? { ...row, status: "blocked_by_platform" }
         : row.feature === "web_search"
           ? { ...row, status: "blocked_by_org_admin" }
-        : row,
+          : row,
     ),
-  );
+    { feature: "claude_code_web", status: "blocked_by_platform" },
+  ]);
   assert.deepEqual(
-    currentUserAccessOf({ ...f.ctx, readOnly: true }).features.find(
+    currentUserAccessOf({ ...f.ctx, readOnly: true, officialCoworkHistory: true, officialCoworkFollowupAvailable: true }).features.find(
       (row: { feature: string }) => row.feature === "dramatic_shrimp",
     ),
     { feature: "dramatic_shrimp", status: "available" },
@@ -90,38 +91,22 @@ test("initial bootstrap and access refresh report the desktop host's supported f
   assert.equal(currentUserAccessOf(web).features.find((row: { feature: string }) => row.feature === "web_search")?.status, "available");
 });
 
-const consumer = path.resolve(
-  "build/official-ui/ui/assets/v1/shared-6-abVJ5RR0.js",
-);
-test(
-  "the original shared Office eligibility gate hides promotion instead of offering an upgrade",
-  { skip: !fs.existsSync(consumer) },
-  () => {
-    const source = fs.readFileSync(consumer, "utf8");
-    const blocked = source.match(/function An\(e\) \{[\s\S]*?\n\}/)?.[0];
-    const gate = source.match(/function Qx\(\) \{[\s\S]*?\n\}/)?.[0];
-    assert.ok(blocked);
-    assert.ok(gate);
-    const access = currentUserAccessOf({
-      root: path.resolve("build/official-ui"),
-    } as any);
-    const evaluate = (status: string) =>
-      vm.runInNewContext(`${blocked}\n${gate}\nQx()`, {
-        J9: () => [],
-        J1: () => true,
-        I1: (_cache: any, _index: number, value: any) => value,
-        Cb: (feature: string) => {
-          assert.equal(feature, "work_across_apps");
-          return { status };
-        },
-      });
-    assert.equal(evaluate("available"), true);
-    assert.equal(
-      evaluate(
-        access.features.find((row: any) => row.feature === "work_across_apps")
-          .status,
-      ),
-      false,
-    );
-  },
-);
+test("the shipped Office gate suppresses prompts and upgrades on an unsupported platform", () => {
+  const consumer = shippedModule("shared-32-E3MluA75.js");
+  const gate = consumer.declarations("gN", "fR");
+  const access = currentUserAccessOf({ root: path.resolve("build/official-ui") } as any);
+  const evaluate = (status: string) =>
+    vm.runInNewContext(`${gate}\nfR()`, {
+      J9: () => [],
+      N1: () => false,
+      J2: () => true,
+      I2: (_cache: unknown, _index: number, value: boolean) => value,
+      nc: (feature: string) => {
+        assert.equal(feature, "work_across_apps");
+        return { status };
+      },
+    });
+  assert.equal(evaluate("available"), true);
+  const office = access.features.find((row: { feature: string }) => row.feature === "work_across_apps");
+  assert.equal(evaluate(office.status), false);
+});

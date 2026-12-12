@@ -1,17 +1,16 @@
 import {
-  GG as SettingsSection,
-  cR as SettingsRow,
-} from "./shared-1-B16QIYNI.js";
-import { Ft as Dialog, tw as Button } from "./shared-frame-DH1u5uQk.js";
-import { Vb as formatSpendAmount } from "./shared-l-0-DNyx6Bbt.js";
-import { p as useIntl } from "./vendor-intl-D9Num-b5.js";
-import {
-  Do as useState,
-  Eo as useRef,
-  vo as useEffect,
-  qa as jsx,
-  Ja as jsxs,
-} from "./vendor-frame-iz8L1jC9.js";
+  Button,
+  Dialog,
+  SettingsRow,
+  SettingsSection,
+  jsx,
+  jsxs,
+  useEffect,
+  useIntl,
+  useRef,
+  useState,
+} from "./claudex-official-exports.js";
+import { formatSpendAmount } from "./claudex-official-usage-exports.js";
 
 const migrationPath = "/api/claudex/zecous-migration";
 const isAmount = (value) => Number.isFinite(value) && value >= 0;

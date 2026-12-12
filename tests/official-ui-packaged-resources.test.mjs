@@ -3,53 +3,72 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { verifyPackagedOfficialResources } from "../scripts/official-ui-packaged-resources.mjs";
+import {
+  resolveOfficial18Root,
+  stageOfficialUserContent,
+  verifyPackagedOfficialResources,
+} from "../scripts/official-ui-packaged-resources.mjs";
+import { deriveOfficialUiSessionTransferPreload } from "../scripts/official-ui-host-session-export.mjs";
 
-test("packaged native and preview resources reject altered or extra files", (t) => {
+test("native and preview assets are complete and match the 18.35363.2 sources", (t) => {
   const root = process.cwd();
-  const extracted = process.env.CLAUDEX_OFFICIAL_EXTRACTED ?? path.join(root, ".restore/archive-extracted");
-  const rows = JSON.parse(fs.readFileSync(path.join(extracted, "source-files.json"), "utf8"));
-  const original = new Map(rows.map((row) => [row.path, row]));
+  const source = resolveOfficial18Root();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "claudex-packaged-resources-"));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
-  const output = path.join(temp, "build/official-ui"), current = path.join(root, "build/official-ui");
-  fs.mkdirSync(output, { recursive: true });
-  fs.copyFileSync(path.join(current, "manifest.json"), path.join(output, "manifest.json"));
-  for (const directory of ["host", "data", "main-window", "quick-window"]) fs.cpSync(path.join(current, directory), path.join(output, directory), { recursive: true });
-  fs.mkdirSync(path.join(output, "ui"));
-  for (const entry of fs.readdirSync(path.join(current, "ui"), { withFileTypes: true })) {
-    if (entry.isFile()) fs.copyFileSync(path.join(current, "ui", entry.name), path.join(output, "ui", entry.name));
+  const officialUi = path.join(temp, "official-ui");
+  const userContent = path.join(temp, "official-usercontent");
+  for (const name of ["manifest.json", "host", "data", "main-window", "quick-window", "ui/index.html"]) {
+    fs.cpSync(path.join("build/official-ui", name), path.join(officialUi, name), { recursive: true });
   }
-  fs.cpSync(path.join(current, "ui/development"), path.join(output, "ui/development"), { recursive: true });
-  for (const name of ["assets", "i18n", "images"]) fs.mkdirSync(path.join(output, "ui", name));
-  fs.cpSync(path.join(root, "build/official-usercontent"), path.join(temp, "build/official-usercontent"), { recursive: true });
-  fs.mkdirSync(path.join(temp, "electron/official-ui"), { recursive: true });
-  fs.copyFileSync(path.join(root, "electron/official-ui/page-shim.cjs"), path.join(temp, "electron/official-ui/page-shim.cjs"));
-  fs.mkdirSync(path.join(temp, "electron/official-ui/assets"));
-  fs.copyFileSync(path.join(root, "electron/official-ui/assets/mcp_apps.html"), path.join(temp, "electron/official-ui/assets/mcp_apps.html"));
-  const verify = () => verifyPackagedOfficialResources(temp, original, { extracted });
+  const mainView = fs.readFileSync(path.join(source, "app/.vite/build/mainView.js"), "utf8");
+  fs.writeFileSync(path.join(officialUi, "host/official-preload.cjs"), deriveOfficialUiSessionTransferPreload(mainView));
+
+  const cache = path.join(temp, "capture");
+  fs.cpSync("build/official-usercontent", cache, { recursive: true });
+  fs.writeFileSync(path.join(cache, "_next/static/chunks/obsolete.js"), "old");
+  stageOfficialUserContent(cache, userContent);
+  assert.equal(fs.existsSync(path.join(userContent, "_next/static/chunks/obsolete.js")), false);
+  fs.copyFileSync("electron/official-ui/assets/mcp_apps.html", path.join(userContent, "mcp_apps.html"));
+
+  const verify = () => verifyPackagedOfficialResources(root, source, { officialUi, userContent });
   assert.doesNotThrow(verify);
-  for (const relative of [
-    "build/official-ui/data/bootstrap-defaults.json",
-    "build/official-ui/data/native-ipc-contract.json",
-    "build/official-ui/host/official-preload.cjs",
-    "build/official-ui/host/main-window-preload.cjs",
-    "build/official-ui/host/claudex-shim.cjs",
-    "build/official-ui/main-window/index.html",
-    "build/official-ui/main-window/view.html",
-    "build/official-ui/ui/app.js",
-    "build/official-ui/ui/development/native-host.js",
-    "build/official-usercontent/index.html",
-    "build/official-usercontent/mcp_apps.html",
+  const ipcFile = path.join(officialUi, "data/native-ipc-contract.json");
+  const ipc = fs.readFileSync(ipcFile);
+  const channels = JSON.parse(ipc);
+  channels.invokes[0].arguments += 1;
+  fs.writeFileSync(ipcFile, JSON.stringify(channels));
+  assert.throws(verify, /native-ipc-contract/);
+  fs.writeFileSync(ipcFile, ipc);
+
+  for (const [file, error] of [
+    ["official-ui/data/bootstrap-defaults.json", /bootstrap checksum mismatch/],
+    ["official-ui/host/official-preload.cjs", /official-preload.cjs/],
+    ["official-ui/host/main-window-preload.cjs", /main-window-preload.cjs/],
+    ["official-ui/host/claudex-shim.cjs", /native shim/],
+    ["official-ui/main-window/index.html", /main window resource/],
+    ["official-ui/main-window/view.html", /desktop startup document/],
+    ["official-ui/quick-window/quick-window.html", /Quick Entry resource/],
+    ["official-ui/ui/index.html", /desktop startup document/],
+    ["official-usercontent/index.html", /preview differs/],
+    ["official-usercontent/mcp_apps.html", /MCP App sandbox/],
   ]) {
-    const file = path.join(temp, relative), bytes = fs.readFileSync(file);
-    fs.appendFileSync(file, "synthetic-tamper");
-    assert.throws(verify, undefined, relative);
-    fs.writeFileSync(file, bytes);
+    const target = path.join(temp, file);
+    const bytes = fs.readFileSync(target);
+    const modified = Buffer.from(bytes);
+    modified[0] ^= 1;
+    fs.writeFileSync(target, modified);
+    assert.throws(verify, error, file);
+    fs.writeFileSync(target, bytes);
   }
-  const extra = path.join(temp, "build/official-usercontent/unexpected.js");
-  fs.writeFileSync(extra, "synthetic");
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(userContent, "manifest.json"), "utf8"));
+  const worker = manifest.assets.find(row => row.file.endsWith("/pdf.worker.min.mjs"));
+  assert.ok(worker);
+  fs.renameSync(path.join(userContent, worker.file), path.join(temp, "worker"));
   assert.throws(verify, /resource set mismatch/);
-  fs.unlinkSync(extra);
+  fs.renameSync(path.join(temp, "worker"), path.join(userContent, worker.file));
+  fs.writeFileSync(path.join(userContent, "unexpected.js"), "extra");
+  assert.throws(verify, /resource set mismatch/);
+  fs.unlinkSync(path.join(userContent, "unexpected.js"));
   assert.doesNotThrow(verify);
 });

@@ -1,25 +1,45 @@
 import { randomUUID } from "node:crypto";
+import type { FrameArtifactOutputKind } from "../../../shared/artifact-output";
 import {
   blankArtifactCreateInFlightCode,
   blankArtifactCreateUnconfirmedCode,
+  blankArtifactDefaultName,
 } from "../../../shared/blank-artifacts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-  isOwnedDesign,
+  isOwnedFrameArtifact,
   officialDesignArtifactTarget,
   officialDesignCreateBody,
   officialDesignCreateMaxBytes,
   officialDesignType,
+  officialFrameCreatableTypes,
+  officialFrameTypeForConversation,
+  type OfficialFrameTypeDescriptor,
 } from "../../../shared/official-design-artifacts";
 import { organizationUuid, reply, type AdapterContext } from "./context";
 import { readBoundedJson, RequestBodyError } from "./request-body";
+
+export interface FrameArtifactCreationInput {
+  requestId: string;
+  kind: FrameArtifactOutputKind;
+  typeSlug: string;
+  title: string;
+  retryInFlight?: true;
+}
+
+export interface DesignArtifactsRouteOptions {
+  /** Optional multi-kind creator for Design, Slides, and Whiteboard artifacts. */
+  createFrame?: (
+    input: FrameArtifactCreationInput,
+  ) => Promise<{ slug: string }>;
+}
 
 type DesignContext = Pick<
   AdapterContext,
   | "account"
   | "sessionIdentity"
   | "isCurrent"
-  | "designArtifacts"
+  | "frameArtifacts"
   | "listConversations"
   | "log"
 >;
@@ -29,6 +49,7 @@ export async function designArtifactsRoute(
   res: ServerResponse,
   url: URL,
   ctx: DesignContext,
+  options: DesignArtifactsRouteOptions = {},
 ): Promise<boolean> {
   const target = officialDesignArtifactTarget(
     req.method ?? "GET",
@@ -62,32 +83,52 @@ export async function designArtifactsRoute(
     ctx.sessionIdentity?.() === identity;
 
   try {
-    if (target.kind === "types")
+    const createFrame = options.createFrame ?? ctx.frameArtifacts?.create;
+    if (target.kind === "types") {
       return reply(res, {
-        types: ctx.designArtifacts ? [officialDesignType] : [],
+        types: !createFrame ? [] : officialFrameCreatableTypes.map(
+          (item: OfficialFrameTypeDescriptor) => ({
+            slug: item.slug,
+            title: item.title,
+            contract_version: item.contractVersion,
+            ...(item.beta ? { beta: true } : {}),
+            ...(item.opensFullPage ? { opens_full_page: true } : {}),
+          }),
+        ),
       });
+    }
     if (target.kind === "list") {
       const { limit, rel, type } = target.query;
+      if (rel === "shared" || type === "none")
+        return reply(res, { frames: [] });
+      const allowedSlugs = type ? new Set(type) : undefined;
       if (
-        rel === "shared" ||
-        type === "none" ||
-        (type && !type.includes(officialDesignType.slug))
+        allowedSlugs &&
+        !officialFrameCreatableTypes.some((item) => allowedSlugs.has(item.slug))
       )
         return reply(res, { frames: [] });
       const conversations = await ctx.listConversations();
       if (!current()) return retired();
       const frames = conversations
         .filter((conversation) =>
-          isOwnedDesign(conversation, owner, organization),
+          isOwnedFrameArtifact(conversation, owner, organization),
         )
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, limit)
         .map((conversation) => ({
+          conversation,
+          descriptor:
+            officialFrameTypeForConversation(conversation) ?? officialDesignType,
+        }))
+        .filter(
+          ({ descriptor }) => !allowedSlugs || allowedSlugs.has(descriptor.slug),
+        )
+        .sort((a, b) => b.conversation.updatedAt - a.conversation.updatedAt)
+        .slice(0, limit)
+        .map(({ conversation, descriptor }) => ({
           slug: conversation.blankArtifact.id,
           rel: "mine",
           title: conversation.title,
-          type_slug: officialDesignType.slug,
-          type_title: officialDesignType.title,
+          type_slug: descriptor.slug,
+          type_title: descriptor.title,
           created_at: new Date(
             conversation.blankArtifact.createdAt,
           ).toISOString(),
@@ -95,12 +136,12 @@ export async function designArtifactsRoute(
         }));
       return reply(res, { frames });
     }
-    const host = ctx.designArtifacts;
-    if (!host)
+    const frameType = target.type;
+    if (!createFrame)
       return fail(
         501,
         "feature_not_available",
-        "Design creation is unavailable on this host.",
+        `${frameType.title} creation is unavailable on this host.`,
       );
     if (
       !/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] ?? "")
@@ -120,9 +161,13 @@ export async function designArtifactsRoute(
         "invalid_request_error",
         "Invalid Design creation options.",
       );
-    const { slug } = await host.create({
-      requestId: target.query.idempotency_key ?? randomUUID(),
-      title: input.data.title ?? "Untitled",
+    const requestId = target.query.idempotency_key ?? randomUUID();
+    const title = input.data.title ?? blankArtifactDefaultName(frameType.kind);
+    const { slug } = await createFrame({
+      requestId,
+      kind: frameType.kind,
+      typeSlug: frameType.slug,
+      title,
       ...(target.query.idempotency_key && { retryInFlight: true }),
     });
     return current() ? reply(res, { slug }) : retired();

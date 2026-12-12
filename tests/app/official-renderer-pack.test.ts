@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { buildUiPack } from "../../scripts/release/ui-pack-lib";
-import { OfficialRendererPacks, rendererDocument, rewriteRendererReferences } from "../../electron/ui-pack/official-renderer";
+import { OfficialRendererPacks, officialRendererBridge, rendererDocument, rewriteRendererReferences } from "../../electron/ui-pack/official-renderer";
 
 test("renderer updates keep old assets, survive offline reopen and roll back to a ready version", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "renderer-pack-"));
@@ -20,7 +20,7 @@ test("renderer updates keep old assets, survive offline reopen and roll back to 
     fs.writeFileSync(path.join(source,"index.html"),'<html><head></head><body><script src="/app.js"></script></body></html>');
     fs.writeFileSync(path.join(source,"app.js"),script);
     fs.writeFileSync(path.join(source,"renderer.json"),JSON.stringify({kind:"official-renderer",version}));
-    return (await buildUiPack({dist:source,version,bridge:2,privateKey})).zip;
+    return (await buildUiPack({dist:source,version,bridge:officialRendererBridge,privateKey})).zip;
   };
   const manager = new OfficialRendererPacks(root,"0.0.51",bundled);
   assert.equal(manager.document().version,"bundled");
@@ -77,7 +77,7 @@ test("the authenticated local server switches complete documents and retains old
     fs.writeFileSync(path.join(source,"index.html"),'<head></head><body>new<script src="/app.js"></script></body>');
     fs.writeFileSync(path.join(source,"app.js"),'import "./assets/module.js"');
     fs.writeFileSync(path.join(source,"assets/module.js"),'const version='+n+'; const path="/i18n/zh.json"');
-    const {zip}=await buildUiPack({dist:source,version,bridge:2,privateKey});
+    const {zip}=await buildUiPack({dist:source,version,bridge:officialRendererBridge,privateKey});
     await manager.install(zip,version,publicKey);
     if(n===1){
       assert.match(await (await fetch(server.origin+"/epitaxy",{headers})).text(),/content="bundled"/);

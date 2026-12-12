@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import vm from 'node:vm';
+import ts from 'typescript';
 import { guardAdapterContext } from '../electron/official-ui/api/scoped-context';
 import { inAdapterScope, newAdapterScope } from '../electron/official-ui/api/scope';
 import { registerCollectionHandlers } from '../electron/ipc/collections';
@@ -202,21 +203,29 @@ test('batch delete acknowledgement excludes unmatched IDs after follow-on receip
   assert.equal((await f.run('GET','docs')).body.length,0);
 });
 
-test('actual original uP detail consumer reaches owned doc route with original response shape',async t=>{
+test('the 18.35363.2 document detail query reaches the owned document and preserves its contents',async t=>{
   const f=fixture(t);
   const added=await f.run('POST','docs',{file_name:'Consumer title',content:'Actual body'});
-  const source=fs.readFileSync('build/official-ui/ui/assets/v1/shared-0-BgsOqC85.js','utf8');
-  const start=source.indexOf('function uP(e) {'),end=source.indexOf('\nfunction tA(',start);
-  assert.ok(start>=0 && end>start);
-  let request:Promise<any>|undefined;
-  const consumer=vm.runInNewContext('('+source.slice(start,end)+')',{
-    J9:()=>[],J3:()=>false,J1:()=>false,
-    a4:()=>({activeOrganization:{uuid:organizationUuid('synthetic-owner')}}),
-    jg:(url:string)=>{const prefix=`/api/organizations/${organizationUuid('synthetic-owner')}/projects/p/`;assert.ok(url.startsWith(prefix));request=f.run('GET',url.slice(prefix.length));return {data:added.body};},wh:()=>{},
+  const file='build/official-ui/ui/assets/v1/c52b32660-BxE8rv47.js';
+  const source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  const hook=source.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='He');
+  assert.ok(hook);
+  const org=organizationUuid('synthetic-owner');
+  const consumer=vm.runInNewContext('('+hook.getText(source)+')',{
+    J9:()=>[],J3:()=>true,K3:(...args:unknown[])=>args.at(-1),N0:()=>false,N2:()=>false,
+    O:()=>({activeOrganization:{uuid:org}}),
+    Me:(project:object,docUuid:string)=>({...project,docUuid}),
+    x:(url:string,options:object)=>({url,...options}),Ve:()=>{},
   });
-  const result=consumer({projectUuid:'p',docUuid:added.body.uuid});
-  assert.deepEqual(result.data,added.body);
-  assert.deepEqual((await request!).body,added.body);
+  const result=consumer('p',added.body.uuid);
+  assert.equal(result.enabled,true);
+  assert.deepEqual(result.queryKey,{projectUuid:'p',orgUuid:org,docUuid:added.body.uuid});
+  const prefix=`/api/organizations/${org}/projects/p/`;
+  assert.ok(result.url.startsWith(prefix));
+  const detail=await f.run('GET',result.url.slice(prefix.length));
+  assert.equal(detail.status,200);
+  assert.deepEqual(detail.body,added.body);
+  assert.equal(consumer('p',added.body.uuid,false).enabled,false);
 });
 
 test('real readback follows exact UTF8 decoder single BOM behavior, preserving second BOM and CRLF',async t=>{

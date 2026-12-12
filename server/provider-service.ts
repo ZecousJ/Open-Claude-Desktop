@@ -1,4 +1,5 @@
 import { Gateway } from "../electron/engine/gateway";
+import { setStripUndeclaredModelEfforts } from "../electron/engine/gateway-effort";
 import { endpoint } from "../electron/engine/gateway-chat";
 import { UsageLedger, localDate } from "../electron/conversations/usage-ledger";
 import { ProviderVault } from "./provider-vault";
@@ -515,6 +516,7 @@ async function handle(command: Command) {
     reply(command.id, undefined, error);
   }
 }
+setStripUndeclaredModelEfforts(true);
 keepConnectionsOpen();
 
 process.on("message", (message: unknown) => {

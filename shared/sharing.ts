@@ -1,3 +1,4 @@
+import { z } from "zod";
 /**
  * Hosted sharing (R1): the Claudex service's wire format for shares and
  * snapshots (design R1 3.2–3.4), and how the desktop reads it. Answers are
@@ -103,6 +104,14 @@ export interface SnapshotArtifact {
   code_language?: string;
   content: string;
 }
+const snapshotAttachmentSchema = z.object({
+  name: z.string().min(1).max(snapshotLimits.title),
+  data: z.base64(),
+  mime: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]).optional(),
+});
+
+export type SnapshotAttachment = z.infer<typeof snapshotAttachmentSchema>;
+
 /** One message of a conversation snapshot: a prompt or a reply's text. */
 export interface SnapshotMessage {
   role: "user" | "assistant";
@@ -112,6 +121,7 @@ export interface SnapshotMessage {
   activity?: string[];
   /** Indexes into `artifacts`. */
   artifacts?: number[];
+  attachments?: SnapshotAttachment[];
 }
 /** The body of a share (schema 1, design 3.2). */
 export interface ShareSnapshot {
@@ -171,6 +181,7 @@ export function parseSharingStatus(value: unknown): SharingStatus | null {
     ...(httpsUrl(policy) ? { usagePolicyUrl: httpsUrl(policy) } : {}),
     maxSnapshotBytes: positive(data.max_snapshot_bytes, defaultSnapshotBytes),
     maxArtifactBytes: positive(data.max_artifact_bytes, defaultArtifactBytes),
+    ...(data.conversation_attachments === true ? { attachmentSnapshots: true } : {}),
     ...(!blocked && data.artifact_embeds === true ? { embeds: true } : {}),
     ...(blocked ? { blocked: true } : {}),
   };
@@ -440,8 +451,19 @@ export function parseSharedChat(value: unknown): SharedChatContent | undefined {
           .map((item: string) => item.slice(0, snapshotLimits.activityText))
           .slice(0, snapshotLimits.activity)
       : [];
-    return body || activity.length
-      ? [{ role, text: body, ...(activity.length ? { activity } : {}) }]
+    const attachments = Array.isArray(message.attachments)
+      ? message.attachments.flatMap((value: unknown) => {
+          const result = snapshotAttachmentSchema.safeParse(value);
+          return result.success ? [result.data] : [];
+        })
+      : [];
+    return body || activity.length || attachments.length
+      ? [{
+          role,
+          text: body,
+          ...(activity.length ? { activity } : {}),
+          ...(attachments.length ? { attachments } : {}),
+        }]
       : [];
   });
   return {

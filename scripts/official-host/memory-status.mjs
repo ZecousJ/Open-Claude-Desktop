@@ -1,8 +1,4 @@
-import {qa as jsx,Ja as jsxs} from './vendor-frame-iz8L1jC9.js';
-import {p as useIntl} from './vendor-intl-D9Num-b5.js';
-import {ce as useAccount} from './shared-l-p-m-w-2-BMCa56Vr.js';
-import {jg as useReadQuery} from './shared-l-p-m-w-1-O9prfPUL.js';
-import {k0 as memorySettingsKey} from './shared-l-p-m-w-0-C_nAiu5o.js';
+import {jsx,jsxs,useIntl,useAccount,useReadQuery,memorySettingsKey} from './claudex-official-exports.js';
 function useSettings(){
  const {activeOrganization}=useAccount(),org=activeOrganization?.uuid;
  return useReadQuery(`/api/organizations/${org??''}/memory/settings`,{queryKey:[memorySettingsKey,{orgUuid:org}],enabled:!!org,staleTime:43200000,gcTime:43200000,retry:false,refetchOnWindowFocus:false,refetchOnMount:false,meta:{noToast:true}});

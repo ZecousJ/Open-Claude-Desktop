@@ -42,6 +42,7 @@ export interface SharingStatus {
   usagePolicyUrl?: string;
   /** Largest conversation snapshot the service takes, in bytes. */
   maxSnapshotBytes: number;
+  attachmentSnapshots?: true;
   /** Largest artifact body the service takes, in bytes. */
   maxArtifactBytes: number;
   /**
@@ -117,6 +118,7 @@ export interface SharedChatContent extends SharedChat {
     /** Markdown. */
     text: string;
     activity?: string[];
+    attachments?: import("./sharing").SnapshotAttachment[];
   }[];
   /** The administrator takes reports, so the reader can Report it. */
   reportable?: boolean;

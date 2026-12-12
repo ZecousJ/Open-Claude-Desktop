@@ -67,3 +67,7 @@ mobile/ios/**/xcuserdata/
 mobile/ios/**/*.xcuserstate
 mobile/ios/*.ipa
 mobile/ios/*.xcarchive
+
+build/packaged-official/
+build/*.asar
+.runtime/

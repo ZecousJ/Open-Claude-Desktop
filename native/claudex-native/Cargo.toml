@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/claudex-core",
+    "crates/claudex-napi",
+    "crates/claudex-asset-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3

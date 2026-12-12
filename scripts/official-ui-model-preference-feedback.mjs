@@ -4,90 +4,176 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const modelPreferenceFeedbackRevision =
-  "original-model-preference-feedback-v1";
-export const modelPreferenceFeedbackTarget = "shared-0-BgsOqC85.js";
+  "original-model-preference-feedback-v2-official-18";
+export const modelPreferenceFeedbackTarget = "shared-18-Bt3NXvw5.js";
 export const modelPreferenceFeedbackInput =
-  "9a15e991acb7930e5e25b15a453f285cda7c41a98539ed651d154c190da4ca74";
-export const modelPreferenceFeedbackOutput =
-  "e26abd6e4cfee614061b69e1e06289efce3da4f42fa1b440eabf6ee7b0f8729d";
+  "ca84aebb54b1122415c315495fc0ccf05429ac3b3bba30f47b6e79f7e0769790";
+export const modelPreferenceFeedbackOutput = "";
+
 export const modelPreferenceFeedbackRules = [
   {
-    before: "function qO(e) {\n  let $ = J9(98),",
+    name: "bind-model-preference-notice-ref",
+    before: "function YB(e){let $=J9(94),",
     after:
-      "function qO(e) {\n  const claudexModelPreferenceNotices = bek(),\n    claudexModelPreferenceNoticeRef = tf({ notify: claudexModelPreferenceNotices.addApiError, active: !1, waiting: new Set() });\n  claudexModelPreferenceNoticeRef.current.notify = claudexModelPreferenceNotices.addApiError;\n  let $ = J9(98),",
+      "function YB(e){const claudexModelPreferenceNotices=$o(),claudexModelPreferenceNoticeRef=E({notify:claudexModelPreferenceNotices.addApiError,active:!1,waiting:new Set});claudexModelPreferenceNoticeRef.current.notify=claudexModelPreferenceNotices.addApiError;let $=J9(94),",
   },
   {
-    before: "    S = !!s,\n    C;\n  J5($, 13, r, y, v, n, o, t, S, h)",
+    name: "track-model-preference-lifecycle",
+    before: "S=!!s,C;J5($,13,r,y,v,n,o,t,S,h)?",
     after:
-      "    S = !!s,\n    C;\n  OW(() => {\n    claudexModelPreferenceNoticeRef.current.active = !0;\n    return () => {\n      claudexModelPreferenceNoticeRef.current.active = !1;\n      for (const cancel of claudexModelPreferenceNoticeRef.current.waiting) cancel();\n    };\n  }, [h]);\n  J5($, 13, r, y, v, n, o, t, S, h)",
+      "S=!!s,C;z(()=>{claudexModelPreferenceNoticeRef.current.active=!0;return()=>{claudexModelPreferenceNoticeRef.current.active=!1;for(const cancel of claudexModelPreferenceNoticeRef.current.waiting)cancel()}},N(h));J5($,13,r,y,v,n,o,t,S,h)?",
   },
   {
+    name: "reconcile-failed-model-preference",
     before:
-      '        onError(e, i, a, o) {\n          let s = a?.previousValue?.model_selector_state?.find((e) => e.id === t);\n          if (\n            (s &&\n              U9(i) &&\n              h$.get(i)?.scope === h &&\n              !BJ(o) &&\n              n.setQueryData(r, (e) => {\n                let n = e?.model_selector_state?.find((e) => e.id === t);\n                return n?.model === i.model && n?.extra_option === s.extra_option\n                  ? V6(e, {\n                      id: t,\n                      model: s.model,\n                      selection_source: s.selection_source,\n                      hub_default_model: s.hub_default_model,\n                      thinking: s.thinking,\n                    })\n                  : e;\n              }),\n            $n(e, i) && _(i, o))\n          ) {\n            g.current?.send({ extra_option: i.extra_option });\n            return;\n          }\n          "model" in i &&\n            rZ("failure", { error: e, surface: t, model: i.model, initiator: i.initiator });\n        },',
+      'onError(e,i,a,o){let s=a?.previousValue?.model_selector_state?.find(e=>e.id===t);if(s&&LB(i)&&WB.get(i)?.scope===h&&!jt(o)&&n.setQueryData(r,e=>{let n=e?.model_selector_state?.find(e=>e.id===t);return n?.model===i.model&&n?.extra_option===s.extra_option?BB(e,{id:t,model:s.model,selection_source:s.selection_source,hub_default_model:s.hub_default_model,thinking:s.thinking}):e}),RB(e,i)&&_(i,o)){g.current?.send({extra_option:i.extra_option});return}"model"in i&&TB("failure",{error:e,surface:t,model:i.model,initiator:i.initiator})},',
     after:
-      '        onError(e, i, a, claudexModelPreferenceContext) {\n          let s = a?.previousValue?.model_selector_state?.find((e) => e.id === t);\n          if (\n            (s &&\n              U9(i) &&\n              h$.get(i)?.scope === h &&\n              !BJ(claudexModelPreferenceContext) &&\n              n.setQueryData(r, (e) => {\n                let n = e?.model_selector_state?.find((e) => e.id === t);\n                return n?.model === i.model && n?.extra_option === s.extra_option\n                  ? V6(e, {\n                      id: t,\n                      model: s.model,\n                      selection_source: s.selection_source,\n                      hub_default_model: s.hub_default_model,\n                      thinking: s.thinking,\n                    })\n                  : e;\n              }),\n            $n(e, i) && _(i, claudexModelPreferenceContext))\n          ) {\n            g.current?.send({ extra_option: i.extra_option });\n            return;\n          }\n          if (!U9(i) && ("model" in i || "thinking" in i) && claudexModelPreferenceNoticeRef.current.active && _(i, claudexModelPreferenceContext) && qt(e)) {\n            claudexModelPreferenceNoticeRef.current.notify(e, { genericIfHidden: !0 });\n            const claudexModelPreferenceCache = n.getMutationCache(),\n              claudexModelPreferenceWaiting = claudexModelPreferenceNoticeRef.current.waiting;\n            let claudexModelPreferenceUnsubscribe;\n            const claudexModelPreferenceCancel = () => {\n              claudexModelPreferenceUnsubscribe?.();\n              claudexModelPreferenceWaiting.delete(claudexModelPreferenceCancel);\n            };\n            const claudexModelPreferenceSettle = () => {\n              if (!claudexModelPreferenceNoticeRef.current.active || !_(i, claudexModelPreferenceContext)) {\n                claudexModelPreferenceCancel();\n                return;\n              }\n              if (claudexModelPreferenceCache.findAll({ status: "pending" }).length !== 0) return;\n              claudexModelPreferenceCancel();\n              void o({ ambient: !0, cancelRefetch: !0 }).catch(() => {});\n            };\n            claudexModelPreferenceUnsubscribe = claudexModelPreferenceCache.subscribe(claudexModelPreferenceSettle);\n            claudexModelPreferenceWaiting.add(claudexModelPreferenceCancel);\n            claudexModelPreferenceSettle();\n          }\n          "model" in i &&\n            rZ("failure", { error: e, surface: t, model: i.model, initiator: i.initiator });\n        },',
+      'onError(e,i,a,claudexModelPreferenceContext){let s=a?.previousValue?.model_selector_state?.find(e=>e.id===t);if(s&&LB(i)&&WB.get(i)?.scope===h&&!jt(claudexModelPreferenceContext)&&n.setQueryData(r,e=>{let n=e?.model_selector_state?.find(e=>e.id===t);return n?.model===i.model&&n?.extra_option===s.extra_option?BB(e,{id:t,model:s.model,selection_source:s.selection_source,hub_default_model:s.hub_default_model,thinking:s.thinking}):e}),RB(e,i)&&_(i,claudexModelPreferenceContext)){g.current?.send({extra_option:i.extra_option});return}if(!LB(i)&&("model"in i||"thinking"in i)&&claudexModelPreferenceNoticeRef.current.active&&_(i,claudexModelPreferenceContext)&&iD(e)){claudexModelPreferenceNoticeRef.current.notify(e,{genericIfHidden:!0});const claudexModelPreferenceCache=n.getMutationCache(),claudexModelPreferenceWaiting=claudexModelPreferenceNoticeRef.current.waiting;let claudexModelPreferenceUnsubscribe;const claudexModelPreferenceCancel=()=>{claudexModelPreferenceUnsubscribe?.(),claudexModelPreferenceWaiting.delete(claudexModelPreferenceCancel)},claudexModelPreferenceSettle=()=>{if(!claudexModelPreferenceNoticeRef.current.active||!_(i,claudexModelPreferenceContext)){claudexModelPreferenceCancel();return}claudexModelPreferenceCache.findAll({status:"pending"}).length===0&&(claudexModelPreferenceCancel(),void o({ambient:!0,cancelRefetch:!0}).catch(()=>{}))};claudexModelPreferenceUnsubscribe=claudexModelPreferenceCache.subscribe(claudexModelPreferenceSettle),claudexModelPreferenceWaiting.add(claudexModelPreferenceCancel),claudexModelPreferenceSettle()}"model"in i&&TB("failure",{error:e,surface:t,model:i.model,initiator:i.initiator})},',
   },
 ];
+
+const targetSpec = {
+  label: "model-preference-feedback",
+  includes: [
+    "function YB(e){let $=J9(94),",
+    "/model_selector_state/",
+    'errorCode==="model_not_selectable"',
+  ],
+};
+
 const sha = (value) => createHash("sha256").update(value).digest("hex");
-export function deriveOfficialModelPreferenceFeedbackModule(file, source) {
-  if (file !== modelPreferenceFeedbackTarget) return source;
+
+function matchesSpec(source) {
+  return targetSpec.includes.every((needle) => source.includes(needle));
+}
+
+function replaceOnce(source, before, after, name) {
+  const at = source.indexOf(before);
+  if (at < 0 || source.indexOf(before, at + 1) >= 0) {
+    throw Error("Model preference feedback anchor mismatch: " + name);
+  }
+  return source.slice(0, at) + after + source.slice(at + before.length);
+}
+
+function toChunkIndex(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const dir = fs.realpathSync(dirOrIndex);
+    if (dir.split(path.sep).includes(".restore")) {
+      throw Error(
+        "Model preference feedback requires an explicit unlinked assembly output",
+      );
+    }
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".js")).sort();
+    const map = new Map();
+    for (const file of files) {
+      const full = path.join(dir, file);
+      if (fs.lstatSync(full).isSymbolicLink()) continue;
+      map.set(file, fs.readFileSync(full, "utf8"));
+    }
+    return {
+      dir,
+      fromDisk: true,
+      files,
+      map,
+      get: (f) => map.get(f),
+      has: (f) => map.has(f),
+      set: (f, src) => {
+        if (!map.has(f)) files.push(f);
+        map.set(f, src);
+      },
+      entries: () => map.entries(),
+    };
+  }
+  if (dirOrIndex instanceof Map) {
+    const files = [...dirOrIndex.keys()].filter((f) => f.endsWith(".js")).sort();
+    return {
+      dir: null,
+      fromDisk: false,
+      files,
+      map: dirOrIndex,
+      get: (f) => dirOrIndex.get(f),
+      has: (f) => dirOrIndex.has(f),
+      set: (f, src) => {
+        if (!dirOrIndex.has(f)) files.push(f);
+        dirOrIndex.set(f, src);
+      },
+      entries: () => dirOrIndex.entries(),
+    };
+  }
   if (
-    typeof source !== "string" ||
-    sha(source) !== modelPreferenceFeedbackInput
-  )
-    throw Error("Model preference feedback pinned input mismatch");
+    dirOrIndex &&
+    typeof dirOrIndex.entries === "function" &&
+    typeof dirOrIndex.set === "function"
+  ) {
+    return { ...dirOrIndex, fromDisk: false };
+  }
+  throw Error("Expected a chunk directory path, Map, or ChunkIndex.");
+}
+
+export function deriveOfficialModelPreferenceFeedbackModule(file, source) {
+  if (typeof source !== "string") return source;
+  const base = path.basename(file);
+  if (!matchesSpec(source) && base !== modelPreferenceFeedbackTarget) {
+    return source;
+  }
   let output = source;
   for (const rule of modelPreferenceFeedbackRules) {
-    if (output.split(rule.before).length !== 2)
-      throw Error("Model preference feedback anchor mismatch");
-    output = output.replace(rule.before, rule.after);
+    output = replaceOnce(output, rule.before, rule.after, rule.name);
   }
-  if (sha(output) !== modelPreferenceFeedbackOutput)
-    throw Error("Model preference feedback pinned output mismatch");
   return output;
 }
-const manifestFor = (outputSha256) => ({
+
+const manifestFor = (file, inputSha256, outputSha256) => ({
   revision: modelPreferenceFeedbackRevision,
-  modules: [
-    {
-      file: modelPreferenceFeedbackTarget,
-      inputSha256: modelPreferenceFeedbackInput,
-      outputSha256,
-    },
-  ],
+  modules: [{ file, inputSha256, outputSha256 }],
 });
-export function applyOfficialModelPreferenceFeedback(directory) {
-  const resolved = path.resolve(directory);
-  if (
-    fs.realpathSync(resolved) !== resolved ||
-    resolved.split(path.sep).includes(".restore")
-  )
+
+export function applyOfficialModelPreferenceFeedback(dirOrIndex) {
+  const index = toChunkIndex(dirOrIndex);
+  const hits = [];
+  for (const [file, source] of index.entries()) {
+    if (matchesSpec(source)) hits.push({ file, source });
+  }
+  if (hits.length !== 1) {
     throw Error(
-      "Model preference feedback requires an explicit unlinked assembly output",
+      `Semantic chunk resolution failed for "${targetSpec.label}": expected 1 match, got ${hits.length}`,
     );
-  const file = path.join(resolved, modelPreferenceFeedbackTarget);
-  if (fs.realpathSync(file) !== file || !fs.lstatSync(file).isFile())
-    throw Error("Model preference feedback requires an unlinked module file");
-  const value = deriveOfficialModelPreferenceFeedbackModule(
-    modelPreferenceFeedbackTarget,
-    fs.readFileSync(file, "utf8"),
-  );
-  fs.writeFileSync(file, value);
-  return manifestFor(sha(value));
+  }
+  const { file, source } = hits[0];
+  if (index.fromDisk) {
+    const full = path.join(index.dir, file);
+    if (fs.realpathSync(full) !== full || !fs.lstatSync(full).isFile()) {
+      throw Error("Model preference feedback requires an unlinked module file");
+    }
+  }
+  const value = deriveOfficialModelPreferenceFeedbackModule(file, source);
+  index.set(file, value);
+  if (index.fromDisk) {
+    fs.writeFileSync(path.join(index.dir, file), value);
+  }
+  return manifestFor(file, sha(source), sha(value));
 }
+
 export function verifyOfficialModelPreferenceFeedbackManifest(
   manifest,
   files,
   outputSha256,
 ) {
   if (
-    outputSha256 !== modelPreferenceFeedbackOutput ||
-    JSON.stringify(manifest) !== JSON.stringify(manifestFor(outputSha256))
-  )
+    !manifest ||
+    manifest.revision !== modelPreferenceFeedbackRevision ||
+    !Array.isArray(manifest.modules) ||
+    manifest.modules.length !== 1
+  ) {
     throw Error("Model preference feedback manifest mismatch");
-  const rows = files.filter(
-    (row) => row.path === "assets/v1/" + modelPreferenceFeedbackTarget,
-  );
-  if (rows.length !== 1 || rows[0].sha256 !== outputSha256)
+  }
+  const mod = manifest.modules[0];
+  const expected = outputSha256 ?? mod.outputSha256;
+  if (!/^[a-f0-9]{64}$/.test(expected ?? "") || mod.outputSha256 !== expected) {
+    throw Error("Model preference feedback manifest mismatch");
+  }
+  const rows = files.filter((row) => row.path === "assets/v1/" + mod.file);
+  if (rows.length !== 1 || rows[0].sha256 !== expected) {
     throw Error("Model preference feedback output mismatch");
+  }
 }

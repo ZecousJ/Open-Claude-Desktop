@@ -1,29 +1,27 @@
 import {
-  Do as useState,
-  Eo as useRef,
-  Ja as jsxs,
-  qa as jsx,
-  vo as useEffect,
-} from "./vendor-frame-iz8L1jC9.js";
-import { p as useIntl } from "./vendor-intl-D9Num-b5.js";
+  Button,
+  Density,
+  Icon,
+  Link,
+  Menu,
+  Switch,
+  TitleRow,
+  jsx,
+  jsxs,
+  useEffect,
+  useIntl,
+  useRef,
+  useState,
+} from "./claudex-official-exports.js";
 import {
-  BO as Icon,
-  E4 as Link,
-  NB as Switch,
-  Op as Menu,
-  si as Density,
-  tw as Button,
-} from "./shared-frame-DH1u5uQk.js";
-import { Ua as Markdown } from "./shared-12-Dk64PZOo.js";
-import { h8 as TitleRow } from "./shared-4-Kt-jV-IU.js";
-import {
-  claudexElicitationForm as ElicitationForm,
-  claudexElicitationLink as ElicitationLink,
-} from "./cc32965c2-BNok1Xiq.js";
-import { t as Composer } from "./c04e7453f-D61h2bUO.js";
-import { t as QrCode } from "./c6e0920aa-CcuoRi-J.js";
-import { n as PanelSection } from "./cc5a62f6f-YJSN8OYq.js";
-import { t as ListPage } from "./cd75b47e6-CviZ0ZTQ.js";
+  Composer,
+  ElicitationForm,
+  ElicitationLink,
+  ListPage,
+  Markdown,
+  PanelSection,
+  QrCode,
+} from "./claudex-official-dispatch-exports.js";
 
 const root = "/api/claudex/dispatch/";
 const routinePath = "/epitaxy/scheduled";
@@ -42,6 +40,55 @@ function topNotifications() {
   }
 }
 const localComputer = "This computer";
+const dispatchZh = {
+  "This computer": "此电脑",
+  Pending: "等待中",
+  Running: "运行中",
+  "Needs attention": "需要处理",
+  Failed: "失败",
+  "Ready for review": "待查看",
+  Done: "已完成",
+  Active: "进行中",
+  "Delivery status": "派发状态",
+  "Control from your phone": "通过手机远程控制",
+  "Folders for your phone": "开放给手机的文件夹",
+  "Add folder": "添加文件夹",
+  Remove: "移除",
+  "Device access": "设备访问权限",
+  Approve: "批准",
+  Reject: "拒绝",
+  "Choose an answer": "请选择一个回答",
+  Other: "其他",
+  Submit: "提交",
+  "Allow Claudex to connect?": "允许 Claudex 建立网络连接？",
+  "Allow Claudex to run this command?": "允许 Claudex 运行此命令？",
+  "Allow Claudex to edit files?": "允许 Claudex 编辑文件？",
+  "Allow Claudex to use additional permissions?": "允许 Claudex 使用额外权限？",
+  "Allow this connector action?": "允许执行此连接器操作？",
+  "Claudex is waiting for your input": "Claudex 正在等待你的输入",
+  "Access the internet": "访问互联网",
+  Deny: "拒绝",
+  "Allow once": "仅允许一次",
+  Desktop: "桌面设备",
+  "Task type": "任务类型",
+  "No folders available for Remote Control.": "暂无可用于远程控制的文件夹。",
+  "Dismiss delivery": "忽略此派发记录",
+  Stop: "停止",
+  "Couldn't refresh available computers.": "无法刷新可用电脑列表。",
+  "No computers connected": "未连接任何电脑",
+  "Turn on Remote Control in Claudex on your computer.": "请在电脑端 Claudex 中开启远程控制。",
+  "Set up Remote Control": "设置远程控制",
+  "Request device access": "申请设备访问权限",
+  "Notifications are blocked. Allow them in your browser or system settings, then try again.":
+    "通知已被拦截。请在浏览器或系统设置中允许通知后重试。",
+  "To turn this on, try again and allow notifications when your browser asks.":
+    "要开启此功能，请重试并在浏览器提示时允许通知。",
+  "Wait for the current request to finish.": "请等待当前请求完成。",
+};
+const tr = (intl, value) =>
+  (intl?.locale ?? "").toLowerCase().startsWith("zh")
+    ? (dispatchZh[value] ?? value)
+    : value;
 const modes = {
   chat: ["Chats", "Chat", "WTrOy3"],
   code: ["Code", "Code", "9SUDUx"],
@@ -192,7 +239,8 @@ function Notice({ children, error = false }) {
 
 function TaskTile({ task, state, selected, open, children }) {
   const intl = useIntl();
-  const [icon, tile, color, label] = taskStates[state];
+  const [icon, tile, color, rawLabel] = taskStates[state];
+  const label = tr(intl, rawLabel);
   const mode = modes[task.mode === "cowork" ? "chat" : task.mode];
   const title = task.title || task.id;
   return jsxs("div", {
@@ -308,6 +356,8 @@ function Setting({ icon, title, detail, children }) {
 }
 
 function Setup({ status, receiving, busy, mutate, close, text }) {
+  const intl = useIntl();
+  const t = (value) => tr(intl, value);
   const trust = receiving?.trust;
   const pairing =
     receiving?.enabled && status?.local?.id && status.phoneLink
@@ -329,7 +379,7 @@ function Setup({ status, receiving, busy, mutate, close, text }) {
             className: "text-center text-sm text-secondary",
             children: text(
               "59MmbP",
-              "From your phone, you can hand Claude tasks that use everything on your desktop.",
+              "From your phone, you can hand Claudex tasks that use everything on your desktop.",
             ),
           }),
         ],
@@ -337,9 +387,9 @@ function Setup({ status, receiving, busy, mutate, close, text }) {
       receiving &&
         jsx(Setting, {
           icon: "Laptop",
-          title: "Control from your phone",
+          title: t("Control from your phone"),
           children: jsx(Switch, {
-            "aria-label": "Control from your phone",
+            "aria-label": t("Control from your phone"),
             checked: receiving.enabled,
             disabled: busy,
             onCheckedChange: (enabled) => void mutate("receiving", { enabled }),
@@ -380,13 +430,13 @@ function Setup({ status, receiving, busy, mutate, close, text }) {
             }),
             jsx(Setting, {
               icon: "Folder",
-              title: "Folders for your phone",
+              title: t("Folders for your phone"),
               children: jsx(Button, {
                 variant: "secondary",
                 size: "sm",
                 disabled: busy,
                 onClick: () => void mutate("add-directory", {}),
-                children: "Add folder",
+                children: t("Add folder"),
               }),
             }),
             ...receiving.folders.map((folder) =>
@@ -401,7 +451,7 @@ function Setup({ status, receiving, busy, mutate, close, text }) {
                     size: "sm",
                     disabled: busy,
                     onClick: () => void mutate("remove-directory", { folder }),
-                    children: "Remove",
+                    children: t("Remove"),
                   }),
                 },
                 folder,
@@ -413,7 +463,7 @@ function Setup({ status, receiving, busy, mutate, close, text }) {
                 children: [
                   jsx("h3", {
                     className: "text-body-medium text-primary",
-                    children: "Device access",
+                    children: t("Device access"),
                   }),
                   ...trust.trusted.map((device) =>
                     jsx(
@@ -452,7 +502,7 @@ function Setup({ status, receiving, busy, mutate, close, text }) {
                                     action,
                                   }),
                                 children:
-                                  action === "approve" ? "Approve" : "Reject",
+                                  action === "approve" ? t("Approve") : t("Reject"),
                               },
                               action,
                             ),
@@ -493,6 +543,8 @@ function Message({ text, user }) {
 }
 
 function Questions({ questions, answer, disabled, approvalId }) {
+  const intl = useIntl();
+  const t = (value) => tr(intl, value);
   const [values, setValues] = useState({});
   const [otherIds, setOtherIds] = useState(new Set());
   return jsxs("form", {
@@ -540,7 +592,7 @@ function Questions({ questions, answer, disabled, approvalId }) {
                       jsx("option", {
                         value: "",
                         disabled: true,
-                        children: "Choose an answer",
+                        children: t("Choose an answer"),
                       }),
                       ...choices.map((option) =>
                         jsx(
@@ -550,7 +602,7 @@ function Questions({ questions, answer, disabled, approvalId }) {
                         ),
                       ),
                       q.isOther &&
-                        jsx("option", { value: "__other", children: "Other" }),
+                        jsx("option", { value: "__other", children: t("Other") }),
                     ],
                   })
                 : null,
@@ -575,13 +627,15 @@ function Questions({ questions, answer, disabled, approvalId }) {
         size: "sm",
         className: "self-end",
         disabled: disabled || questions.some(({ id }) => !values[id]?.trim()),
-        children: "Submit",
+        children: t("Submit"),
       }),
     ],
   });
 }
 
 function Approval({ approval, conversation, disabled, answer }) {
+  const intl = useIntl();
+  const t = (value) => tr(intl, value);
   const { method, params = {} } = approval;
   const elicitation = method === "mcpServer/elicitation/request";
   const tool =
@@ -640,14 +694,15 @@ function Approval({ approval, conversation, disabled, answer }) {
     {
       "item/commandExecution/requestApproval": params.networkApprovalContext
         ?.host
-        ? "Allow Claude to connect?"
-        : "Allow Claude to run this command?",
-      "item/fileChange/requestApproval": "Allow Claude to edit files?",
-      "item/permissions/requestApproval":
-        "Allow Claude to use additional permissions?",
+        ? t("Allow Claudex to connect?")
+        : t("Allow Claudex to run this command?"),
+      "item/fileChange/requestApproval": t("Allow Claudex to edit files?"),
+      "item/permissions/requestApproval": t(
+        "Allow Claudex to use additional permissions?",
+      ),
       "mcpServer/elicitation/request":
-        params._meta?.tool_title ?? "Allow this connector action?",
-    }[method] ?? "Claude is waiting for your input";
+        params._meta?.tool_title ?? t("Allow this connector action?"),
+    }[method] ?? t("Claudex is waiting for your input");
   return jsxs("div", {
     className:
       "flex flex-col gap-3 rounded-2xl border border-strong bg-surface-3 p-4",
@@ -665,7 +720,7 @@ function Approval({ approval, conversation, disabled, answer }) {
         jsx("ul", {
           className: "list-disc ps-4 text-sm text-secondary",
           children: [
-            ...(capability.network?.enabled ? ["Access the internet"] : []),
+            ...(capability.network?.enabled ? [t("Access the internet")] : []),
             ...(capability.fileSystem?.read ?? []).map(
               (path) => `Read: ${path}`,
             ),
@@ -696,14 +751,14 @@ function Approval({ approval, conversation, disabled, answer }) {
                 size: "sm",
                 disabled,
                 onClick: () => void answer({ choice: "deny" }),
-                children: "Deny",
+                children: t("Deny"),
               }),
               jsx(Button, {
                 variant: "primary",
                 size: "sm",
                 disabled,
                 onClick: () => void answer({ choice: "once" }),
-                children: "Allow once",
+                children: t("Allow once"),
               }),
             ],
           }),
@@ -770,6 +825,7 @@ function Transcript({ detail, target, online, busy, mutate }) {
 
 function Dispatch({ accountId, native }) {
   const intl = useIntl();
+  const t = (value) => tr(intl, value);
   const text = (id, defaultMessage) =>
     intl.formatMessage({ id, defaultMessage });
   const [requested] = useState(
@@ -939,8 +995,12 @@ function Dispatch({ accountId, native }) {
           "action",
           Error(
             result === "denied"
-              ? "Notifications are blocked. Allow them in your browser or system settings, then try again."
-              : "To turn this on, try again and allow notifications when your browser asks.",
+              ? t(
+                  "Notifications are blocked. Allow them in your browser or system settings, then try again.",
+                )
+              : t(
+                  "To turn this on, try again and allow notifications when your browser asks.",
+                ),
           ),
         );
     } catch (error) {
@@ -951,7 +1011,7 @@ function Dispatch({ accountId, native }) {
   async function mutate(action, input, rethrow = false) {
     const signal = controller.current?.signal;
     if (!signal || signal.aborted || write.current) {
-      if (rethrow) throw Error("Wait for the current request to finish.");
+      if (rethrow) throw Error(t("Wait for the current request to finish."));
       return;
     }
     const operation = request(signal, action, input);
@@ -985,7 +1045,7 @@ function Dispatch({ accountId, native }) {
 
   const options =
     local && receiving?.enabled && !devices.some(({ id }) => id === local.id)
-      ? [{ id: local.id, name: localComputer }, ...devices]
+      ? [{ id: local.id, name: t(localComputer) }, ...devices]
       : devices;
   const header = jsx("div", {
     className: "flex min-w-0 flex-wrap items-center justify-end gap-1",
@@ -996,12 +1056,12 @@ function Dispatch({ accountId, native }) {
         options.length > 0 &&
           jsx(Picker, {
             icon: "Laptop",
-            label: "Desktop",
-            value: device?.name,
+            label: t("Desktop"),
+            value: device?.id === local?.id ? t(localComputer) : device?.name,
             disabled: busy,
             items: options.map(({ id, name }) => ({
               id,
-              label: id === local?.id ? localComputer : name,
+              label: id === local?.id ? t(localComputer) : name,
               hint: (
                 id === local?.id
                   ? local.online
@@ -1057,7 +1117,7 @@ function Dispatch({ accountId, native }) {
             children: [
               jsx(Picker, {
                 icon: modes[mode][0],
-                label: "Task type",
+                label: t("Task type"),
                 disabled: busy,
                 value: text(modes[mode][2], modes[mode][1]),
                 items: Object.entries(modes).map(
@@ -1088,7 +1148,7 @@ function Dispatch({ accountId, native }) {
                     className: "px-2 text-footnote text-secondary",
                     children:
                       folders?.deviceId === deviceId
-                        ? "No folders available for Remote Control."
+                        ? t("No folders available for Remote Control.")
                         : null,
                   }),
             ],
@@ -1096,7 +1156,7 @@ function Dispatch({ accountId, native }) {
         jsx(Composer, {
           key: `${deviceId}:${target?.conversationId ?? "new"}`,
           draftKey: `claudex-dispatch:${accountId}:${deviceId}:${target?.conversationId ?? "new"}`,
-          placeholder: text("XfP/Hb", "Ask Claude anything"),
+          placeholder: text("XfP/Hb", "Ask Claudex anything"),
           disabled:
             busy ||
             !!errors.status ||
@@ -1183,7 +1243,7 @@ function Dispatch({ accountId, native }) {
                 size: "xs",
                 iconOnly: true,
                 icon: "X",
-                "aria-label": "Dismiss delivery",
+                "aria-label": t("Dismiss delivery"),
                 disabled: busy,
                 onClick: () => void mutate("remove", { id }),
               }),
@@ -1219,16 +1279,16 @@ function Dispatch({ accountId, native }) {
                   selectTask(null);
                 } else composerRef.current?.querySelector("textarea")?.focus();
               },
-              children: "New task",
+              children: text("ziKnRO", "New task"),
             }),
           jsx(TaskGroup, {
-            title: "Pending",
+            title: t("Pending"),
             children: deliveries
               .filter((item) => item.state === "pending")
               .map(deliveryRow),
           }),
           jsx(TaskGroup, {
-            title: "Delivery status",
+            title: t("Delivery status"),
             children: deliveries
               .filter(
                 (item) => item.state === "failed" || item.state === "unknown",
@@ -1239,7 +1299,7 @@ function Dispatch({ accountId, native }) {
             jsx(
               TaskGroup,
               {
-                title,
+                title: t(title),
                 children: [
                   ...entries.map(openRow),
                   ...(title === "Done"
@@ -1350,7 +1410,7 @@ function Dispatch({ accountId, native }) {
                                       ...target,
                                       expected,
                                     }),
-                                  children: "Stop",
+                                  children: t("Stop"),
                                 }),
                             ],
                           }),
@@ -1385,7 +1445,7 @@ function Dispatch({ accountId, native }) {
                         status?.machinesFailed &&
                           jsx(Notice, {
                             error: true,
-                            children: "Couldn't refresh available computers.",
+                            children: t("Couldn't refresh available computers."),
                           }),
                         status &&
                           !ready &&
@@ -1398,22 +1458,22 @@ function Dispatch({ accountId, native }) {
                                 className: "font-heading text-primary",
                                 children: native
                                   ? text("L88xAU", "Dispatch from anywhere")
-                                  : "No computers connected",
+                                  : t("No computers connected"),
                               }),
                               jsx("p", {
                                 className: "text-sm text-secondary",
                                 children: native
                                   ? text(
                                       "59MmbP",
-                                      "From your phone, you can hand Claude tasks that use everything on your desktop.",
+                                      "From your phone, you can hand Claudex tasks that use everything on your desktop.",
                                     )
-                                  : "Turn on Remote Control in Claudex on your computer.",
+                                  : t("Turn on Remote Control in Claudex on your computer."),
                               }),
                               native &&
                                 jsx(Button, {
                                   variant: "primary",
                                   size: "sm",
-                                  children: "Set up Remote Control",
+                                  children: t("Set up Remote Control"),
                                   onClick: () => setShowSetup(true),
                                 }),
                             ],
@@ -1429,7 +1489,7 @@ function Dispatch({ accountId, native }) {
                             className: "self-start",
                             disabled: busy,
                             onClick: () => void mutate("trust", { deviceId }),
-                            children: "Request device access",
+                            children: t("Request device access"),
                           }),
                         currentDetail &&
                           jsx("div", {

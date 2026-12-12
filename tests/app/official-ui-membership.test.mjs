@@ -17,15 +17,26 @@ test("vendor-only panels do not mount for the bound Claudex account", () => {
   assert.equal(panel({ name: "membership" }), "membership");
 });
 
-test("the project list respects explicit creation policy and never assigns a vendor quota to a Claudex account", () => {
+test("the project list respects explicit creation policy and suppresses project plan upsell modal for Claudex accounts", () => {
   const rule = membershipRules.find(r => r.name === "host-project-count-without-plan-fallback");
-  const body = rule.after.slice(rule.after.indexOf("  const host"));
+  const body = rule.after.replace(/\}$/, "");
   const refuses = vm.runInNewContext(`(o, r, __claudexHostOffersDisabled) => { ${body} }`);
   for (const count of [0, 4, 5, 6, 50]) {
-    assert.equal(refuses({ count }, 5, () => true), false);
-    assert.equal(refuses({ count }, 5, () => false), count >= 5);
-    assert.equal(refuses({ count, create_limit: { can_create: true } }, 5, () => true), false);
-    assert.equal(refuses({ count, create_limit: { can_create: false } }, 5, () => true), true);
+    assert.equal(refuses({ count }, false, () => true), false);
+    assert.equal(refuses({ count }, false, () => false), false);
+    assert.equal(refuses({ count, create_limit: { can_create: true } }, false, () => true), false);
+    assert.equal(refuses({ count, create_limit: { can_create: false } }, false, () => true), true);
+    assert.equal(refuses({ count, create_limit: { can_create: false } }, true, () => true), false);
+  }
+
+  const dialogRule = membershipRules.find(r => r.name === "host-project-plan-dialog");
+  for (const host of [false, true]) {
+    const render = vm.runInNewContext(
+      `${dialogRule.after}\nXm`,
+      { __claudexHostOffersDisabled: () => host, v: (c, p) => ({ c, p }), Zm: "ProjectUpsellModal" },
+    );
+    assert.equal(render({ isOpen: true, onClose: () => {} })?.c ?? null, host ? null : "ProjectUpsellModal");
+    assert.equal(render({ isOpen: false, onClose: () => {} }), null);
   }
 });
 

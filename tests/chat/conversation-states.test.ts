@@ -245,7 +245,14 @@ test("engine events record reconnects, the output limit and restarts", () => {
       error: { message: "Reconnecting... 2/5" },
     });
     assert.equal(c.turns[0].streamRetry?.attempt, 1);
+    const partial: string[] = [];
+    engine.emit = (event: import("../../shared/types").AppEvent) => {
+      if (event.type !== "conversation") return;
+      const message = event.conversation.turns[0].items.find(item => item.id === "m");
+      if (message?.text) partial.push(message.text);
+    };
     send("item/agentMessage/delta", { itemId: "m", delta: "Hi" });
+    assert.deepEqual(partial, ["Hi"]);
     assert.equal(c.turns[0].reconnecting, undefined);
     assert.equal(c.turns[0].streamRetry, undefined);
     send("error", { willRetry: true, error: { message: "Reconnecting... 2/5" } });

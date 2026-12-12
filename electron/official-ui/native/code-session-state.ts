@@ -93,7 +93,7 @@ const entry = (v: unknown): v is QueuedCodeMessage =>
     (object(v.steeringGates) &&
       Object.values(v.steeringGates).every((v) => typeof v === "boolean")));
 
-export function codeSessionState(ctx: AdapterContext) {
+export function codeSessionState(ctx: Pick<AdapterContext, "account" | "stateDirectory">) {
   const file = () => {
     const root = ctx.stateDirectory?.(),
       owner = ctx.account?.()?.id;

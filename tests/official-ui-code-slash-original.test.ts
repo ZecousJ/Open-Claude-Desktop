@@ -4,26 +4,35 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
-import { brandedModule } from "../scripts/official-web-assets.mjs";
-import { deriveOfficialUiHostCapabilityModule } from "../scripts/official-ui-host-capabilities.mjs";
 
-const root = process.env.CLAUDEX_ORIGINAL_CODE_ASSETS;
-assert.ok(root, "Set CLAUDEX_ORIGINAL_CODE_ASSETS to the pinned source directory");
-const name = "cc183b3ab-Dq3NZ8k1.js";
-const raw = fs.readFileSync(path.join(root, "cloud/assets/v1", name), "utf8");
-const parsed = ts.createSourceFile(name, deriveOfficialUiHostCapabilityModule(name, brandedModule(raw)), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-
-function originalFunction(name: string) {
-  const node = parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
-  assert.ok(node, `Pinned original function ${name}`);
-  return node.getText(parsed);
+const assets = path.resolve("build/official-ui/ui/assets/v1");
+function source(name: string) {
+  return ts.createSourceFile(name, fs.readFileSync(path.join(assets, name), "utf8"), ts.ScriptTarget.Latest, true);
+}
+function declarations(file: ts.SourceFile, names: string[]) {
+  return file.statements.flatMap(node => {
+    if (ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text))
+      return [node.getText(file)];
+    if (ts.isVariableStatement(node))
+      return node.declarationList.declarations.filter(d => names.includes(d.name.getText(file)))
+        .map(d => "const " + d.getText(file) + ";");
+    return [];
+  }).join("\n");
 }
 
 test("the original menu requests the active folder for a draft and the session id for an existing session", async () => {
   const scopes: unknown[] = [];
   const command = { name: "lint", kind: "skill", description: "Lint", argumentHint: "[path]" };
-  const query = vm.runInNewContext(`${originalFunction("Pe")}\n${originalFunction("K")}\nK`, {
-    a: { getSupportedCommands(scope: { cwd?: string; sessionId?: string }) {
+  const menu = source("cc183b3ab-B8NjHe_7.js");
+  const cache = source("vendor-query-PL9KtGLc.js");
+  const query = vm.runInNewContext([
+    declarations(cache, ["B", "ie", "H", "ae", "re"]),
+    "const m=B;",
+    declarations(menu, ["W", "U", "G", "q"]),
+    "q",
+  ].join("\n"), {
+    l: (value: unknown) => value,
+    i: { getSupportedCommands(scope: { cwd?: string; sessionId?: string }) {
       scopes.push({ ...scope });
       if (scope.cwd === "/unavailable") throw Error("The skill catalog is offline.");
       return scope.cwd || scope.sessionId ? [command] : [];
@@ -42,13 +51,11 @@ test("the original menu requests the active folder for a draft and the session i
 });
 
 test("the original Code registry supplies saved-only commands and aliases independently of the local skill list", () => {
-  const declaration = parsed.statements.flatMap((node) => ts.isVariableStatement(node) ? [...node.declarationList.declarations] : [])
-    .find((node) => node.name.getText(parsed) === "E");
-  assert.ok(declaration?.initializer);
-  const code = ["S", "C", "w", "T"].map(originalFunction).join("\n");
-  const registry = vm.runInNewContext(`${code}\n${declaration.initializer.getText(parsed)}`, {
-    x: {}, ne: {}, te: {}, v: "send-to-project", y: "", oe: "",
-  }) as { name: string; aliases?: string[]; argumentHint?: string; gate: (capabilities: object) => boolean }[];
+  const file = source("cabc2328b-0sggmqn_.js");
+  const registry = vm.runInNewContext(
+    declarations(file, ["i", "a", "o", "s", "c", "l", "u", "d", "f"]) + "\nf",
+    { n: (descriptors: unknown) => descriptors },
+  ) as { name: string; aliases?: string[]; argumentHint?: string; gate: (capabilities: object) => boolean }[];
   const draft = { hostInterceptSurface: true, isLocalSession: false, hasSession: false, ipc: {} };
   const saved = { ...draft, hasSession: true, isLocalSession: true, canForkSession: true, subtaskCommand: false, ipc: { applyFlagSettings: true } };
   const find = (name: string) => {
@@ -63,5 +70,7 @@ test("the original Code registry supplies saved-only commands and aliases indepe
     assert.equal(find(name).gate(draft), false);
     assert.equal(find(name).gate(saved), true);
   }
+  assert.equal(find("tasks").gate({ ...saved, sidePanes: true }), true);
+  assert.equal(find("tasks").gate({ ...draft, sidePanes: true }), false);
   assert.equal(find("subtask").gate(saved), false);
 });

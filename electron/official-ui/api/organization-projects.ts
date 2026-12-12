@@ -9,7 +9,7 @@ import { empty, organizationUuid, reply, type AdapterContext } from "./context";
 import { readBoundedJson, RequestBodyError } from "./request-body";
 import { attachmentResponseHeaders, mediaTypeOf } from "./files";
 import { knowledgeFileFormat, knowledgeTextName } from "../../projects/project-knowledge";
-import { multipartKnowledgeFile } from "./projects";
+import { multipartKnowledgeFile, projectKnowledgeStats } from "./projects";
 import { officialUiProjectTextRequestMaxBytes } from "../../../shared/official-ui-web";
 import { convertOfficeDocument, OfficeRuntimeUnavailable } from "../../workspace/office-conversion";
 
@@ -203,8 +203,7 @@ async function organizationKnowledgeRoute(
   const docs = inventory.files.filter(isDocument);
   if (target.action === "stats") {
     const bytes = inventory.files.reduce((total, row) => total + row.size, 0);
-    return reply(res, { use_project_knowledge_search: false, knowledge_size: bytes,
-      max_knowledge_size: inventory.limitBytes, percentage_used: Math.round(100 * bytes / inventory.limitBytes) });
+    return reply(res, projectKnowledgeStats(bytes, inventory.limitBytes));
   }
   if (target.action === "files") return reply(res, inventory.files.filter(row => !isDocument(row)).map(fileRow));
   if (target.action === "docs") {

@@ -235,6 +235,28 @@ export class ProviderCredentials {
     }
     });
   }
+  /** Runs multiple read-only Sub2API gateway reads concurrently inside a single provider child. */
+  async remoteBatch(
+    requests: ReadonlyArray<{ provider: Provider; route: "models" | "usage"; apiKey?: string }>,
+    current?: AccountOperationCurrent,
+  ) {
+    if (!requests.length) return [];
+    return this.operation(current, async (check, uncertain) => {
+      check();
+      const service = this.client(requests[0].provider);
+      try {
+        return await Promise.allSettled(
+          requests.map(({ provider, route, apiKey = "" }) =>
+            route === "models"
+              ? service.remoteModels(provider, apiKey)
+              : service.remoteKeyUsage(provider, apiKey),
+          ),
+        );
+      } finally {
+        await this.close(service, uncertain);
+      }
+    });
+  }
   clear() {
     this.generation++;
     this.masterKey = "";

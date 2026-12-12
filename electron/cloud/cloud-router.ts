@@ -100,6 +100,11 @@ export class CloudRouter {
   /** reset retires the old account; only the latest snapshot may update it. */
   snapshotGeneration = 0;
   snapshotRead = 0;
+  startupSnapshot?: {
+    client: CloudCalls;
+    pending: ReturnType<CloudCalls["snapshot"]>;
+    refresh: boolean;
+  };
   /** The cloud's last snapshot. */
   last?: Snapshot;
   /** The next window read consumes the cache after a late response. */
@@ -150,6 +155,7 @@ export class CloudRouter {
     this.localTasks.clear();
     this.projects.clear();
     this.last = undefined;
+    this.startupSnapshot = undefined;
     this.snapshotRefreshPending = false;
     this.timers.clear(this.retryTimer);
     this.retryTimer = undefined;

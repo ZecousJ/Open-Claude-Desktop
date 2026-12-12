@@ -6,6 +6,7 @@ import { codeEffortInput, codeModelChoice } from "../../electron/ipc/code-model-
 import { cloudCodeSessionKey, isOwnedCloudCoworkSession } from "../../electron/official-ui/api/cloud-code-history";
 import { organizationUuid } from "../../electron/official-ui/api/context";
 import { preference } from "../../shared/settings-extras";
+import { parseSkillReferences, skillReferencesSchema } from "../../shared/skill-references";
 import { HIWONDER_KNOWLEDGE_SERVER, HUANER_TECH } from "../../shared/knowledge-api";
 import { isEditablePrivateChatProject } from "../../shared/project-access";
 import type { ModelCatalog } from "../../shared/model-catalog-api";
@@ -20,19 +21,33 @@ import type { WebAppContext } from "./web-app-context";
 const creation = z.strictObject({
   message: z.string().max(200_000),
   message_uuid: z.string().uuid(),
-  surface: z.literal("hub"),
-  model: z.string().min(1).max(200),
+  surface: z.string().min(1).max(128).optional(),
+  model: z.string().min(1).max(200).optional(),
   memory_mode: z.enum(["enabled", "disabled"]).optional(),
   effort_level: codeEffortInput.optional(),
   extended_thinking_enabled: z.boolean().optional(),
   title: z.string().max(200).optional(),
   project_uuid: z.string().uuid().optional(),
-  no_target_device: z.literal(true).optional(),
-  builtin_servers: z.strictObject({ [HIWONDER_KNOWLEDGE_SERVER]: z.boolean().optional() }).optional(),
+  no_target_device: z.boolean().optional(),
+  builtin_servers: z.record(z.string().min(1).max(128), z.boolean().optional()).optional(),
   target_device_id: z.string().uuid().optional(),
   permission_mode: z.enum(["default", "auto", "bypassPermissions"]).optional(),
+  opening_permission_mode: z.enum(["default", "auto", "bypassPermissions"]).optional(),
+  started_from: z.string().max(128).optional(),
+  started_as_artifact_type_id: z.string().max(128).optional(),
+  has_space: z.boolean().optional(),
+  session_type: z.string().max(64).optional(),
+  origin_artifact_id: z.string().max(128).optional(),
   timezone: z.string().regex(/^[A-Za-z0-9_+\-/]{1,128}$/).optional(),
   system_reminders: z.array(z.string().max(4096)).max(1).optional(),
+  skill_references: skillReferencesSchema.optional(),
+  sdkMcpServers: z.unknown().optional(),
+  sdkMcpServerManifests: z.unknown().optional(),
+  seeded_summon: z.union([z.boolean(), z.string().max(256), z.record(z.string(), z.unknown())]).nullable().optional(),
+  seeded_kind: z.string().max(128).nullable().optional(),
+  program_use_case_id: z.string().max(128).nullable().optional(),
+  onboarding_variant: z.string().max(128).nullable().optional(),
+  content_capture: z.union([z.boolean(), z.string().max(128), z.record(z.string(), z.unknown())]).nullable().optional(),
   file_attachments: coworkFileAttachments,
   images: z.array(coworkImageInput).max(12).optional(),
 });
@@ -80,14 +95,25 @@ export async function createOfficialCoworkSession(
     return json(400, { error: "Knowledge is unavailable for sessions bound to a computer." });
   if (input.target_device_id && memoryDisabled)
     return json(400, { error: "This Cowork memory choice is unavailable on a selected computer." });
+  let skillReferences: ReturnType<typeof parseSkillReferences> = [];
+  if (input.skill_references?.length) {
+    try {
+      skillReferences = parseSkillReferences(input.message, input.skill_references);
+    } catch {
+      return json(400, { error: "A selected skill no longer matches the message. Select it again." });
+    }
+    if (input.target_device_id)
+      return json(400, { error: "Selected skills are unavailable on this computer." });
+  }
   const provider = store.settings.providers.find((item) => item.id === store.settings.activeProviderId);
-  if (!provider || !(provider.model === input.model || provider.models?.includes(input.model) ||
-      provider.routes?.some((route) => route.models.includes(input.model))))
+  const model = input.model ?? provider?.model;
+  if (!provider || !model || !(provider.model === model || provider.models?.includes(model) ||
+      provider.routes?.some((route) => route.models.includes(model))))
     return json(400, { error: "The requested Cowork model is unavailable." });
   try {
     const catalog = await dispatcher.run({ ...frame, method: "modelCatalog", args: [] }, { context: ctx, identity }) as ModelCatalog | null;
     if (!current()) return json(409, { error: "The account activation changed." });
-    const matches = catalog?.items.filter((item) => item.id === input.model) ?? [];
+    const matches = catalog?.items.filter((item) => item.id === model) ?? [];
     if (matches.length !== 1) throw Error();
     if (input.effort_level) codeModelChoice(matches[0]!, undefined, store.settings.codeEffort, { kind: "effort", value: input.effort_level });
   } catch {
@@ -138,7 +164,7 @@ export async function createOfficialCoworkSession(
       const bound = await ctx.chatDeviceController.send({
         version: 1, accountScope: String(ctx.userId), organizationId: null,
         requestId: input.message_uuid.toLowerCase(), deviceId, conversationId, mode: "cowork",
-        providerId: provider.id, model: input.model, text: input.message,
+        providerId: provider.id, model, text: input.message,
         taskPermission: devicePermission,
         attachments: attachments.map(({ id }) => ({ id })),
         options: {
@@ -150,8 +176,9 @@ export async function createOfficialCoworkSession(
       if (bound.chatDeviceBinding?.deviceId !== deviceId)
         throw Error("The selected computer did not confirm the Cowork binding.");
     } else await dispatcher.run({ ...frame, method: "send", args: encodeWireValue([{
-      newConversationId: conversationId, mode: "cowork", providerId: provider.id, model: input.model,
+      newConversationId: conversationId, mode: "cowork", providerId: provider.id, model,
       text: input.message, attachments: attachments.map(({ id }) => ({ id })),
+      ...(skillReferences.length ? { skillReferences } : {}),
       ...(knowledgeEnabled === undefined ? {} : { connectorOverrides: { [HIWONDER_KNOWLEDGE_SERVER]: knowledgeEnabled } }),
       ...(memoryDisabled ? { memoryDisabled: true } : {}),
       ...(project ? { projectId: project.id } : {}),

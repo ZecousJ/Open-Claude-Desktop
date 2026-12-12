@@ -61,7 +61,18 @@ export async function merge(
   };
   const current = () => inScope() && request === this.snapshotRead;
   let waiting = true;
-  const pending = Promise.resolve().then(() => client.snapshot());
+  let startup = !this.last && this.startupSnapshot?.client === client
+    ? this.startupSnapshot
+    : undefined;
+  const pending = startup?.pending ?? Promise.resolve().then(() => client.snapshot());
+  if (!this.last && !startup) {
+    startup = { client, pending, refresh: false };
+    this.startupSnapshot = startup;
+    const clear = () => {
+      if (this.startupSnapshot?.pending === pending) this.startupSnapshot = undefined;
+    };
+    void pending.then(clear, clear);
+  }
   const received = pending.then(async ({ snapshot: cloud }) => {
     // An old caller receives only its own local state, never another
     // account's cache. Its renderer also retires its pending snapshot.
@@ -88,7 +99,7 @@ export async function merge(
     if (!inScope()) return local;
     if (request !== this.snapshotRead)
       return merged(cloud, false);
-    if (!waiting) {
+    if (!waiting || startup?.refresh) {
       this.snapshotRefreshPending = true;
       this.deps.push({ type: "resync" });
     }
@@ -100,6 +111,7 @@ export async function merge(
   } catch (error) {
     void received.catch(() => {});
     if (!inScope()) return local;
+    if (startup) startup.refresh = true;
     if (request !== this.snapshotRead)
       return merged(this.last, true);
     console.error(

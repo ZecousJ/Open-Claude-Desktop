@@ -17,25 +17,54 @@ const fail = (status: number, message: string): never => {
   throw new SearchError(status, message);
 };
 
+function isDirectCaseFoldSafe(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (
+      code <= 0x7f ||
+      (code >= 0x3000 && code <= 0x9fff) ||
+      (code >= 0xac00 && code <= 0xd7af) ||
+      (code >= 0xff00 && code <= 0xffef)
+    )
+      continue;
+    return false;
+  }
+  return true;
+}
+
 /** REST uses JS/UTF-16 indices (unlike Recents protobuf code-point ranges).
  * Track case-fold expansion so e.g. İ never shifts following highlights. */
 export function conversationSearchMatches(text: string, query: string) {
+  const needle = query.toLocaleLowerCase();
+  const matches: { start: number; end: number }[] = [];
+  if (!needle || !text) return matches;
+  if (isDirectCaseFoldSafe(text)) {
+    const folded = text.toLocaleLowerCase();
+    if (folded.length === text.length) {
+      for (
+        let at = folded.indexOf(needle);
+        at >= 0 && matches.length < 200;
+        at = folded.indexOf(needle, at + needle.length)
+      ) {
+        matches.push({ start: at, end: at + needle.length });
+      }
+      return matches;
+    }
+  }
   const starts: number[] = [],
     ends: number[] = [];
-  let folded = "",
-    offset = 0;
+  const parts: string[] = [];
+  let offset = 0;
   for (const char of text) {
     const lower = char.toLocaleLowerCase();
-    folded += lower;
+    parts.push(lower);
     for (let i = 0; i < lower.length; i++) {
       starts.push(offset);
       ends.push(offset + char.length);
     }
     offset += char.length;
   }
-  const needle = query.toLocaleLowerCase();
-  const matches: { start: number; end: number }[] = [];
-  if (!needle) return matches;
+  const folded = parts.join("");
   for (
     let at = folded.indexOf(needle);
     at >= 0 && matches.length < 200;

@@ -3,44 +3,76 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { JSDOM } from "jsdom";
+import { useId, useRef, useState } from "react";
+import { c as useMemoCache } from "react/compiler-runtime";
+import { jsx, jsxs } from "react/jsx-runtime";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import {
-  deriveOfficialUiHostExtensionPreviewModule,
+  applyOfficialUiHostExtensionPreview,
   hostExtensionPreviewFiles,
 } from "../scripts/official-ui-host-extension-preview.mjs";
+import { resolveOfficial18Root } from "../scripts/official-ui-packaged-resources.mjs";
 
-const root = path.resolve(process.env.CLAUDEX_OFFICIAL_EXTRACTED ?? ".restore/archive-extracted", "claude-frontend-4.4212.0/src/cloud/assets/v1");
+const directory = path.join(resolveOfficial18Root(), "ion-dist/assets/v1");
+const raw = file => fs.readFileSync(path.join(directory, file), "utf8");
+const originals = new Map(hostExtensionPreviewFiles.map(file => [file, raw(file)]));
+const patched = new Map(originals);
+applyOfficialUiHostExtensionPreview(patched);
 
-test("a local preview retains the original install control without enabling the directory", () => {
-  const file = hostExtensionPreviewFiles[0];
-  const source = fs.readFileSync(path.join(root, file), "utf8");
-  const derived = deriveOfficialUiHostExtensionPreviewModule(file, source);
-  const section = derived.slice(derived.indexOf("function ne(e) {"), derived.indexOf("function P(e) {"));
-  assert.ok(section.startsWith("function ne(e) {"));
-  const realm = vm.createContext({
-    J9: () => [], J1: () => true, K1: (_cache, _index, _key, value) => value,
-    d: () => true, m: {}, T: () => ({ isDirectoryEnabled: false }),
-    o: (_component, props) => props, j: () => {},
+function declarations(source, select) {
+  const tree = ts.createSourceFile("extension.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return tree.statements.flatMap(node => {
+    if (ts.isFunctionDeclaration(node) && select(node.name.text)) return [node.getText()];
+    if (ts.isVariableStatement(node)) {
+      return node.declarationList.declarations
+        .filter(declaration => select(declaration.name.getText()))
+        .map(declaration => "const " + declaration.getText() + ";");
+    }
+    return [];
+  }).join("\n");
+}
+
+const memo = declarations(raw("shared-frame-Dx_BMxXU.js"), name => /^[JKIGN][0-9]$/.test(name) && name !== "J9");
+function component(file, names, globals) {
+  const code = declarations(patched.get(file), name => names.includes(name));
+  return vm.runInNewContext(memo + "\n" + code + "\n" + names.at(-1), {
+    J8: Symbol.for("react.memo_cache_sentinel"), J9: useMemoCache,
+    s: jsx, ...globals,
   });
-  const render = vm.runInContext(`(${section.trim()})`, realm);
-  assert.equal(render({ directoryServer: { manifest: {}, onDiskPath: "/selected.mcpb" } }).directoryServer.onDiskPath, "/selected.mcpb");
-  assert.equal(render({ directoryServer: { manifest: {} } }), null);
+}
+
+test("the desktop preview installs a selected package without enabling directory installs", () => {
+  const Preview = component("c1cbc13cc-d-44vquY.js", ["F"], {
+    g: () => true,
+    k: () => ({ isDirectoryEnabled: false }),
+    P: ({ directoryServer }) => jsx("button", { children: directoryServer.onDiskPath ?? "directory" }),
+  });
+  const render = directoryServer => renderToStaticMarkup(jsx(Preview, { directoryServer }));
+  assert.equal(render({ manifest: {}, onDiskPath: "/selected.mcpb" }), "<button>/selected.mcpb</button>");
+  assert.equal(render({ manifest: {} }), "");
+  assert.equal(render({ onDiskPath: "/selected.mcpb" }), "");
 });
 
-test("preview derivation is pinned to the recovered official source", () => {
-  for (const file of hostExtensionPreviewFiles) {
-    const source = fs.readFileSync(path.join(root, file), "utf8");
-    assert.notEqual(deriveOfficialUiHostExtensionPreviewModule(file, source), source);
-    assert.throws(() => deriveOfficialUiHostExtensionPreviewModule(file, "changed source"), /anchor mismatch/);
+test("all extension roles must be uniquely resolved before any module is written", () => {
+  for (const file of originals.keys()) {
+    assert.notEqual(patched.get(file), originals.get(file));
+    const missing = new Map(originals);
+    missing.set(file, "changed source");
+    const before = new Map(missing);
+    assert.throws(() => applyOfficialUiHostExtensionPreview(missing), /expected 1 match, got 0/);
+    assert.deepEqual(missing, before);
   }
-  assert.equal(deriveOfficialUiHostExtensionPreviewModule("unrelated.js", "unchanged"), "unchanged");
+  const file = hostExtensionPreviewFiles[0];
+  const duplicate = new Map(originals);
+  duplicate.set("duplicate.js", originals.get(file));
+  assert.throws(() => applyOfficialUiHostExtensionPreview(duplicate), /expected 1 match, got 2/);
 });
 
-test("the original required-field check distinguishes a saved secret from a missing value", () => {
-  const file = "c8e3f1bbb-DO7N27k5.js";
-  const source = fs.readFileSync(path.join(root, file), "utf8");
-  const derived = deriveOfficialUiHostExtensionPreviewModule(file, source);
-  const section = derived.slice(derived.indexOf("function q(e)"), derived.indexOf("var J ="));
-  const missing = vm.runInNewContext(section + "\nve");
+const missing = component("c8e3f1bbb-PxsxuN0k.js", ["q", "ve"]);
+
+test("a required secret may be left unchanged, but an explicit empty value is missing", () => {
   const manifest = { user_config: { key: { required: true, sensitive: true } } };
   assert.equal(missing({ manifest, userConfig: {} }), true);
   assert.equal(missing({ manifest, userConfig: {}, savedSecrets: ["key"] }), false);
@@ -49,48 +81,35 @@ test("the original required-field check distinguishes a saved secret from a miss
   assert.equal(missing({ manifest, userConfig: {}, savedSecrets: ["key"] }), true);
 });
 
-test("the original configuration form renders saved presence without supplying a secret value", () => {
-  const file = "cff43335f-4rcG9JEO.js";
-  const derived = deriveOfficialUiHostExtensionPreviewModule(file, fs.readFileSync(path.join(root, file), "utf8"));
-  const form = derived.slice(derived.indexOf("var x = (a) =>"), derived.indexOf("export {"));
-  const field = derived.slice(derived.indexOf("function b(e)"), derived.indexOf("var x = (a) =>"));
-  const runtime = {
-    e: (value) => [typeof value === "function" ? value() : value, () => {}],
-    r: () => "fixture",
-    m: () => ({ formatMessage: ({ defaultMessage }) => defaultMessage }),
-    f: () => ({ addError() {} }),
-    v: (_manifest, settings) => settings.userConfig,
-    b: "field", o: "input", s: "button", p: "message",
+test("an untouched saved secret is masked and clearing its field removes the placeholder", () => {
+  const Form = component("cff43335f-BYOTOosD.js", ["k", "j", "M"], {
+    n: useId, a: useRef, o: useState,
+    v: () => ({ formatMessage: ({ defaultMessage }) => defaultMessage }),
+    g: () => ({ addError: assert.fail }),
+    C: missing,
+    d: "input",
+    m: ({ children, disabled }) => jsx("button", { disabled, children }),
+    y: ({ defaultMessage }) => defaultMessage,
     t: (...values) => values.filter(Boolean).join(" "),
-    i: (component, props) => ({ component, props }),
-    n: (component, props) => ({ component, props }),
-    J9: () => [],
-  };
-  for (let count = 0; count <= 6; count++) {
-    runtime[`J${count}`] = () => true;
-    runtime[`K${count}`] = (...args) => args.at(-1);
-    runtime[`I${count}`] = (_cache, _index, value) => value;
-  }
-  const realm = vm.createContext(runtime);
-  const render = vm.runInContext(form + "\nx", realm);
-  const tree = render({
-    manifest: { user_config: { token: { type: "string", title: "Token", sensitive: true, required: true } } },
-    settings: { userConfig: {}, savedSecrets: ["token"] },
-    onSave() {},
+    r: (type, children) => jsxs(type, { children }),
+    c: (type, className, children, key) =>
+      (Array.isArray(children) ? jsxs : jsx)(type, { className, children }, key),
+    l: (...values) => values,
+    e: jsxs,
   });
-  const nodes = [];
-  function visit(value) {
-    if (!value || typeof value !== "object") return;
-    if (value.component) nodes.push(value);
-    for (const child of Object.values(value)) visit(child);
-  }
-  visit(tree);
-  const inputProps = nodes.find(node => node.component === "field").props;
-  assert.equal(inputProps.savedSecret, true);
-  assert.equal(inputProps.value, undefined);
-  const renderField = vm.runInContext(field + "\nb", realm);
-  const input = renderField(inputProps);
-  assert.equal(input.props.type, "password");
-  assert.equal(input.props.value, "");
-  assert.equal(input.props.placeholder, "••••••••");
+  const manifest = {
+    name: "Demo",
+    user_config: { token: { type: "string", title: "Token", sensitive: true, required: true } },
+  };
+  const render = (userConfig, savedSecrets) => {
+    const html = renderToStaticMarkup(jsx(Form, { manifest, settings: { userConfig, savedSecrets } }));
+    return JSDOM.fragment(html).querySelector("input");
+  };
+  const saved = render({}, ["token"]);
+  assert.equal(saved.type, "password");
+  assert.equal(saved.value, "");
+  assert.equal(saved.placeholder, "••••••••");
+  assert.equal(render({}, []).placeholder, "");
+  assert.equal(render({ token: "" }, ["token"]).placeholder, "");
+  assert.equal(render({ token: "replacement" }, ["token"]).value, "replacement");
 });

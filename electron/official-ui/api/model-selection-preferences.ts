@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ModelCatalog } from "../../../shared/model-catalog-api";
 import type { AdapterContext } from "./context";
-const effort = z.enum([
+const catalogEffort = z.enum([
   "none",
   "minimal",
   "low",
@@ -14,6 +14,10 @@ const effort = z.enum([
   "xhigh",
   "max",
   "ultra",
+]);
+const effort = z.union([
+  catalogEffort,
+  z.literal("ultracode").transform(() => "ultra" as const),
 ]);
 export const selectorThinkingSchema = z.union([
   z.object({ type: z.literal("disabled") }).strict(),
@@ -31,6 +35,8 @@ export const selectorPatchSchema = z
   .object({
     model: z.string().min(1).max(256).nullable().optional(),
     thinking: selectorThinkingSchema.nullable().optional(),
+    fast_mode: z.boolean().nullable().optional(),
+    extra_option: z.string().min(1).max(128).nullable().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0);
@@ -38,6 +44,8 @@ const valueSchema = z
   .object({
     model: z.string().min(1).max(256).optional(),
     thinking: selectorThinkingSchema.optional(),
+    fast_mode: z.boolean().optional(),
+    extra_option: z.string().min(1).max(128).optional(),
   })
   .strict();
 export type SelectorPreference = z.infer<typeof valueSchema>;
@@ -217,6 +225,10 @@ export function writeModelPreference(
     else if (patch.model !== undefined) next.model = patch.model;
     if (patch.thinking === null) delete next.thinking;
     else if (patch.thinking !== undefined) next.thinking = patch.thinking;
+    if (patch.fast_mode === null) delete next.fast_mode;
+    else if (patch.fast_mode !== undefined) next.fast_mode = patch.fast_mode;
+    if (patch.extra_option === null) delete next.extra_option;
+    else if (patch.extra_option !== undefined) next.extra_option = patch.extra_option;
     const value = valueSchema.parse(next);
     check();
     for (const folder of [

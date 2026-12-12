@@ -8,7 +8,8 @@ import { chatPermissionFromWire, chatPermissionToWire } from "../shared/chat-per
 import { createActionRpc, PERFORM_ACTION_PATH } from "../electron/official-ui/api/actions";
 import { deepCreate, loadRegistry } from "../electron/official-ui/api/timeline";
 import { inAdapterScope, newAdapterScope } from "../electron/official-ui/api/scope";
-import { accountOf } from "../electron/official-ui/api/bootstrap";
+import { accountOf, bootstrapOf } from "../electron/official-ui/api/bootstrap";
+import { createApiAdapter } from "../electron/official-ui/api/index";
 import type { AdapterContext } from "../electron/official-ui/api/context";
 
 const registry = loadRegistry("build/official-ui/data/conversation-protocol.json");
@@ -92,4 +93,71 @@ test("automatic review uses an assigned model for both connector loading modes",
       assert.equal(models.find(model => model.slug === slug)?.auto_review_model_override, name);
     }
   }
+});
+
+test("GetNewConversationDefaults defaults to Auto and honors explicit Manual and policy", async () => {
+  const callDefaults = async (
+    settings: Record<string, unknown>,
+    chatPermissionModes: readonly ("default" | "auto")[],
+  ) => {
+    const adapter = createApiAdapter({
+      root: "build/official-ui",
+      account: () => ({ id: "owner" }),
+      settings: () => settings,
+      isCurrent: () => true,
+      chatPermissionModes,
+      log() {},
+    } as unknown as AdapterContext);
+    const req: any = Readable.from([]);
+    req.method = "POST";
+    req.url = "/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/GetNewConversationDefaults";
+    req.headers = { "content-type": "application/json" };
+    let body = "";
+    const res: any = {
+      writeHead() {},
+      end(chunk?: string | Buffer) {
+        if (chunk) body += chunk.toString();
+      },
+    };
+    const handled = await adapter(req, res);
+    assert.equal(handled, true);
+    return JSON.parse(body);
+  };
+
+  const fresh = await callDefaults({}, ["default", "auto"]);
+  assert.equal(fresh.regular.settings.permissionMode, "PERMISSION_MODE_AUTO");
+
+  const manual = await callDefaults({ taskPermission: "default" }, ["default", "auto"]);
+  assert.equal(manual.regular.settings.permissionMode, "PERMISSION_MODE_ACCEPT_EDITS");
+
+  const policyManualOnly = await callDefaults({}, ["default"]);
+  assert.equal(policyManualOnly.regular.settings.permissionMode, "PERMISSION_MODE_ACCEPT_EDITS");
+});
+
+test("bootstrap enables cowork_auto_mode_by_default by default and disables Auto defaults under policy", async () => {
+  const makeCtx = (
+    settings: Record<string, unknown>,
+    chatPermissionModes?: readonly ("default" | "auto")[],
+  ) => ({
+    root: "build/official-ui",
+    account: () => ({ id: "owner", name: "Owner", email: "owner@example.com" }),
+    settings: () => ({ providers: [], ...settings }),
+    modelCatalog: async () => ({ items: [] }),
+    call: async () => undefined,
+    isCurrent: () => true,
+    chatPermissionModes,
+    log() {},
+  }) as unknown as AdapterContext;
+
+  const fresh = await bootstrapOf(makeCtx({}, ["default", "auto"]));
+  assert.equal(fresh.growthbook.features["1264229735"]?.defaultValue, true);
+  assert.equal(fresh.growthbook.features["1709592054"]?.defaultValue, true);
+
+  const manual = await bootstrapOf(makeCtx({ taskPermission: "default" }, ["default", "auto"]));
+  assert.equal(manual.growthbook.features["1264229735"]?.defaultValue, false);
+
+  const policyLocked = await bootstrapOf(makeCtx({}, ["default"]));
+  assert.equal(policyLocked.growthbook.features["1264229735"]?.defaultValue, false);
+  assert.equal(policyLocked.growthbook.features["1709592054"]?.defaultValue, false);
+  assert.equal(policyLocked.growthbook.features["2771887748"]?.defaultValue, false);
 });

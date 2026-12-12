@@ -14,7 +14,7 @@ import type { RewindChange } from "../../shared/rewind-files";
 const contentOf = (text: string) => text.replace(/\r\n/g, "\n");
 
 export function reverseDiff(text: string, diff: string): string | undefined {
-  const files = parseUnifiedDiff(diff, "file");
+  const files = parseUnifiedDiff(diff, "file", { wordChanges: false });
   if (files.length !== 1 || !files[0].hunks.length) return undefined;
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   for (const hunk of [...files[0].hunks].reverse()) {

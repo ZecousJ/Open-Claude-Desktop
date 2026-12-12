@@ -134,7 +134,7 @@ export function registerOfficialComputerUse(
       return microphone();
     }),
   );
-  host.on("ComputerUseTcc.openSystemSettings", (pane: unknown) =>
+  const openSystemSettings = (pane: unknown) =>
     run(async () => {
       const selected = z
         .enum([
@@ -149,7 +149,10 @@ export function registerOfficialComputerUse(
         "openComputerUsePermissionSettings",
         selected === "Privacy_Accessibility" ? "accessibility" : "screen",
       );
-    }),
+    });
+  host.on("ComputerUseTcc.openSystemSettings", openSystemSettings);
+  host.on("ComputerUseTcc.openMicrophoneSettings", () =>
+    openSystemSettings("Privacy_Microphone"),
   );
   host.on("ComputerUseTcc.listInstalledApps", () =>
     run(async () =>

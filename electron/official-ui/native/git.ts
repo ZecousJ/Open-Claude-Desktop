@@ -123,6 +123,8 @@ export function registerGit(host: NativeHost) {
   });
   on("LocalSessions.checkBranchSwitchConflict", (cwd: unknown, target: unknown) =>
     branch({ kind: "conflict", cwd, branch: target }));
+  on("LocalSessions.checkBranchSwitch", async (cwd: unknown, target: unknown) =>
+    (await branch({ kind: "conflict", cwd, branch: target })) === true ? "conflict" : "clear");
   on("LocalSessions.isBranchOnOrigin", (cwd: unknown, target: unknown) =>
     branch({ kind: "origin", cwd, branch: target }));
   on("LocalSessions.stashWorkingTree", (cwd: unknown, message: unknown) =>

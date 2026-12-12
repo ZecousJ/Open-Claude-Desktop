@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,25 +12,15 @@ const resources = path.resolve(
   process.env.CLAUDEX_F021_ORIGINAL_RESOURCES ??
     "build/official-ui/ui/assets/v1",
 );
-const pins = {
-  "shared-m-2-DfdOu-fU.js":
-    "d0037b48d11e1a8232b57ded7fb51992d39d1ddbed02a0a640cb2c47be586750",
-  "shared-l-p-m-w-1-O9prfPUL.js":
-    "0d020fb34017fdd0b57526e6dba0a57ec3826209a4f35b4ba026c4d435aad5dc",
-  "shared-3-f8anTwq9.js":
-    "9b9d6471a82ab5a1a2869a91312451de9be029c6ec95b15157484e54128f14f6",
-};
-const sources = Object.entries(pins).map(([name, expected]) => {
-  const text = fs.readFileSync(path.join(resources, name), "utf8");
-  assert.equal(createHash("sha256").update(text).digest("hex"), expected, name);
-  return ts.createSourceFile(
-    name,
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JS,
-  );
-});
+const sources = [
+  "shared-18-Bt3NXvw5.js",
+  "shared-3-BSvr9NdN.js",
+  "shared-27-CqODibFK.js",
+].map(name => ts.createSourceFile(
+  name,
+  fs.readFileSync(path.join(resources, name), "utf8"),
+  ts.ScriptTarget.Latest, true, ts.ScriptKind.JS,
+));
 const [composer, storage, lifecycle] = sources;
 function find(node, predicate) {
   const result = [];
@@ -53,37 +42,24 @@ function declaration(source, name) {
   );
 }
 const code = (source, name) => declaration(source, name).getText(source);
-const u0 = declaration(composer, "u0");
+const createDraft = declaration(composer, "YS");
 const partialize = one(
   find(
-    u0,
+    createDraft,
     (n) =>
       ts.isPropertyAssignment(n) && n.name.getText(composer) === "partialize",
   ),
-  "u0 partialize",
+  "composer partialize",
 ).initializer.getText(composer);
-const mount = one(
-  find(
-    declaration(lifecycle, "wE"),
-    (n) =>
-      ts.isBinaryExpression(n) &&
-      n.left.getText(lifecycle) === "f" &&
-      ts.isArrowFunction(n.right),
-  ),
-  "wE mount effect",
-).right.getText(lifecycle);
+const mount = code(lifecycle, "cD");
 const normalize = (value) => JSON.parse(JSON.stringify(value));
-const key = vm.runInNewContext(`(${code(composer, "Q$")})`);
+const key = vm.runInNewContext(`${code(composer, "C_")}
+(${code(composer, "w_")})`);
 const serialize = vm.runInNewContext(
-  `${["cA", "XF", "yQ"].map((name) => code(composer, name)).join("\n")};
-   var fT = "dictation", u = false;
-   (${partialize});`,
-  {
-    // This suite is text-only. It must not silently model an attachment conversion.
-    yL0() {
-      throw Error("Attachment conversion is outside this text contract");
-    },
-  },
+  `${["Dg", "Yx", "eS", "tS", "NS", "Zb"].map((name) => code(composer, name)).join("\n")};
+   var F, P = false, a = false;
+   t => (${partialize});`,
+  { M_: () => false, Nu: () => false },
 );
 function draft(text) {
   return {
@@ -94,6 +70,8 @@ function draft(text) {
     attachments: [],
     files: [],
     syncSourceUuids: [],
+    keptWithFailedRows: [],
+    unsavedFill: null,
     pendingFoldQueue: [],
     queuedMessages: [],
     heldDraft: null,
@@ -101,8 +79,8 @@ function draft(text) {
     isAwaitingCreateAccept: false,
   };
 }
-const record = (text) => ({
-  state: serialize(draft(text)),
+const record = (text, name = "chorus-unified-composer") => ({
+  state: serialize(name)(draft(text)),
   version: 2,
   owner: "synthetic-owner",
 });
@@ -143,74 +121,40 @@ function session(directory) {
         fs.writeFileSync(signal(name), String(value));
       },
     },
-    CM: async (name) => read(name),
-    g3: async (name, value) => {
+    B: async (name) => read(name),
+    Zo: async (name, value) => {
       fs.writeFileSync(file(name), JSON.stringify(value));
       operations.push({ type: "write", name });
     },
-    XI: async (name) => {
+    rs: async (name) => {
       fs.rmSync(file(name), { force: true });
       operations.push({ type: "delete", name });
     },
-    Ct: async () =>
+    $o: async () =>
       fs
         .readdirSync(directory)
         .filter((name) => name.endsWith(".json"))
         .map((name) => Buffer.from(name.slice(0, -5), "hex").toString()),
-    Nf: {
-      warn() {
-        throw Error("Unexpected storage warning");
-      },
-    },
-    Sp: { LOCAL_STORAGE: "storage" },
-    // Fixed ordinary same-account, no-wipe, text-only environment. The original
-    // debounce, persistence, read, flush, release and schema functions run below.
-    X7() {},
-    oa() {},
-    Ah: () => false,
-    S3: () => false,
-    YJ: () => false,
-    qo: () => false,
-    rQ: () => 0,
-    VE: () => 0,
-    $a: () => Promise.resolve(),
-    Wt: () => undefined,
-    ux() {},
-    cQ() {},
+    hn(...args) { assert.fail(JSON.stringify(args)); },
+    kt: () => ({ notify() {} }),
+    navigator: {},
+    H: 0, If: 0, Kd: new Map(), rf: new Map(), Wd: new Set(), Yd: new Map(),
+    Ud: undefined, gf: undefined, Iu: undefined, El: Symbol("timeout"),
+    qs: () => false, uc: () => false, Tn: () => false, Ys: () => false,
+    Sd: () => 0, Xs: () => 0, cd: () => 0, _f: () => undefined,
+    Du() {}, Uu() {}, Nu() {}, Pu() {}, tl() {}, ml() {},
+    td: value => typeof value === "string",
+    Zu: value => typeof value?.extracted_content === "string",
+    we: value => typeof value === "string",
   };
+  context.P = context.localStorage;
   const functions = [
-    "R5",
-    "o5",
-    "u3",
-    "Iy",
-    "jH",
-    "Gw",
-    "gU",
-    "Va",
-    "Fz",
-    "Pt",
-    "uJ",
-    "js",
-    "kK",
-    "E4",
-    "IL",
-    "lC",
-    "b1",
-    "ar",
-    "qU",
-    "gg",
-    "Ao",
-    "wj",
-    "x5",
-    "EV",
+    "xl", "Sl", "Cl", "wl", "Tl", "Ol", "Dl", "Ml", "Ul", "Vl", "Hl", "Bl",
+    "V", "Wu", "Eu", "yl", "bl", "Fl", "Il", "Ll", "Af", "Sf",
+    "Yu", "Qu", "ed", "$u", "nd", "rd", "ad", "id", "Zd",
   ];
   vm.runInNewContext(
-    `var kd="store:", ab="chat-draft", KE=50, sb=5000,
-     Sb="rq-cache-confirmed-account", Kw="chat-draft-write-signal",
-     oN=0, DC=0, At, ZY=Symbol("timeout"), QX=e=>typeof e==="string",
-     oj=e=>lC(e)&&typeof e.extracted_content==="string";
-     ${functions.map((name) => code(storage, name)).join("\n")}
-     this.create = () => EV();`,
+    functions.map(name => code(storage, name)).join("\n") + "\nthis.create = Zd;",
     context,
   );
   const stores = [];
@@ -251,62 +195,41 @@ function mountLifecycle(store) {
   const window = new EventTarget();
   const document = new EventTarget();
   document.visibilityState = "visible";
-  const effect = vm.runInNewContext(`(${mount})`, {
-    u: { current: false },
-    d: { current: undefined },
-    t: store,
-    n: () => {},
-    r: store.cleanup,
-    i: store.release,
-    a: store.flush,
-    o: () => {},
-    s: () => {},
-    c: () => {},
-    window,
-    document,
-    setTimeout,
-    clearTimeout,
-  });
-  return { window, document, unmount: effect() };
+  const effect = vm.runInNewContext(`(${mount})`, { window, document, uD() {} });
+  const unmount = effect({ flushPendingWrites: store.flush, cleanup: store.cleanup });
+  return { window, document, unmount };
 }
 
 test("original draft keys keep unified new Chat and existing conversations separate", () => {
-  assert.equal(
-    key({ draftStorageKey: "chorus-unified-composer" }),
-    "chorus-unified-composer",
-  );
-  assert.equal(
-    key({
-      conversationId: "chat-a",
-      draftStorageKey: "chorus-unified-composer",
-    }),
-    "chat-a",
-  );
-  assert.equal(key({ conversationId: "chat-b" }), "chat-b");
+  assert.equal(key(undefined, "chorus-unified-composer"), "chorus-unified-composer");
+  assert.equal(key("chat-a", "chorus-unified-composer"), "chat-a");
+  assert.equal(key("chat-b"), "chat-b");
+  assert.equal(key(), "new-conversation");
+  assert.equal(key(undefined, undefined, undefined, true), "cowork-new-task");
   const condition = one(
     find(
-      u0,
+      createDraft,
       (n) =>
         ts.isIfStatement(n) &&
-        n.expression.getText(composer) === 't !== "new-conversation" && i',
+        n.expression.getText(composer) === 't!=="new-conversation"&&o',
     ),
     "original persistence gate",
   ).expression.getText(composer);
-  const persists = vm.runInNewContext(`(t,i)=>${condition}`);
+  const persists = vm.runInNewContext(`(t,o)=>${condition}`);
   assert.equal(persists("chorus-unified-composer", true), true);
   assert.equal(persists("chat-a", true), true);
   assert.equal(persists("new-conversation", true), false);
   assert.equal(persists("chorus-unified-composer", false), false);
 });
 
-test("original serializer and EV/E4 persist independent Unicode multiline text records", async (t) => {
+test("original serializer and storage persist independent Unicode multiline text records", async (t) => {
   const open = temporary(t),
     a = open(),
     store = a.create();
   const names = ["chorus-unified-composer", "chat-a"];
   const records = [
     record("新对话草稿🙂\n第二行"),
-    record("已有对话草稿\n保持独立"),
+    record("已有对话草稿\n保持独立", "chat-a"),
   ];
   for (let i = 0; i < names.length; i++) {
     assert.equal(await store.getItem(names[i]), null);
@@ -369,7 +292,7 @@ test("original pagehide flush is recoverable by new storage instances for new an
     a = open();
   const expected = new Map([
     ["chorus-unified-composer", record("统一输入区未发送正文")],
-    ["chat-a", record("会话A未发送正文")],
+    ["chat-a", record("会话A未发送正文", "chat-a")],
   ]);
   for (const [name, value] of expected) {
     const store = a.create();

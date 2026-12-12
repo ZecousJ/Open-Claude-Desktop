@@ -18,6 +18,7 @@ const names = new Set([
   "server_base",
   "tools",
   "resources",
+  "prompts",
   "skills",
   "first_pass_complete",
   "completed",
@@ -120,12 +121,22 @@ export function createOfficialEventSource(
       const url = new URL(String(input), base);
       this.url = url.href;
       this.withCredentials = !!init?.withCredentials;
+      const validSearch =
+        !url.search ||
+        [...url.searchParams.keys()].every((key) =>
+          key === "server_uuid" ||
+          key === "via" ||
+          key === "include_prompts" ||
+          key === "include_resources" ||
+          key === "include_tools" ||
+          key === "include_skills",
+        );
       if (
         url.origin !== base ||
         url.username ||
         url.password ||
         !bootstrap.test(url.pathname) ||
-        url.search ||
+        !validSearch ||
         url.hash
       )
         return new NativeEventSource(
@@ -147,7 +158,7 @@ export function createOfficialEventSource(
       // Match EventSource asynchronous opening: callers can register handlers or
       // close immediately before any authenticated work is started.
       queueMicrotask(() => {
-        void this.open(url.pathname);
+        void this.open(url.pathname + url.search);
       });
     }
 

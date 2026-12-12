@@ -1,86 +1,75 @@
 export const otherOfferRules = [
   {
-    file: 'shared-m-1-Nm0kn4Ee.js',
-    name: 'host-limit-error-no-membership-pitch',
-    before: 'function Xq() {',
-    after: 'var Xq = __claudexWithoutVendorOffer(__claudexVendorLimitPitch);\nfunction __claudexVendorLimitPitch() {',
-  },
-  {
-    file: 'ce5ede03c-BGWssSxs.js',
-    name: 'host-chrome-oauth-preserves-denial-and-account-switch',
-    before: 'function Gn({ upgradeParams: e }) {',
-    after: `function Gn(props) {
+    file: "ce5ede03c-CJn8Iv3n.js",
+    name: "host-chrome-oauth-preserves-denial-and-account-switch",
+    before: "function oe({upgradeParams:e}){",
+    after: `function oe(props) {
   const host = __claudexHostOffersDisabled();
-  return host ? l(z, {
-    headline: l(k, {defaultMessage: "Connection not allowed", id: "VyuoPcctmb"}),
-    content: l(k, {defaultMessage: "This feature isn’t available on your account yet.", id: "7tCnlQvq0Q"}),
-  }) : l(__claudexVendorChromeDenial, props);
+  return host ? i(M, {
+    picture: "noAccess",
+    headline: i(S, {defaultMessage: "Connection not allowed", id: "VyuoPcctmb"}),
+    content: i(S, {defaultMessage: "This feature isn’t available on your account yet.", id: "7tCnlQvq0Q"}),
+  }) : i(__claudexVendorChromeDenial, props);
 }
-function __claudexVendorChromeDenial({ upgradeParams: e }) {`,
+function __claudexVendorChromeDenial({upgradeParams:e}){`,
   },
   {
-    file: 'ce5ede03c-BGWssSxs.js',
-    name: 'host-office-oauth-preserves-account-and-org-recovery',
-    before: 'function Kn({\n  suiteName: e = "Microsoft Office",',
-    after: `function Kn(props) {
+    file: "ce5ede03c-CJn8Iv3n.js",
+    name: "host-office-oauth-preserves-account-and-org-recovery",
+    before: 'function Y({suiteName:e="Microsoft Office",',
+    after: `function Y(props) {
   const host = __claudexHostOffersDisabled(), screen = __claudexVendorOfficeDenial(props);
-  return host ? l(O, {...screen.props,
-    headline: l(k, {defaultMessage: "Connection not allowed", id: "VyuoPcctmb"}),
-    subheading: l(k, {defaultMessage: "This feature isn’t available on your account yet.", id: "7tCnlQvq0Q"}),
+  return host ? i(p, {...screen.props,
+    headline: i(S, {defaultMessage: "Connection not allowed", id: "VyuoPcctmb"}),
+    subheading: i(S, {defaultMessage: "This feature isn’t available on your account yet.", id: "7tCnlQvq0Q"}),
   }) : screen;
 }
-function __claudexVendorOfficeDenial({
-  suiteName: e = "Microsoft Office",`,
+function __claudexVendorOfficeDenial({suiteName:e="Microsoft Office",`,
   },
   {
-    file: 'ce5ede03c-BGWssSxs.js',
-    name: 'host-code-oauth-preserves-access-denial',
-    before: 'function Jn({ teamClaudeCodeGate: e }) {',
-    after: `function Jn(props) {
+    file: "ce5ede03c-CJn8Iv3n.js",
+    name: "host-code-oauth-preserves-access-denial",
+    before: "function ae(){",
+    after: `function ae(props) {
   const host = __claudexHostOffersDisabled();
-  return host ? l(O, {
-    headline: l(k, {defaultMessage: "Unable to access Claudex Code", id: "8AJ+Fs5oP6"}),
-    subheading: l(k, {defaultMessage: "Claudex Code isn’t available for this account.", id: "PHd+sx3yIc"}),
-  }) : l(__claudexVendorCodeDenial, props);
+  return host ? i(M, {
+    headline: i(S, {defaultMessage: "Unable to access Claudex Code", id: "8AJ+Fs5oP6"}),
+    content: i(S, {defaultMessage: "Claudex Code isn’t available for this account.", id: "PHd+sx3yIc"}),
+  }) : i(__claudexVendorCodeDenial, props);
 }
-function __claudexVendorCodeDenial({ teamClaudeCodeGate: e }) {`,
+function __claudexVendorCodeDenial(){`,
   },
   {
-    file: 'ce5ede03c-BGWssSxs.js',
-    name: 'host-connection-denial-no-paid-account-pitch',
-    before: `          children: l(k, {
-            defaultMessage:
-              "We’re sorry, <bold>{clientName}</bold> connections are only available for Claudex.ai paid accounts",
-            id: "3so7Ys",
-            values: {
-              clientName: X || "This application",
-              bold: (e) => l("span", { className: "font-semibold", children: e }),
-            },
-          }),`,
-    after: `          children: l(__claudexOAuthConnectionDenial, {clientName: X || "This application"}),`,
+    file: "ce5ede03c-CJn8Iv3n.js",
+    name: "host-connection-denial-no-paid-account-pitch",
+    before:
+      'i(S,{defaultMessage:"We’re sorry, <bold>{clientName}</bold> connections are only available for Claudex.ai paid accounts",id:"3so7YsTKsw",values:{clientName:r||"This application",bold:e=>a("span","font-semibold",e)}})',
+    after:
+      'i(__claudexOAuthConnectionDenial,{clientName:r||"This application"})',
   },
   {
-    file: 'ce5ede03c-BGWssSxs.js',
-    name: 'host-connection-denial-localized-copy',
-    before: 'function z({ headline: e, content: t, button: n }) {',
+    file: "ce5ede03c-CJn8Iv3n.js",
+    name: "host-connection-denial-localized-copy",
+    before: "function U({message:e,",
     after: `function __claudexOAuthConnectionDenial({clientName}) {
   const host = __claudexHostOffersDisabled();
-  return l(k, host
+  return i(S, host
     ? {defaultMessage: "This feature isn’t available on your account yet.", id: "7tCnlQvq0Q"}
-    : {defaultMessage: "We’re sorry, <bold>{clientName}</bold> connections are only available for Claudex.ai paid accounts", id: "3so7Ys", values: {clientName, bold: e => l("span", {className: "font-semibold", children: e})}});
+    : {defaultMessage: "We’re sorry, <bold>{clientName}</bold> connections are only available for Claudex.ai paid accounts", id: "3so7YsTKsw", values: {clientName, bold: e => a("span", "font-semibold", e)}});
 }
-function z({ headline: e, content: t, button: n }) {`,
+function U({message:e,`,
   },
   {
-    file: 'c08ac968d-s7S0QTRX.js',
-    name: 'host-labs-approved-continuation-context',
-    before: 'function st() {\n  let e = D(),',
-    after: 'function st() {\n  const __hostOffers = __claudexHostOffersDisabled();\n  let e = D(),',
+    file: "c08ac968d-V7A3gDb9.js",
+    name: "host-labs-approved-continuation-context",
+    before: "function br(){let $=J9(23),",
+    after:
+      "function br(){const __hostOffers=__claudexHostOffersDisabled();let $=J9(23),",
   },
   {
-    file: 'c08ac968d-s7S0QTRX.js',
-    name: 'host-labs-approved-continues-to-workspace',
-    before: '                      e.replace("/upgrade?initialPlanType=team"));',
-    after: '                      e.replace(__hostOffers ? "/new" : "/upgrade?initialPlanType=team"));',
+    file: "c08ac968d-V7A3gDb9.js",
+    name: "host-labs-approved-continues-to-workspace",
+    before: 't.replace("/upgrade?initialPlanType=team")',
+    after: 't.replace(__hostOffers?"/new":"/upgrade?initialPlanType=team")',
   },
 ];

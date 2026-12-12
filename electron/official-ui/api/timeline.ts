@@ -1,5 +1,7 @@
-import { sanitizeDescription } from "../../../shared/tool-description";
 import { chatPermissionToWire, type ChatPermissionMode } from "../../../shared/chat-permission-mode";
+import { chatLeafTurn, isChatMessageTurn } from "../../../shared/branches";
+import { preference } from "../../../shared/settings-extras";
+import { sanitizeDescription } from "../../../shared/tool-description";
 import type { ChatElicitationHost } from "./chat-elicitation";
 import { chatConnectorPreferences } from "./chat-connector-preferences";
 import { researchReportAttachment } from "./research-report-files";
@@ -48,6 +50,7 @@ import {
   timestampFromMs,
 } from "@bufbuild/protobuf/wkt";
 import type { Conversation, Item, Turn } from "../../../shared/types";
+import { searchQueries } from "../../../shared/web-search-queries";
 import { cleanCitations, uniqueSources } from "../../../shared/gateway-signals";
 import { projectWebCitationText } from "../../../shared/web-citation-text";
 import { officialChatMemoryMode } from "../../../shared/official-ui-web";
@@ -242,7 +245,7 @@ function blocksOf(item: Item, groupId: string, prefix: string, turnStatus: Turn[
         textFormat: { style: STYLE_CODE, language: "diff" },
       }];
     case "webSearch": {
-      const query = typeof item.query === "string" ? item.query : "";
+      const query = searchQueries(item).join(" · ");
       const finished = item.status === "completed" || item.status === "failed";
       const sources = uniqueSources(item.sources ?? []);
       return [{
@@ -339,8 +342,8 @@ function modelRequestRejected(turn: Turn) {
  */
 export function conversationUpdate(c: Conversation, statementOnly: boolean, extras: TranscriptExtras = { org: "" }) {
   const turns = c.turns ?? [];
-  const last = turns[turns.length - 1];
-  const running = last?.status === "inProgress";
+  const last = chatLeafTurn(turns);
+  const running = turns.at(-1)?.status === "inProgress";
   const outputs = generatedWorkspaceOutputs(extras.org, extras.conversationId ?? c.id, turns);
   const outputSchema = extras.registry?.getMessage("anthropic.bard.api.v1alpha.WorkspaceOutputs");
   const conversation = {
@@ -401,7 +404,7 @@ export function conversationUpdate(c: Conversation, statementOnly: boolean, extr
       ? researchReportVersions(extras.org, storedConversation, branch.turns).map(report => [report.turn, report])
       : []);
     let parent: string | undefined;
-    branch.turns.forEach((turn, position) => {
+    branch.turns.filter(isChatMessageTurn).forEach((turn, position) => {
       const userId = userMessageId(turn), assistantId = assistantMessageId(turn);
       if (!index.has(userId) || branch.active) index.set(userId, { turnId: turn.id, kind: "user", branchId: branch.id, active: branch.active });
       if (!index.has(assistantId) || branch.active) index.set(assistantId, { turnId: turn.id, kind: "assistant", branchId: branch.id, active: branch.active });
@@ -453,7 +456,7 @@ export function conversationUpdate(c: Conversation, statementOnly: boolean, extr
     replaceAllState: true, conversation, messages, displayGroups, contentBlocks, rebaseReason: REBASE_BOOT,
     elicitations: [...commandDeclines, ...(extras.chatElicitations ?? []), ...connectorAuth]
       .map((card, index) => ({ ...card, conversationId: c.id, index })),
-    turnDisposition: last ? { triggerMessageId: userMessageId(last), state: running ? DISPOSITION_RUNNING : last.status === "failed" ? DISPOSITION_ERRORED : DISPOSITION_FINISHED } : undefined,
+    turnDisposition: last ? { triggerMessageId: userMessageId(last), state: last.status === "inProgress" ? DISPOSITION_RUNNING : last.status === "failed" ? DISPOSITION_ERRORED : DISPOSITION_FINISHED } : undefined,
   };
 }
 
@@ -550,7 +553,7 @@ export function createTimelineRpc(ctx: AdapterContext, options: { heartbeatMs?: 
         return { org: account ? organizationUuid(account.id) : "", ratings: ctx.ratings?.(), registry, connectorAuthPromptAvailable: ctx.connectorAuthPromptAvailable };
       };
       const update = async (c: Conversation, statement: boolean) => {
-        const inlineDisplays = !statement && [...c.turns, ...(c.savedBranches ?? []).flatMap(branch => branch.turns)].some(turn => turn.inlineAttachmentDisplays?.length || (!("inlineAttachmentDisplays" in turn) && turn.attachments.length))
+        const inlineDisplays = !statement && [...c.turns, ...(c.savedBranches ?? []).flatMap(branch => branch.turns)].some(turn => turn.inlineAttachmentDisplays?.length || (!("inlineAttachmentDisplays" in turn) && turn.attachments?.length))
           ? await projectInlineAttachmentDisplays(ctx, c, { user: userMessageId, assistant: assistantMessageId }) : undefined;
         const chatElicitations = !statement && c.mode === "chat"
           ? [
@@ -565,7 +568,7 @@ export function createTimelineRpc(ctx: AdapterContext, options: { heartbeatMs?: 
         const commandDeclines = ctx.readOnly || ctx.chatElicitation ? [] : ctx.commandDeclines?.list(c.id);
         const chatPermission = c.mode === "chat" && !c.archived && !c.linkedToComputer &&
           !c.chatDeviceBinding && !c.deviceChatOrigin?.active && !ctx.isCloudConversation?.(c.id) && ctx.chatPermissionModes?.includes("auto")
-          ? c.chatPermissionMode ?? ((c.senderPermission ?? ctx.settings().taskPermission) === "auto" ? "auto" : "default") : undefined;
+          ? c.chatPermissionMode ?? ((c.senderPermission ?? preference(ctx.settings(), "taskPermission")) === "auto" ? "auto" : "default") : undefined;
         send({ event: { event: { case: "update", value: conversationUpdate({ ...c, id: request.conversationId }, statement, { ...extras(), conversationId: c.id, commandDeclines, chatElicitations, chatPermission, inlineDisplays, modelRequestRejectedMessage: translate?.(modelRequestRejectedMessage), enabledMcpTools: c.mode === "chat" ? chatConnectorPreferences(ctx, c) : undefined }) }, version: { value: options.nextVersion?.() ?? String(frames) }, leaseEpoch: 1n } });
       };
       // A page that just sent its first message opens the stream before the

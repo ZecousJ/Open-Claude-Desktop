@@ -445,32 +445,166 @@ test("refuses unsafe configuration before downloading", async () => {
   }
 });
 
+test("supports per-layout zip archives and local pinned license files", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "claudex-cu-zip-"));
+  roots.push(root);
+  const src = path.join(root, "src");
+  fs.mkdirSync(src, { recursive: true });
+  const exeBody = "fake cua-driver exe\n";
+  const unusedBody = "unused sdk dll\n";
+  fs.writeFileSync(path.join(src, "cua-driver.exe"), exeBody);
+  fs.writeFileSync(path.join(src, "cua_driver_sdk.dll"), unusedBody);
+  const zipPath = path.join(root, "cua.zip");
+  const zip = spawnSync("tar", [
+    "-a",
+    "-cf",
+    zipPath,
+    "-C",
+    src,
+    "cua-driver.exe",
+    "cua_driver_sdk.dll",
+  ]);
+  assert.equal(zip.status, 0, String(zip.stderr));
+  const archive = fs.readFileSync(zipPath);
+  const licenseText = "MIT License\ncua-fixture\n";
+  fs.writeFileSync(path.join(root, "LICENSE.md"), licenseText);
+  fs.writeFileSync(path.join(root, "NOTICES.md"), "# cua notices\n");
+
+  const server = await serve(archive);
+  try {
+    const zipUrl = server.url.replace(/driver\.tgz$/, "cua-win.zip");
+    const configPath = path.join(root, "drivers.json");
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        default: "cua-fixture",
+        drivers: {
+          "cua-fixture": {
+            version: "0.73.3",
+            license: "MIT",
+            homepage: "https://example.invalid/cua",
+            commit: "f".repeat(40),
+            licenseFile: {
+              localPath: "LICENSE.md",
+              sha256: sha256(licenseText),
+            },
+            notices: "NOTICES.md",
+            targets: { "win32-x64": "windows-x64" },
+            layouts: {
+              "windows-x64": {
+                tarball: {
+                  url: zipUrl,
+                  size: archive.length,
+                  sha256: sha256(archive),
+                },
+                source: ".",
+                install: ".",
+                executable: "cua-driver.exe",
+                files: { "cua-driver.exe": sha256(exeBody) },
+                exclude: {
+                  "cua_driver_sdk.dll": {
+                    sha256: sha256(unusedBody),
+                    reason: "unused sdk",
+                  },
+                },
+                resign: "none",
+              },
+            },
+            args: ["mcp", "--direct", "--embedded"],
+            env: { base: { CUA_DRIVER_EMBEDDED: "1" }, fullControl: {} },
+            tools: ["list_apps"],
+          },
+        },
+      }),
+    );
+    const out = path.join(root, "out");
+    const cache = path.join(root, "cache");
+    const result = await runScript([
+      "win32",
+      "x64",
+      "--config",
+      configPath,
+      "--out",
+      out,
+      "--cache",
+      cache,
+    ]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(fs.readdirSync(out).sort(), [
+      "LICENSE",
+      "NOTICES.md",
+      "cua-driver.exe",
+      "manifest.json",
+    ]);
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(out, "manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.driver, "cua-fixture");
+    assert.equal(manifest.executable, "cua-driver.exe");
+    assert.deepEqual(manifest.removed, ["cua_driver_sdk.dll"]);
+  } finally {
+    await server.close();
+  }
+});
+
 test("the pinned drivers.json is complete for every packaged target", () => {
   const config = JSON.parse(
     fs.readFileSync("scripts/computer-use/drivers.json", "utf8"),
   );
-  const driver = config.drivers[config.default];
-  assert.equal(config.default, "open-computer-use");
-  assert.equal(driver.license, "MIT");
-  assert.match(driver.tarball.url, /^https:\/\/registry\.npmjs\.org\//);
-  assert.match(driver.tarball.sha256, /^[0-9a-f]{64}$/);
-  assert.match(driver.tarball.integrity, /^sha512-/);
-  assert.match(driver.commit, /^[0-9a-f]{40}$/);
-  // Claudex packages macOS (both architectures) and Windows x64.
+  assert.equal(config.default, "cua-driver");
+
+  const cua = config.drivers["cua-driver"];
+  assert.equal(cua.license, "MIT");
+  assert.match(cua.commit, /^[0-9a-f]{40}$/);
+  assert.ok(
+    fs.existsSync(path.join("scripts/computer-use", cua.licenseFile.localPath)),
+    "cua-driver license file exists",
+  );
+  assert.equal(
+    sha256(
+      fs.readFileSync(
+        path.join("scripts/computer-use", cua.licenseFile.localPath),
+      ),
+    ),
+    cua.licenseFile.sha256,
+  );
+  for (const target of ["darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"]) {
+    const layout = cua.layouts[cua.targets[target]];
+    assert.ok(layout, target);
+    assert.match(layout.tarball.url, /^https:\/\/github\.com\/trycua\/cua\/releases\/download\//);
+    assert.match(layout.tarball.sha256, /^[0-9a-f]{64}$/);
+    assert.match(layout.files[layout.executable], /^[0-9a-f]{64}$/, target);
+  }
+  assert.ok(
+    fs.existsSync(path.join("scripts/computer-use", cua.notices)),
+    "cua-driver notices file exists",
+  );
+  // Embedded in-process mode with telemetry and update checks disabled.
+  assert.equal(cua.env.base.CUA_DRIVER_EMBEDDED, "1");
+  assert.equal(cua.env.base.CUA_TELEMETRY_ENABLED, "0");
+  assert.equal(cua.env.base.CUA_DRIVER_RS_UPDATE_CHECK, "0");
+  assert.ok(cua.args.includes("--direct") && cua.args.includes("--embedded"));
+
+  // Legacy fallback open-computer-use remains complete and pinned.
+  const ocu = config.drivers["open-computer-use"];
+  assert.equal(ocu.license, "MIT");
+  assert.match(ocu.tarball.url, /^https:\/\/registry\.npmjs\.org\//);
+  assert.match(ocu.tarball.sha256, /^[0-9a-f]{64}$/);
+  assert.match(ocu.tarball.integrity, /^sha512-/);
+  assert.match(ocu.commit, /^[0-9a-f]{40}$/);
   for (const target of ["darwin-arm64", "darwin-x64", "win32-x64"]) {
-    const layout = driver.layouts[driver.targets[target]];
+    const layout = ocu.layouts[ocu.targets[target]];
     assert.ok(layout, target);
     assert.match(layout.files[layout.executable], /^[0-9a-f]{64}$/, target);
   }
-  assert.equal(driver.layouts.macos.resign, "adhoc");
+  assert.equal(ocu.layouts.macos.resign, "adhoc");
   assert.ok(
-    fs.existsSync(path.join("scripts/computer-use", driver.notices)),
-    "notices file exists",
+    fs.existsSync(path.join("scripts/computer-use", ocu.notices)),
+    "open-computer-use notices file exists",
   );
-  // The in-process mode keeps Claudex as the only caller of the driver.
-  assert.equal(driver.env.base.OPEN_COMPUTER_USE_DISABLE_APP_AGENT_PROXY, "1");
+  assert.equal(ocu.env.base.OPEN_COMPUTER_USE_DISABLE_APP_AGENT_PROXY, "1");
   assert.equal(
-    driver.env.base.OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS,
+    ocu.env.base.OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS,
     "0",
   );
 });

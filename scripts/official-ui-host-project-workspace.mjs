@@ -1,242 +1,543 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const hostProjectWorkspaceRevision = "claudex-project-workspace-v3";
+export const hostProjectWorkspaceRevision = "claudex-project-workspace-v5";
 export const hostProjectWorkspaceAsset = {
   file: "assets/v1/claudex-host-project-workspace.js",
   source: "scripts/official-host/project-workspace.mjs",
 };
 
 const scopeImport = 'from "./claudex-host-project-workspace.js";';
-const visibilityTitle = 'i(O, { defaultMessage: "Create a personal project", id: "6/5xih" })';
-const matchingRoles = 'u.capabilities.includes("api") || u.capabilities.includes("raven")';
+const defaultFileViewerChunk = "ca12e49f2-CTHhEeDS.js";
+const visibilityTitle = 'a(M,{defaultMessage:"Create a personal project",id:"6/5xihDbh3"})';
 
-const rules = {
-  "shared-6-abVJ5RR0.js": [
-    ['    { activeOrganization: l } = ce(),\n    u = nY(),', '    { activeOrganization: l, claudexProjectWorkspace } = ce(),\n    u = nY(),'],
-    ['    ee = J2($, 29, c, K) ? K2($, 29, c, K, !c || !An(K.status)) : $[31],', '    ee = !claudexProjectWorkspace && (J2($, 29, c, K) ? K2($, 29, c, K, !c || !An(K.status)) : $[31]),'],
-  ],
-  "shared-120-CuvT_xum.js": [
-    ['function lt(e) {\n  let $ = J9(15),', `const ClaudexProjectFilesDialog = IO({
-  entry: {
-    id: "claudex_project_files_dialog",
-    tier: "T2",
-    load: () => import("./ca12e49f2-BafUhOMK.js"),
+const chunkSpecs = [
+  {
+    role: "composer-upsell",
+    defaultFile: "shared-34-9ixXn1w2.js",
+    match: (s) =>
+      s.includes("a=wo(),o=Pt(),s=Gn(),c=Dn(),l=Uh(),u=dw(),") &&
+      s.includes('H=Cc("work_across_apps")') &&
+      s.includes("q=J2($,11,s,H)?K2($,11,s,H,!s||!HS(H.status)):$[13],"),
+    rules: () => [
+      [
+        "a=wo(),o=Pt(),s=Gn(),c=Dn(),l=Uh(),u=dw(),",
+        "a=wo(),o=Pt(),s=Gn(),c=Dn(),l=Uh(),u=dw(),{claudexProjectWorkspace}=Fn(),",
+      ],
+      [
+        "q=J2($,11,s,H)?K2($,11,s,H,!s||!HS(H.status)):$[13],",
+        "q=!claudexProjectWorkspace&&(J2($,11,s,H)?K2($,11,s,H,!s||!HS(H.status)):$[13]),",
+      ],
+    ],
   },
-  pick: (module) => module.ProjectFilesDialog,
-  options: { ssr: !1, suspense: !0 },
-}).Component;
-function lt(e) {
-  const { claudexProjectWorkspace } = ce();
-  const [previewOpen, setPreviewOpen] = Zt(!1);
-  let $ = J9(15),`],
-    ['  return J4($, 10, t, s, o, i)\n    ? K4(', `  if (claudexProjectWorkspace && t.preview_url) {
-    return aC(hx, { children: [
-      gl(GX, { ...i, file: t, handleRemove: s, isLoading: o, handleClick: () => setPreviewOpen(!0) }),
-      previewOpen && gl(GW, { fallback: null, children: gl(ClaudexProjectFilesDialog, {
-        project: { uuid: r },
-        open: previewOpen,
-        onOpenChange: setPreviewOpen,
-        canEditKnowledgeBase: e.canEditKnowledgeBase,
-        pendingAttachments: [],
-        selectRequest: { key: t.file_uuid, seq: 1 },
-      }) }),
-    ] });
+  {
+    role: "file-card-preview",
+    defaultFile: "c52b32660-BxE8rv47.js",
+    match: (s) =>
+      s.includes("function tt(e){let $=J9(17),") &&
+      s.includes('downloadSource:"files-api"'),
+    rules: (ctx) => [
+      [
+        /import\{\$o as t,Eo as n,Jo as r,Ko as i,Ms as a,Ns as o,Qo as s,Xo as c,Yo as l,Zo as u,gs as d,ws as f\}from"(\.\/vendor-frame-[^"]+\.js)"/,
+        'import{$o as t,Eo as n,Jo as r,Jo as __claudexWrap,Ko as i,Ko as __claudexFragment,Ms as a,Ns as o,Qo as s,Xo as c,Yo as l,Zo as u,Zo as __claudexChildren,gs as d,ws as f}from"$1"',
+      ],
+      [
+        /import\{Cy as P,WC as te\}from"(\.\/shared-12-[^"]+\.js)"/,
+        'import{Cy as P,VC as __claudexSuspense,WC as te}from"$1"',
+      ],
+      [
+        "function tt(e){let $=J9(17),",
+        `const ClaudexProjectFilesDialog=te({entry:{id:"claudex_project_files_dialog",tier:"T2",load:()=>import("./${ctx.fileViewerChunk}")},pick:e=>e.ProjectFilesDialog,options:{ssr:!1,suspense:!0}}).Component;` +
+          `function tt(e){const{claudexProjectWorkspace}=O();const[previewOpen,setPreviewOpen]=o(!1);let $=J9(17),`,
+      ],
+      [
+        'return N4($,12,t,d,l,i,0)||($[16]=s(H,{...i,file:t,handleRemove:d,isLoading:l,downloadSource:"files-api"}))',
+        'if(claudexProjectWorkspace&&t.preview_url)return __claudexWrap(__claudexFragment,__claudexChildren(s(H,{...i,file:t,handleRemove:d,isLoading:l,downloadSource:"files-api",handleClick:()=>setPreviewOpen(!0)}),previewOpen&&s(__claudexSuspense,{fallback:null,children:s(ClaudexProjectFilesDialog,{project:{uuid:r},open:previewOpen,onOpenChange:setPreviewOpen,canEditKnowledgeBase:e.canEditKnowledgeBase,pendingAttachments:[],selectRequest:{key:t.file_uuid,seq:1}})})));return N4($,12,t,d,l,i,0)||($[16]=s(H,{...i,file:t,handleRemove:d,isLoading:l,downloadSource:"files-api"}))',
+      ],
+    ],
+  },
+  {
+    role: "project-detail",
+    defaultFile: "c71dee58b-YJuZfrlt.js",
+    match: (s) =>
+      s.includes("function T_(e){let $=J9(17),") &&
+      s.includes("function rE(e){let $=J9(50),") &&
+      s.includes("function tE(e){let $=J9(11),") &&
+      s.includes("function oE(e){let $=J9(27),"),
+    rules: (ctx) => [
+      [
+        "function T_(e){let $=J9(17),",
+        `const ClaudexProjectFileContent=kr({entry:{id:"claudex_project_file_content",tier:"T2",load:()=>import("./${ctx.fileViewerChunk}")},pick:e=>e.ClaudexProjectFileContent,options:{ssr:!1,suspense:!0}}).Component;` +
+          `function T_(e){const{claudexProjectWorkspace}=Qe();let $=J9(17),`,
+      ],
+      [
+        "C=N4($,11,o,_,f,m,0)||(",
+        "C=claudexProjectWorkspace&&t.preview_url?d(Or,{fallback:null,children:d(ClaudexProjectFileContent,{file:t,scrollFade:!0})}):N4($,11,o,_,f,m,0)||(",
+      ],
+      [
+        'u=r==="cowork"&&(!s||l)?"chat":r,f=u!==r,p=N1($,0,f,e=>d(Gn,{shows:f?us.chat:"address",children:e})),',
+        "",
+      ],
+      [
+        "dataUpdatedAt:S}=Va(t,!0,m),C=h!==void 0,",
+        'dataUpdatedAt:S}=Va(t,!0,m),u=r==="cowork"&&s&&!l&&h?.claudex_local_cowork===true?"cowork":"chat",f=u==="chat",p=N1($,0,f,e=>d(Gn,{shows:f?us.chat:"address",children:e})),C=h!==void 0,',
+      ],
+      [
+        "function tE(e){",
+        'export function ClaudexProjectReadError(e){return d(tE,{uuid:e.uuid??"",focusOwedRef:e.focusOwedRef??{current:null},onRetry:e.onRetry})}function tE(e){',
+      ],
+      [
+        "function ub(e){let $=J9(1),{project:t,isProjectShared:n,memoryShown:r}=e,{account:i}=Qe(),a=rt(),",
+        "function ub(e){let $=J9(1),{project:t,isProjectShared:n,memoryShown:r}=e,{account:i,claudexProjectWorkspace:workspace}=Qe(),a=rt()||!!workspace,",
+      ],
+      [
+        "function mb(e){let $=J9(17),t=Z(),n=rt(),r=Qe().activeOrganization?.name,",
+        "function mb(e){let $=J9(17),t=Z(),{activeOrganization:__claudexOrg,claudexProjectWorkspace:workspace}=Qe(),n=rt()||!!workspace,r=__claudexOrg?.name,",
+      ],
+      [
+        "N=rt(),P=tt(),F=r?.type===Ja.Haystack,",
+        "{claudexProjectWorkspace:workspace}=Qe(),N=rt()||!!workspace,P=tt(),F=r?.type===Ja.Haystack,",
+      ],
+      [
+        'ge=rt(),[_e,ve]=Ew(v,"chats"),',
+        '{claudexProjectWorkspace:workspace}=Qe(),ge=rt()||!!workspace,[_e,ve]=Ew(v,"chats"),',
+      ],
+      [
+        "y instanceof Be&&y.statusCode===403&&_.push(Rn(t,y.statusCode))",
+        "QT(y)&&_.push(Rn(t,y.statusCode))",
+      ],
+    ],
+  },
+  {
+    role: "root-layout-selection",
+    defaultFile: "shared-52-Bvj06GqV.js",
+    // Note: in 18.35363.2 ion-dist, chatTab and the standalone /_withSidebar/chat/$uuid route
+    // were removed upstream, so only the root router layout selection wrapper is needed here.
+    match: (s) =>
+      s.includes("function _l(){let $=J9(1);return N0($,0,0)||($[0]=i(Ir,u(gl,{})))}"),
+    prepend: `import { us as __claudexCreateContext, Ns as __claudexUseState, Qo as __claudexJsx } from "./vendor-frame-Dj8s_jIO.js";\nfunction ClaudexProjectSelection({ children }) { const Ctx = (globalThis.__claudexProjectSelectionCtx ??= __claudexCreateContext(null)); const [selection, select] = __claudexUseState(null); return __claudexJsx(Ctx.Provider, { value: { selection, select }, children }); }\n`,
+    rules: () => [
+      [
+        "function _l(){let $=J9(1);return N0($,0,0)||($[0]=i(Ir,u(gl,{})))}",
+        "function _l(){let $=J9(1);return N0($,0,0)||($[0]=u(ClaudexProjectSelection,{children:i(Ir,u(gl,{}))}))}",
+      ],
+    ],
+  },
+  {
+    role: "account-context",
+    defaultFile: "shared-0-Bs78JH-j.js",
+    match: (s) =>
+      s.includes("Must call inside CurrentAccountProvider") &&
+      s.includes("eO=()=>w(zD),") &&
+      s.includes("function T2(){let $=J9(7),e=J().activeOrganization,"),
+    rules: () => [
+      [
+        'nO="__qk_hint_account_uuid";function rO(){',
+        'nO="__qk_hint_account_uuid";' +
+          'export function ClaudexProjectAccount({workspace,children}){const accountContext=J();return workspace?y(zD.Provider,{...accountContext,claudexProjectWorkspace:workspace,claudexProjectPersonalOrganizationUuid:accountContext.activeOrganization?.uuid,activeOrganization:{uuid:workspace.uuid,name:workspace.name,capabilities:["chat"]}},children):children;}' +
+          "function rO(){",
+      ],
+      [
+        'function T2(){let $=J9(7),e=J().activeOrganization,t=W0(),n=T(w2),r=N1($,0,e?.capabilities,0)||($[1]=e?.capabilities??[]);return J2($,2,r,t)||J2($,4,e?.uuid,n)?I2($,4,Z2($,2,!!e?.uuid&&!t&&(n||r.includes("api")||r.includes("raven")),r,t),e?.uuid,n):$[6]}',
+        'function T2(){let $=J9(7),{activeOrganization:e,claudexProjectWorkspace:workspace}=J(),t=W0(),n=T(w2),r=N1($,0,e?.capabilities,0)||($[1]=e?.capabilities??[]);return!!e?.uuid&&!t&&(!!workspace||(J2($,2,r,t)||J2($,4,e?.uuid,n)?I2($,4,Z2($,2,!!e?.uuid&&!t&&(n||r.includes("api")||r.includes("raven")),r,t),e?.uuid,n):$[6]))}',
+      ],
+    ],
+  },
+  {
+    role: "hub-and-sharing-gates",
+    defaultFile: "shared-3-BSvr9NdN.js",
+    match: (s) =>
+      s.includes('function LF(e,t){"use no memo";') &&
+      s.includes("function Hm(e){return Vm[e].useAvailable()}") &&
+      s.includes('public_projects:G({feature:"public_projects"'),
+    prepend: `const isClaudexProjectChat = (a, c) => !!a && globalThis.__claudexProjectChats?.get(c) === a;\n`,
+    rules: () => [
+      [
+        'function LF(e,t){"use no memo";',
+        'function LF(e,t){"use no memo";const __claudexAcc=Nn();',
+      ],
+      [
+        'return gP.now?.()?{mode:"c3",hubEligible:!0,hubLook:!1,verdictLatched:!0}:',
+        'if(__claudexAcc?.claudexProjectWorkspace||isClaudexProjectChat(__claudexAcc?.account?.uuid,e))return{mode:"c1",hubEligible:!1,hubLook:!1,verdictLatched:!1};return gP.now?.()?{mode:"c3",hubEligible:!0,hubLook:!1,verdictLatched:!0}:',
+      ],
+      [
+        "function Hm(e){return Vm[e].useAvailable()}",
+        'function Hm(e){const workspace=Nn()?.claudexProjectWorkspace;const original=Vm[e].useAvailable();if(!workspace||(e!=="project_sharing"&&e!=="public_projects"))return original;const allowed=workspace.project_sharing_enabled&&(e==="project_sharing"||workspace.public_projects_enabled);return allowed?Kp:{status:"blocked_by_org_admin",isAvailable:!1,isPolicyBlocked:!0,isUpsellEligible:!1}}',
+      ],
+    ],
+  },
+  {
+    role: "chat-create-project-routing",
+    defaultFile: "shared-26-X6pccS4w.js",
+    match: (s) =>
+      s.includes("function mj(e){let $=J9(24),") &&
+      s.includes("let o=ql(),s=ru(),c=L(kb),") &&
+      s.includes("let t=c?{...e,chatStartedFrom:c}:e,"),
+    prepend: `const rememberClaudexProjectChat = (a, c) => (globalThis.__claudexProjectChats ??= new Map()).set(c, a);\n`,
+    rules: () => [
+      [
+        "let o=ql(),s=ru(),c=L(kb),",
+        "const{account:__claudexAcc,claudexProjectWorkspace}=Cn(),__claudexHubComposer=ql(),__claudexWsRef=g(null);__claudexWsRef.current={accountUuid:__claudexAcc?.uuid,ws:claudexProjectWorkspace,projectUuid:i};let o=i||claudexProjectWorkspace?null:__claudexHubComposer,s=ru(),c=L(kb),",
+      ],
+      [
+        "h=N1($,12,m,(e,t)=>{p.current!==void 0&&t.chatStartedFrom!==void 0&&!t.is_temporary&&Go(e,p.current),m?.(e,t)}),",
+        "h=N1($,12,m,(e,t)=>{if(__claudexWsRef.current.projectUuid||__claudexWsRef.current.ws)rememberClaudexProjectChat(__claudexWsRef.current.accountUuid,e);p.current!==void 0&&t.chatStartedFrom!==void 0&&!t.is_temporary&&Go(e,p.current),m?.(e,t)}),",
+      ],
+      [
+        "let t=c?{...e,chatStartedFrom:c}:e,",
+        "let __claudexWs=__claudexWsRef.current.ws,t=c||e.project_uuid||__claudexWs?{...e,...c&&{chatStartedFrom:c},...(e.project_uuid||__claudexWs)&&{tool_search_mode:null}}:e,",
+      ],
+    ],
+  },
+  {
+    role: "tool-search-gate",
+    defaultFile: "c15d0fe8c-Czb7T0Bn.js",
+    match: (s) =>
+      s.includes("function Iw(e,t,n){") &&
+      s.includes("o=lt()?.account?.settings?.enabled_mcp_tools,s=Tl(t),"),
+    rules: () => [
+      [
+        "o=lt()?.account?.settings?.enabled_mcp_tools,s=Tl(t),",
+        '__claudexAcc=lt(),o=__claudexAcc?.account?.settings?.enabled_mcp_tools,s=Tl(t)&&!__claudexAcc?.claudexProjectWorkspace&&!(typeof __claudexTextChatProtocol==="function"&&__claudexTextChatProtocol(__claudexAcc)),',
+      ],
+    ],
+    optionalRules: [
+      [
+        "function __claudexTextChatProtocol(state) {\n  const account = state?.account, org = state?.activeOrganization;",
+        "function __claudexTextChatProtocol(state) {\n  const account = state?.account;\n  const org = state?.claudexProjectWorkspace ? { uuid: state.claudexProjectPersonalOrganizationUuid } : state?.activeOrganization;",
+      ],
+      [
+        "function __claudexKnownChatPath(pathname, state) {\n  return ",
+        "function __claudexKnownChatPath(pathname, state) {\n  return /^\\/(?:cowork\\/)?project\\/[^/]+\\/?$/.test(pathname) || ",
+      ],
+    ],
+  },
+  {
+    role: "project-create-route",
+    defaultFile: "c9641d4ba-B6Iau7HY.js",
+    match: (s) =>
+      s.includes("export{Q as ProjectsCreateRoute}") &&
+      s.includes(visibilityTitle),
+    prepend: `import { ClaudexProjectScope } ${scopeImport}\n`,
+    rules: () => [
+      [
+        /import\{Am as h,Gt as g,Il as _,Om as v\}from"(\.\/shared-0-[^"]+\.js)"/,
+        'import{Am as h,Eh as useProjectAccount,Gt as g,Il as _,Om as v}from"$1"',
+      ],
+      [
+        "function X(){let $=J9(31),",
+        "function X(){const projectWorkspace=useProjectAccount().claudexProjectWorkspace;let $=J9(31),",
+      ],
+      [
+        "{0:A,1:j}=i(ae),",
+        '{0:A,1:j}=i(()=>projectWorkspace?"classic":ae()),',
+      ],
+      [
+        "function he(e){let $=J9(11),",
+        "function he(e){const workspace=useProjectAccount().claudexProjectWorkspace;let $=J9(11),",
+      ],
+      [
+        "function ve(n){let $=J9(24),",
+        "function ve(n){const workspace=useProjectAccount().claudexProjectWorkspace;let $=J9(24),",
+      ],
+      [
+        visibilityTitle,
+        `(workspace?a(M,{defaultMessage:"Create project",id:"1dkWFB"}):${visibilityTitle})`,
+        2,
+      ],
+      [
+        "var Q=X;export{Q as ProjectsCreateRoute};",
+        "var Q=()=>a(ClaudexProjectScope,{children:a(X,{})});export{Q as ProjectsCreateRoute};",
+      ],
+    ],
+  },
+  {
+    role: "projects-list",
+    defaultFile: "c1b9abf13-BdtvDXNM.js",
+    match: (s) =>
+      s.includes("function Wi(e){let $=J9(226),") &&
+      s.includes("export{ca as ProjectsListInCode,aa as ProjectsListRoute,ua as ProjectsNoPermissionRoute}"),
+    prepend: `import { ClaudexProjectScope, useClaudexProjectMenu } ${scopeImport}\n`,
+    rules: () => [
+      [
+        "function Wi(e){let $=J9(226),",
+        "function Wi(e){const workspace=k().claudexProjectWorkspace;let $=J9(226),",
+      ],
+      [
+        "C=ge(),w=Mi();",
+        "C=ge()||!!workspace,w=Mi();",
+      ],
+      [
+        "tt=lt(),nt=tt&&",
+        "tt=lt()&&!workspace,nt=tt&&",
+      ],
+      [
+        'K=ki(N==="team"&&!F&&!R),',
+        'K=ki(!workspace&&N==="team"&&!F&&!R),',
+      ],
+      [
+        "Fr=R?void 0:mr,",
+        "workspaceMenu=useClaudexProjectMenu(S,Me),Fr=workspaceMenu?R?[workspaceMenu]:[workspaceMenu,...mr]:R?void 0:mr,",
+      ],
+      [
+        "function ta(e){let $=J9(47),",
+        "function ta(e){const workspace=k().claudexProjectWorkspace;let $=J9(47),",
+      ],
+      [
+        '{routing:E,settled:ie}=re,ae=n?"browse_header":"projects_page_new",oe=E!=="classic",D=E==="classic_with_new",se=E==="new_with_classic"||D,',
+        '{routing:E,settled:vendorSettled}=re,ie=!!workspace||vendorSettled,ae=n?"browse_header":"projects_page_new",oe=!workspace&&E!=="classic",D=!workspace&&E==="classic_with_new",se=!workspace&&(E==="new_with_classic"||D),',
+      ],
+      [
+        "function aa(){let $=J9(1);return y(sa,[]),y(oa,[]),N0($,0,0)||($[0]=l(ra,{}))}",
+        "function aa(){let $=J9(1);return y(sa,[]),y(oa,[]),N0($,0,0)||($[0]=l(ClaudexProjectScope,{children:l(ra,{})}))}",
+      ],
+    ],
+  },
+  {
+    role: "project-create-form",
+    defaultFile: "c4a0274e5-CGjxsNm_.js",
+    match: (s) =>
+      s.includes("function St(i){let $=J9(143),") &&
+      s.includes("let n={...N,type:j??N.type,"),
+    rules: () => [
+      [
+        "function St(i){let $=J9(143),",
+        "function St(i){const workspace=S().claudexProjectWorkspace;let $=J9(143),",
+      ],
+      [
+        "Oe=ae(),Ae=ie(),",
+        "Oe=ae()||!!workspace,Ae=ie(),",
+      ],
+      [
+        "let n={...N,type:j??N.type,",
+        'let n={...N,...workspace&&!N.is_private?{organization_role:"view"}:{},type:j??N.type,',
+      ],
+    ],
+  },
+  {
+    role: "project-routes",
+    defaultFile: "cce610d10-n7I74Qib.js",
+    match: (s) =>
+      s.includes("export{k as CoworkProjectRoute,O as ProjectDetailRoute,A as ProjectSetupRoute}"),
+    rules: () => [
+      [
+        /import\{a as y,i as b,n as x\}from"(\.\/c71dee58b-[^"]+\.js)";/,
+        `import{a as y,i as b,n as x,ClaudexProjectReadError}from"$1";import{ClaudexProjectScope}${scopeImport}function ProjectScope({uuid,children}){return t(ClaudexProjectScope,{projectUuid:uuid,pending:t(l,{}),renderError:onRetry=>t(ClaudexProjectReadError,{onRetry}),children});}`,
+      ],
+      [
+        "t(x,{uuid:e.uuid})",
+        "t(ProjectScope,{uuid:e.uuid,children:t(x,{uuid:e.uuid})})",
+      ],
+      [
+        't(x,{uuid:e.uuid,composer:"cowork"})',
+        't(ProjectScope,{uuid:e.uuid,children:t(x,{uuid:e.uuid,composer:"cowork"})})',
+      ],
+      [
+        "t(E,{uuid:e.uuid})",
+        "t(ProjectScope,{uuid:e.uuid,children:t(E,{uuid:e.uuid})})",
+      ],
+    ],
+  },
+  {
+    role: "project-queries",
+    defaultFile: "shared-18-Bt3NXvw5.js",
+    match: (s) =>
+      s.includes("function mq(){let{account:e,activeOrganization:t}=Y(),n=DK(),r=fl().isAvailable;") &&
+      s.includes("function G4(){let e=te(Li);return or()||e}") &&
+      s.includes("function q4(e,t=!0,n){let{activeOrganization:r}=Y(),i=r?.uuid;"),
+    rules: () => [
+      [
+        "function mq(){let{account:e,activeOrganization:t}=Y(),n=DK(),r=fl().isAvailable;return!!t&&e?.is_verified!==!1&&n&&r}",
+        "function mq(){let{account:e,activeOrganization:t,claudexProjectWorkspace:workspace}=Y(),n=DK(),r=fl().isAvailable;return!!t&&(!!workspace||e?.is_verified!==!1&&n&&r)}",
+      ],
+      [
+        "function G4(){let e=te(Li);return or()||e}",
+        "function G4(){const workspace=Y().claudexProjectWorkspace;let e=te(Li);return!workspace&&(or()||e)}",
+      ],
+      [
+        'function q4(e,t=!0,n){let{activeOrganization:r}=Y(),i=r?.uuid;return W(Pp(i,e),{queryKey:n?.quiet===!0?[...Vp(e),"quiet"]:Vp(e),',
+        'function ClaudexProjectAccounts(e,account,workspace){return workspace?[...Vp(e),{orgUuid:workspace.uuid,accountUuid:account?.uuid}]:Vp(e)}function q4(e,t=!0,n){let{activeOrganization:r,account,claudexProjectWorkspace:workspace}=Y(),i=r?.uuid,__key=ClaudexProjectAccounts(e,account,workspace);return W(Pp(i,e),{queryKey:n?.quiet===!0?[...__key,"quiet"]:__key,',
+      ],
+    ],
+  },
+  {
+    role: "project-share-modal",
+    defaultFile: "c8d15a635-DY5axcvM.js",
+    match: (s) =>
+      s.includes('c=Ge("project member mutation failed"),l=Ce(e);') &&
+      s.includes('queryKey:["project_accounts_list",{projectUuid:e}]') &&
+      s.includes("{activeOrganization:Be,account:Ve}=ne(),"),
+    rules: () => [
+      [
+        'function ot(e,t){let{account:n,activeOrganization:r}=ne(),i=t===n?.uuid,a=r?.uuid,o=ge(),s=C(),c=Ge("project member mutation failed"),l=Ce(e);',
+        'function ClaudexProjectAccountsKey(e,account,workspace){return workspace?[...Ce(e),{orgUuid:workspace.uuid,accountUuid:account?.uuid}]:Ce(e)}function ot(e,t){let{account:n,activeOrganization:r,claudexProjectWorkspace:workspace}=ne(),i=t===n?.uuid,a=r?.uuid,o=ge(),s=C(),c=Ge("project member mutation failed"),l=ClaudexProjectAccountsKey(e,n,workspace);',
+      ],
+      [
+        'function st(e,t="",n){let r=y(),i=ge();return h(()=>`/api/organizations/${r}/projects/${e}/accounts_bulk${t}`,"POST",{networkMode:"always",meta:{noToast:n},onMutate:()=>w(r,e),onSuccess(){i.invalidateQueries({queryKey:["project_accounts_list",{projectUuid:e}]})}})}',
+        'function st(e,t="",n){let{activeOrganization:__org,account:__acc,claudexProjectWorkspace:workspace}=ne(),r=__org?.uuid,i=ge();return h(()=>`/api/organizations/${r}/projects/${e}/accounts_bulk${t}`,"POST",{networkMode:"always",meta:{noToast:n},onMutate:()=>w(r,e),onSuccess(){i.invalidateQueries({queryKey:ClaudexProjectAccountsKey(e,__acc,workspace)})}})}',
+      ],
+      [
+        "{activeOrganization:Be,account:Ve}=ne(),",
+        "{activeOrganization:Be,account:Ve,claudexProjectWorkspace:workspace}=ne(),",
+      ],
+      [
+        "_n=N1($,40,c,0)||($[41]={enabled:c}),vn=qe(_n),{data:R}=Je(c?d.uuid:void 0),",
+        "_n={enabled:c&&!workspace},vn=qe(_n)&&!workspace,{data:R}=Je(c&&!workspace?d.uuid:void 0),",
+      ],
+      [
+        "sr=J1($,111,d.uuid)?I1($,111,new URL(`/project/${d.uuid}`,window.location.origin).toString(),d.uuid):$[112],",
+        "sr=new URL(`/project/${d.uuid}`,(workspace?Ve?.claudex_project_share_origin:void 0)??window.location.origin).toString(),",
+      ],
+    ],
+  },
+];
+
+export const hostProjectWorkspaceFiles = chunkSpecs.map((spec) => spec.defaultFile);
+
+function assertMutableDir(dir) {
+  const realDir = fs.realpathSync(dir);
+  if (
+    realDir.split(path.sep).includes(".restore") ||
+    realDir.includes(`${path.sep}work${path.sep}official-18.35363.2`)
+  ) {
+    throw Error("Official source archives are immutable");
   }
-  return J4($, 10, t, s, o, i)
-    ? K4(`],
-    ['function uZ(e) {\n  let $ = J9(24),', `const ClaudexProjectFileContent = IO({
-  entry: {
-    id: "claudex_project_file_content",
-    tier: "T2",
-    load: () => import("./ca12e49f2-BafUhOMK.js"),
-  },
-  pick: (module) => module.ClaudexProjectFileContent,
-  options: { ssr: !1, suspense: !0 },
-}).Component;
-function uZ(e) {
-  const { claudexProjectWorkspace } = ce();
-  let $ = J9(24),`],
-    ['    _ = J4($, 16, i, d, c, u)\n      ? K4(', `    _ = claudexProjectWorkspace && t.preview_url
-      ? gl(GW, { fallback: null, children: gl(ClaudexProjectFileContent, { file: t, scrollFade: !0 }) })
-      : J4($, 16, i, d, c, u)
-      ? K4(`],
-  ],
-  "shared-46-BL5bnnMV.js": [
-    ['function jt() {\n  let $ = J9(1);', `import { ClaudexProjectChatRoute, ClaudexProjectSelection } ${scopeImport}
-function jt() {
-  let $ = J9(1);`],
-    ['K0($, 0, tT(Aj, { children: tT(yi, {}) }))', 'K0($, 0, tT(ClaudexProjectSelection, { children: tT(Aj, { children: tT(yi, {}) }) }))'],
-    ['function js() {\n  let $ = J9(279);', `function js() {
-  const { uuid } = eU();
-  return tT(ClaudexProjectChatRoute, {
-    conversationUuid: uuid,
-    pending: tT(pU, { className: "flex h-full" }),
-    children: tT(ClaudexChatPage, {}),
-  });
+  return realDir;
 }
-function ClaudexChatPage() {
-  let $ = J9(279);`],
-  ],
-  "shared-l-p-m-w-2-BMCa56Vr.js": [
-    ['  Q6 = () => _T(cS);', `  Q6 = () => _T(cS);
-export function ClaudexProjectAccount({ workspace, children }) {
-  const accountContext = ce();
-  return workspace ? gl(cS.Provider, {
-    value: {
-      ...accountContext,
-      claudexProjectWorkspace: workspace,
-      claudexProjectPersonalOrganizationUuid: accountContext.activeOrganization?.uuid,
-      activeOrganization: { uuid: workspace.uuid, name: workspace.name, capabilities: ["chat"] },
-    },
-    children,
-  }) : children;
-}`],
-  ],
-  "shared-l-p-m-w-3-B5uNmf7O.js": [
-    ['function Jm(e, t) {\n  "use no memo";\n  let n = gH(),', `import { isClaudexProjectChat } ${scopeImport}
-function Jm(e, t) {
-  "use no memo";
-  const accountContext = Q6();
-  let n = gH(),`],
-    ['  if (!h) return { mode: oC(n), hubEligible: !1, hubLook: !1, verdictLatched: !1 };', `  if (accountContext?.claudexProjectWorkspace || isClaudexProjectChat(accountContext?.account?.uuid, e))
-    return { mode: "c1", hubEligible: !1, hubLook: !1, verdictLatched: !1 };
-  if (!h) return { mode: oC(n), hubEligible: !1, hubLook: !1, verdictLatched: !1 };`],
-    ['function Cb(e) {\n  return _b[e].useAvailable();\n}', `function Cb(e) {
-  const workspace = Q6()?.claudexProjectWorkspace;
-  const original = _b[e].useAvailable();
-  if (!workspace || (e !== "project_sharing" && e !== "public_projects")) return original;
-  const allowed = workspace.project_sharing_enabled &&
-    (e === "project_sharing" || workspace.public_projects_enabled);
-  return allowed ? QR : {
-    status: "blocked_by_org_admin",
-    isAvailable: false,
-    isPolicyBlocked: true,
-    isUpsellEligible: false,
-  };
-}`],
-  ],
-  "shared-4-Kt-jV-IU.js": [
-    ['function __claudexTextChatProtocol(state) {\n  const account = state?.account, org = state?.activeOrganization;', `import { rememberClaudexProjectChat } ${scopeImport}
-function __claudexTextChatProtocol(state) {
-  const account = state?.account;
-  const org = state?.claudexProjectWorkspace ? { uuid: state.claudexProjectPersonalOrganizationUuid } : state?.activeOrganization;`],
-    ['function __claudexKnownChatPath(pathname, state) {\n  return ', 'function __claudexKnownChatPath(pathname, state) {\n  return (state?.claudexProjectWorkspace && /^\\/project\\/[^/]+\\/?$/.test(pathname)) || '],
-    ['function gf(e) {\n  let $ = J9(27),', 'function gf(e) {\n  const accountContext = a4();\n  let $ = J9(27),'],
-    ['    d = zZ(t),\n    f = J2($, 5, u, d)', '    d = zZ(t) && !accountContext.claudexProjectWorkspace,\n    f = J2($, 5, u, d)'],
-    ['    j = a4().account?.uuid;\n  return J5($, 17, j, D, k, s, i, t, A, O, E)', '    j = accountContext.account?.uuid;\n  return J5($, 17, j, D, k, s, i, t, A, O, E)'],
-    ['  let a = rh(),\n    o = X5(),', '  const { account, claudexProjectWorkspace } = a4();\n  const hubComposer = rh();\n  let a = claudexProjectWorkspace ? null : hubComposer,\n    o = X5(),'],
-    ['    p = J1($, 10, f)\n      ? K1($, 10, f, (e, t) => {\n          (d.current', `    p = b7((e, t) => {
-          if (claudexProjectWorkspace) rememberClaudexProjectChat(account?.uuid, e);
-          (d.current`],
-    ['            f(e, t));\n        })\n      : $[11],\n    m = J2($, 12, p, i)', '            f(e, t));\n        }, [account?.uuid, claudexProjectWorkspace, f]),\n    m = J2($, 12, p, i)'],
-    ['        let t = s ? { ...e, chatStartedFrom: s } : e,', `        let t = s || claudexProjectWorkspace ? {
-          ...e,
-          ...(s && { chatStartedFrom: s }),
-          ...(claudexProjectWorkspace && { tool_search_mode: null }),
-        } : e,`],
-  ],
-  "shared-140-D6FnSjbS.js": [
-    ['function LB() {\n  let $ = J9(10),', 'function LB() {\n  const accountContext = ys();\n  let $ = J9(10),'],
-    ['    n = ys()?.activeOrganization?.uuid,\n    r = fM(),', '    n = accountContext?.activeOrganization?.uuid,\n    r = fM(),'],
-    ['    a = Mr(),\n    o = EL(),\n    s = gM(),', '    a = Mr(),\n    o = EL() && !accountContext?.claudexProjectWorkspace,\n    s = gM(),'],
-  ],
-  "c1b9abf13-BcRRTBWK.js": [
-    ['function q() {\n  let $ = J9(22),', `import { ClaudexProjectScope } ${scopeImport}
-import { ce as useProjectAccount } from "./shared-l-p-m-w-2-BMCa56Vr.js";
-function q() {
-  const projectWorkspace = useProjectAccount().claudexProjectWorkspace;
-  let $ = J9(22),`],
-    ['    [w, T] = e(J),', '    [w, T] = e(() => projectWorkspace ? "classic" : J()),'],
-    ['function ne() {\n  let $ = J9(10),', 'function ne() {\n  const workspace = useProjectAccount().claudexProjectWorkspace;\n  let $ = J9(10),'],
-    ['function ie(e) {\n  let $ = J9(28),', 'function ie(e) {\n  const workspace = useProjectAccount().claudexProjectWorkspace;\n  let $ = J9(28),'],
-    [visibilityTitle, `(workspace
-              ? i(O, { defaultMessage: "Create project", id: "1dkWFB" })
-              : ${visibilityTitle})`, 2],
-    ['var le = oe,\n  ue = q,', 'var le = () => i(ClaudexProjectScope, { children: i(oe, {}) }),\n  ue = () => i(ClaudexProjectScope, { children: i(q, {}) }),'],
-  ],
-  "c17beaa76-BvSil78R.js": [
-    ['function hi(i) {\n  let $ = J9(203),', `import { useClaudexProjectMenu } ${scopeImport}
-import { ce as useProjectAccount } from "./shared-l-p-m-w-2-BMCa56Vr.js";
-function hi(i) {
-  const workspace = useProjectAccount().claudexProjectWorkspace;
-  let $ = J9(203),`],
-    ['    h = Le(),\n    _ = Be(),', '    h = Le() || !!workspace,\n    _ = Be(),'],
-    ['    te = ie(),\n    J = te && L === "mine"', '    te = ie() && !workspace,\n    J = te && L === "mine"'],
-    ['    nt = ti(L === "team" && !B && !H),', '    nt = ti(!workspace && L === "team" && !B && !H),'],
-    ['    Vn = H ? void 0 : vn,', '    workspaceMenu = useClaudexProjectMenu(m, G),\n    Vn = workspaceMenu ? (H ? [workspaceMenu] : [workspaceMenu, ...vn]) : H ? void 0 : vn,'],
-    ['function Ci() {\n  let $ = J9(48),', 'function Ci() {\n  const workspace = useProjectAccount().claudexProjectWorkspace;\n  let $ = J9(48),'],
-    ['    { routing: S, settled: C } = x,\n    w = S !== "classic",\n    T = S === "new_with_classic",', '    { routing: S, settled: vendorSettled } = x,\n    C = !!workspace || vendorSettled,\n    w = !workspace && S !== "classic",\n    T = !workspace && S === "new_with_classic",'],
-  ],
-  "c4a0274e5-Q8MvhwLz.js": [
-    ['function Oe(t) {\n  let $ = J9(116),', 'function Oe(t) {\n  const workspace = k().claudexProjectWorkspace;\n  let $ = J9(116),'],
-    ['    re = te(),\n    M = ne(),', '    re = te() || !!workspace,\n    M = ne(),'],
-    ['                            ...G,\n                            type: U ?? G.type,', '                            ...G,\n                            ...(workspace && !G.is_private ? { organization_role: "view" } : {}),\n                            type: U ?? G.type,'],
-  ],
-  "cce610d10-Che793Nz.js": [
-    ['import { n as _ } from "./c71dee58b-AkF9Vm4d.js";', `import { n as _, ClaudexProjectReadError } from "./c71dee58b-AkF9Vm4d.js";
-import { ClaudexProjectScope } ${scopeImport}
-function ProjectScope({ uuid, children }) {
-  return t(ClaudexProjectScope, {
-    projectUuid: uuid,
-    pending: t(o, {}),
-    renderError: (onRetry) => t(ClaudexProjectReadError, { onRetry }),
-    children,
-  });
-}`],
-    ['I1($, 0, t(_, { uuid: e.uuid }), e.uuid)', 'I1($, 0, t(ProjectScope, { uuid: e.uuid, children: t(_, { uuid: e.uuid }) }), e.uuid)'],
-    ['I1($, 0, t(v, { params: { uuid: e.uuid } }), e.uuid)', 'I1($, 0, t(ProjectScope, { uuid: e.uuid, children: t(v, { params: { uuid: e.uuid } }) }), e.uuid)'],
-  ],
-  "c71dee58b-AkF9Vm4d.js": [
-    ['function fm(e) {', 'export { fm as ClaudexProjectReadError };\nfunction fm(e) {'],
-    ['    n = _n(),\n    r = hn().activeOrganization?.name,', '    { activeOrganization, claudexProjectWorkspace: workspace } = hn(),\n    n = _n() || !!workspace,\n    r = activeOrganization?.name,'],
-    ['    r = _n(),\n    i = yn(),', '    { claudexProjectWorkspace: workspace } = hn(),\n    r = _n() || !!workspace,\n    i = yn(),'],
-    ['      E = _n(),\n      D = yn(),', '      { claudexProjectWorkspace: workspace } = hn(),\n      E = _n() || !!workspace,\n      D = yn(),'],
-    ['          _ instanceof be && _.statusCode === 403 && h.push("/projects/no-permission");', '          um(_) && h.push("/projects/no-permission");'],
-  ],
-  "shared-m-2-DfdOu-fU.js": [
-    ['function rY() {\n  let { activeOrganization: e } = E_(),\n    t = Ma(),\n    n = zi().isAvailable;\n  return !!e && t && n;', 'function rY() {\n  let { activeOrganization: e, claudexProjectWorkspace: workspace } = E_(),\n    t = Ma(),\n    n = zi().isAvailable;\n  return !!e && (!!workspace || (t && n));'],
-  ],
-  "shared-0-BgsOqC85.js": [
-    ['function Ay() {\n  return k9X();\n}', 'function Ay() {\n  const workspace = a4().claudexProjectWorkspace;\n  const original = k9X();\n  return !workspace && original;\n}'],
-    ['function La(e, t) {\n  let { account: n, activeOrganization: r } = a4(),', 'function ClaudexProjectAccounts(e, account, workspace) {\n  return workspace ? [...CL(e), { orgUuid: workspace.uuid, accountUuid: account?.uuid }] : CL(e);\n}\nfunction La(e, t) {\n  let { account: n, activeOrganization: r, claudexProjectWorkspace: workspace } = a4(),'],
-    ['    l = CL(e);', '    l = ClaudexProjectAccounts(e, n, workspace);'],
-    ['function f4(e, t = !0, n) {\n  let { activeOrganization: r } = a4(),\n    i = r?.uuid;', 'function f4(e, t = !0, n) {\n  let { activeOrganization: r, account, claudexProjectWorkspace: workspace } = a4(),\n    i = r?.uuid, key = ClaudexProjectAccounts(e, account, workspace);'],
-    ['    queryKey: n?.quiet === !0 ? [...CL(e), "quiet"] : CL(e),', '    queryKey: n?.quiet === !0 ? [...key, "quiet"] : key,'],
-    ['function G6(e) {\n  let { activeOrganization: t } = a4(),', 'function G6(e) {\n  let { activeOrganization: t, account, claudexProjectWorkspace: workspace } = a4(),'],
-    ['      r.invalidateQueries({ queryKey: [tr, { projectUuid: e }] });', '      r.invalidateQueries({ queryKey: ClaudexProjectAccounts(e, account, workspace) });'],
-  ],
-  "cd2e30834-Bk60puxO.js": [
-    ['  let { activeOrganization: u } = E(),\n    d = D(),', '  let { activeOrganization: u, claudexProjectWorkspace: workspace } = E(),\n    d = D(),'],
-    [`        (${matchingRoles}),`, `        (!!workspace || ${matchingRoles}),`],
-  ],
-  "c495d62a5-CNOPwu0B.js": [
-    ['    { account: c, activeOrganization: m } = fe(),', '    { account: c, activeOrganization: m, claudexProjectWorkspace: workspace } = fe(),'],
-    ['      !!m?.capabilities.some((e) => e === "api" || e === "raven"),', '      (!!workspace || !!m?.capabilities.some((e) => e === "api" || e === "raven")),'],
-  ],
-  "c8d15a635-a_m0kPca.js": [
-    ['    { activeOrganization: Be, account: Ve } = oe(),', '    { activeOrganization: Be, account: Ve, claudexProjectWorkspace: workspace } = oe(),'],
-    ['    st = de({ enabled: s }),\n    { data: R } = De(s ? f.uuid : void 0),', '    st = de({ enabled: s && !workspace }) && !workspace,\n    { data: R } = De(s && !workspace ? f.uuid : void 0),'],
-    ['    Tt = new URL(`/project/${f.uuid}`, window.location.origin).toString(),', '    Tt = new URL(`/project/${f.uuid}`, (workspace ? Ve?.claudex_project_share_origin : void 0) ?? window.location.origin).toString(),'],
-  ],
-};
 
-export const hostProjectWorkspaceFiles = Object.keys(rules);
+function toIndex(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const dir = assertMutableDir(dirOrIndex);
+    const files = fs.readdirSync(dir).filter((name) => name.endsWith(".js")).sort();
+    const map = new Map();
+    for (const file of files) {
+      map.set(file, fs.readFileSync(path.join(dir, file), "utf8"));
+    }
+    return {
+      dir,
+      files,
+      map,
+      get: (file) => map.get(file),
+      has: (file) => map.has(file),
+      set: (file, next) => map.set(file, next),
+      entries: () => map.entries(),
+    };
+  }
+  if (dirOrIndex instanceof Map) {
+    return {
+      dir: null,
+      files: [...dirOrIndex.keys()].filter((name) => name.endsWith(".js")).sort(),
+      map: dirOrIndex,
+      get: (file) => dirOrIndex.get(file),
+      has: (file) => dirOrIndex.has(file),
+      set: (file, next) => dirOrIndex.set(file, next),
+      entries: () => dirOrIndex.entries(),
+    };
+  }
+  if (
+    dirOrIndex &&
+    typeof dirOrIndex === "object" &&
+    typeof dirOrIndex.get === "function" &&
+    typeof dirOrIndex.set === "function" &&
+    typeof dirOrIndex.entries === "function"
+  ) {
+    return dirOrIndex;
+  }
+  throw Error("Expected a chunk directory path, Map, or ChunkIndex.");
+}
+
+function writeChunkIfBacked(index, file, content) {
+  index.set(file, content);
+  if (typeof index.dir === "string" && index.dir.length > 0) {
+    const dir = assertMutableDir(index.dir);
+    const target = path.join(dir, file);
+    const stat = fs.lstatSync(target);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+      throw Error(`Project workspace output requires an unlinked regular file: ${file}`);
+    }
+    fs.writeFileSync(target, content);
+  }
+}
+
+function applyRule(source, before, after, count, file) {
+  if (typeof before === "string") {
+    const sections = source.split(before);
+    if (sections.length !== count + 1) {
+      throw Error(`Invalid project workspace source anchor in ${file}: ${before}`);
+    }
+    return sections.join(after);
+  }
+  const flags = before.flags.includes("g") ? before.flags : `${before.flags}g`;
+  const matches = [...source.matchAll(new RegExp(before.source, flags))];
+  if (matches.length !== count) {
+    throw Error(`Invalid project workspace source regex anchor in ${file}: ${before.source} (matches=${matches.length})`);
+  }
+  return source.replace(before, after);
+}
+
+function deriveWithContext(file, source, ctx) {
+  if (typeof source !== "string") return source;
+  const matched = chunkSpecs.filter((spec) => spec.match(source));
+  if (matched.length === 0) return source;
+  let output = source;
+  for (const spec of matched) {
+    for (const [before, after, count = 1] of spec.rules(ctx)) {
+      output = applyRule(output, before, after, count, file);
+    }
+    if (spec.optionalRules) {
+      for (const [before, after, count = 1] of spec.optionalRules) {
+        if (typeof before === "string" && output.includes(before)) {
+          output = applyRule(output, before, after, count, file);
+        }
+      }
+    }
+    if (spec.prepend) {
+      output = spec.prepend + output;
+    }
+  }
+  return output;
+}
 
 export function deriveOfficialUiHostProjectWorkspaceModule(file, source) {
-  for (const [before, after, count = 1] of rules[file] ?? []) {
-    const sections = source.split(before);
-    if (sections.length !== count + 1) throw Error(`Invalid project workspace source anchor in ${file}: ${before}`);
-    source = sections.join(after);
-  }
-  return source;
+  return deriveWithContext(file, source, { fileViewerChunk: defaultFileViewerChunk });
 }
 
-export function applyOfficialUiHostProjectWorkspace(directory) {
-  const outputs = hostProjectWorkspaceFiles.map(file => {
-    const target = path.join(directory, file);
-    return [target, deriveOfficialUiHostProjectWorkspaceModule(file, fs.readFileSync(target, "utf8"))];
+function findFileViewerChunk(index) {
+  const hits = [];
+  for (const [file, source] of index.entries()) {
+    if (
+      source.includes("function En(t){") &&
+      source.includes('"project-file-contents"') &&
+      source.includes("ProjectFilesDialog")
+    ) {
+      hits.push(file);
+    }
+  }
+  if (hits.length !== 1) {
+    throw Error(`Semantic project file viewer chunk resolution failed: expected 1 match, got ${hits.length}`);
+  }
+  return hits[0];
+}
+
+export function applyOfficialUiHostProjectWorkspace(dirOrIndex) {
+  const index = toIndex(dirOrIndex);
+  const fileViewerChunk = findFileViewerChunk(index);
+  const ctx = { fileViewerChunk };
+  const resolved = chunkSpecs.map((spec) => {
+    const hits = [];
+    for (const [file, source] of index.entries()) {
+      if (spec.match(source)) hits.push({ file, source });
+    }
+    if (hits.length !== 1) {
+      throw Error(
+        `Semantic project workspace chunk resolution failed (${spec.role}): expected 1 match, got ${hits.length}`,
+      );
+    }
+    return { spec, ...hits[0] };
   });
-  for (const [target, output] of outputs) fs.writeFileSync(target, output);
+  const outputs = resolved.map(({ file, source }) => [file, deriveWithContext(file, source, ctx)]);
+  for (const [file, output] of outputs) {
+    writeChunkIfBacked(index, file, output);
+  }
   return hostProjectWorkspaceRevision;
 }

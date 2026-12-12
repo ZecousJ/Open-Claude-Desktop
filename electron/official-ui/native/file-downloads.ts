@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { NativeHost } from "./host";
+import { latestGeneratedFiles } from "../../../shared/generated-files";
 import { organizationUuid } from "../api/context";
 import { sessionAccountScope } from "./session-account-scope";
-import { officialWorkspaceDownload } from "../../../shared/official-workspace-download";
+import { canReadLocalCoworkFiles, coworkDeliveryPrefix, officialWorkspaceDownload } from "../../../shared/official-workspace-download";
 import { wslFolderUnc } from "../../wsl/paths";
 
 const maxDownloadBytes = 64 * 1024 * 1024;
@@ -170,6 +171,57 @@ export function registerNativeFileDownloads(
           );
       }),
   );
+  async function readCoworkDelivery(source: string, owner: string, name: string) {
+    const parts = source.slice(coworkDeliveryPrefix.length).split("/").map(decodeURIComponent);
+    const [org, sessionId, turnId, fileId, filename] = parts;
+    if (parts.length !== 5 || org !== organizationUuid(owner) || !sessionId?.startsWith("local_") || filename !== name)
+      throw Error("Invalid Cowork file download.");
+    const id = sessionId.slice(6);
+    const conversation = await host.ctx.localLoadConversation?.(id);
+    scope.sync();
+    if (!conversation || conversation.id !== id || !canReadLocalCoworkFiles(conversation, owner))
+      throw Error("The Cowork session is unavailable.");
+    const turn = conversation.turns.find(turn => turn.id === turnId);
+    const file = turn && Array.from(latestGeneratedFiles([turn]).values())
+      .find(file => file.id === fileId && file.name === name && file.state === "ready" && file.operation !== "delete");
+    const missing = () => Error("[DELIVERY_UNAVAILABLE] The recorded file version is unavailable.");
+    const tooLarge = () => Error("[DELIVERY_TOO_LARGE] This file is too large to download.");
+    if (!file) throw missing();
+    if (file.bytes !== undefined && file.bytes > maxDownloadBytes) throw tooLarge();
+    if (file.blob || typeof file.content === "string") {
+      const contents = file.blob && file.digest
+        ? await host.ctx.localCall?.("readGeneratedFile", file.digest)
+        : file.content;
+      if (typeof contents !== "string") throw missing();
+      const bytes = Buffer.from(contents, file.blob ? "base64" : "utf8");
+      if (bytes.length > maxDownloadBytes) throw tooLarge();
+      if (file.bytes !== undefined && bytes.length !== file.bytes) throw missing();
+      return bytes;
+    }
+
+    const latest = latestGeneratedFiles(conversation.turns).get(file.path);
+    if (latest?.id !== file.id || latest.state !== "ready" || latest.operation === "delete") throw missing();
+    const resolved = await coworkFile("resolveCowork", sessionId, encodeURIComponent(file.path)).catch(error => {
+      if (error instanceof Error && error.message.startsWith("LocalFileAccessError:")) throw missing();
+      throw error;
+    });
+    if (!resolved.path) throw missing();
+    const handle = await fs.promises.open(resolved.path, "r").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") throw missing();
+      throw error;
+    });
+    try {
+      const before = await handle.stat();
+      if (before.size > maxDownloadBytes) throw tooLarge();
+      if (!before.isFile() || file.capturedAt === undefined || Math.floor(before.mtimeMs) > file.capturedAt ||
+          (file.bytes !== undefined && before.size !== file.bytes)) throw missing();
+      const bytes = await handle.readFile();
+      if (bytes.length !== before.size || (await handle.stat()).mtimeMs !== before.mtimeMs) throw missing();
+      return bytes;
+    } finally {
+      await handle.close();
+    }
+  }
   const download = (name: string, source: string) =>
     scope.run(async () => {
       const owner = host.ctx.account()?.id;
@@ -187,22 +239,24 @@ export function registerNativeFileDownloads(
       const window = host.caller ?? host.window;
       if (!window || window.isDestroyed())
         throw Error("The download window has closed.");
-      const origin = new URL(window.webContents.getURL()).origin;
-      const url = new URL(source, origin);
       const organization = organizationUuid(owner);
-      const prefix = `/api/organizations/${organization}/files/`;
-      const accountFile = !url.search && url.pathname.startsWith(prefix) &&
-        /^[a-f0-9-]+\/contents$/i.test(url.pathname.slice(prefix.length));
-      const workspaceFile = officialWorkspaceDownload("GET", url.pathname, url.search);
-      if (
-        url.origin !== origin ||
-        url.username ||
-        url.password ||
-        url.hash ||
-        (!accountFile && workspaceFile?.organization !== organization)
-      )
-        throw Error("Only this account's file downloads are supported.");
       const data = await scope.guard(async () => {
+        if (source.startsWith(coworkDeliveryPrefix))
+          return readCoworkDelivery(source, owner, name);
+        const origin = new URL(window.webContents.getURL()).origin;
+        const url = new URL(source, origin);
+        const prefix = `/api/organizations/${organization}/files/`;
+        const accountFile = !url.search && url.pathname.startsWith(prefix) &&
+          /^[a-f0-9-]+\/contents$/i.test(url.pathname.slice(prefix.length));
+        const workspaceFile = officialWorkspaceDownload("GET", url.pathname, url.search);
+        if (
+          url.origin !== origin ||
+          url.username ||
+          url.password ||
+          url.hash ||
+          (!accountFile && workspaceFile?.organization !== organization)
+        )
+          throw Error("Only this account's file downloads are supported.");
         const response = await window.webContents.session.fetch(url.href, {
           redirect: "error",
           credentials: "include",

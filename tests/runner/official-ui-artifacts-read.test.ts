@@ -110,6 +110,19 @@ function setup(t: { after(fn: () => void): void }, pageId?: string) {
 const json = (r: { body: Uint8Array }) =>
   JSON.parse(Buffer.from(r.body).toString());
 
+test("the official gallery and folder-aware link lookup resolve the same saved artifact", async (t) => {
+  const f = setup(t);
+  const path = `/api/frame/artifacts?rel=all&empty=exclude&limit=48&org=${org}&with_folder=true&through_folders=true&sort=last_viewed`;
+  const gallery = await f.run({ method: "GET", path });
+  assert.equal(gallery.status, 200);
+  const [row] = json(gallery).artifacts;
+  assert.equal(row.conversation_uuid, id);
+  const lookup = await f.run({ method: "GET", path: `${listing}&ids=${row.id}&rel=all&with_folder=true` });
+  assert.equal(lookup.status, 200);
+  assert.equal(json(lookup).artifacts[0].id, row.id);
+  assert.equal((await f.run({ method: "GET", path: path.replace(org, organizationUuid("other")) })).status, 404);
+});
+
 test("runner snapshot metadata plus conversationTurns produce exact selectable snippet content", async (t) => {
   const f = setup(t);
   const list = await f.run({ method: "GET", path: listing });

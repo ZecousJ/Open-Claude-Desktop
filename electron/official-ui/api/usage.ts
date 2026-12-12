@@ -211,6 +211,15 @@ export async function usageRoute(
         501,
         "Usage recovery grants are not supported by this account service.",
       );
+    const planRead = route?.[2] === "usage" && method === "GET";
+    const via = planRead && query.size === 1 && query.get("via");
+    const source = planRead && query.size === 1 && query.get("source");
+    const fresh = via === "recheck" || source === "limit_probe" || source === "limit_revalidate";
+    if (via === "plan" || via === "recheck") query.delete("via");
+    if (source === "limit_probe" || source === "limit_revalidate") query.delete("source");
+    // The renderer hides its optional per-session breakdown when the plan only reports windows.
+    if (planRead && query.getAll("breakdown").length === 1 && query.get("breakdown") === "1")
+      query.delete("breakdown");
     if (
       [...query.keys()].some(
         (key) =>
@@ -220,8 +229,7 @@ export async function usageRoute(
         (key) => query.getAll(key).length > 1 || !!query.get(key),
       ) ||
       (query.has("skip_spend") &&
-        (route?.[2] !== "usage" ||
-          method !== "GET" ||
+        (!planRead ||
           query.getAll("skip_spend").length !== 1 ||
           query.get("skip_spend") !== "1"))
     )
@@ -245,7 +253,7 @@ export async function usageRoute(
       return fail(501, "Spend-limit changes are not available here.");
     if (route![2] === "usage") {
       const [plan, limit] = (await Promise.all([
-        ctx.call("planUsage", false),
+        ctx.call("planUsage", fresh),
         skipSpend ? Promise.resolve(null) : ctx.call("spendLimit"),
       ])) as [PlanUsage | null, SpendLimit | null];
       if (!current()) return fail(409, "The account changed. Reload billing.");

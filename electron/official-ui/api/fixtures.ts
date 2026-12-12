@@ -18,6 +18,66 @@ export async function fixtureRoute(
   // Composer notices (shared-0 jg): notices[]
   if (/\/chat_conversations\/[^/]+\/composer_notices$/.test(p))
     return reply(res, { notices: [] });
+  // 18.35363.2 startup banners: GET /api/banners expects an object map (c0b27569d),
+  // while banner dismiss/mutations under /api/banners/* return 204 No Content.
+  if (p === "/api/banners" && (method === "GET" || method === "HEAD"))
+    return reply(res, {});
+  if (p === "/api/banners" || p.startsWith("/api/banners/"))
+    return empty(res);
+  // 18.35363.2 startup account standing / appeal / invites probes.
+  if (p === "/api/account/standing")
+    return reply(res, { standing: "good", restricted: false, appeal_eligible: false });
+  if (p === "/api/account/current_appeal")
+    return reply(res, { error: { type: "not_found_error", message: "No active appeal." } }, 404);
+  if (/^\/api\/accounts\/[^/]+\/invites$/.test(p))
+    return reply(res, []);
+  if (p.endsWith("/limit_wall/settings"))
+    return reply(res, { enabled: false, mode: "off" });
+  if (p.endsWith("/ip_allowlist"))
+    return reply(res, { enabled: false, entries: [] });
+  if (p.endsWith("/trial_status"))
+    return reply(res, { active: false, eligible: false });
+  if (p.endsWith("/humble_avalanche"))
+    return reply(res, { enabled: false });
+  if (p.endsWith("/notification/channels"))
+    return reply(res, { channels: [] });
+  if (p === "/v1/code/channels")
+    return reply(res, { channels: [] });
+  if (p === "/v1/code/notifications")
+    return reply(res, { notifications: [] });
+  if (p === "/v1/code/project-templates")
+    return reply(res, { templates: [] });
+  // Anthropic consumer promos, Plaid personal finance, linked banks, and hosted upsells
+  // are proprietary cloud services with no Claudex counterpart: return honest 404.
+  if (
+    /\/(?:calm_crystal|quizzical_leaf|witty_muffin|wobbly_eclipse|duet_availability)(?:\/|$)/.test(p) ||
+    /\/(?:linked_banks|card_checks)(?:\/|$)/.test(p) ||
+    p === "/api/mojito/v1" ||
+    p.startsWith("/api/mojito/v1/") ||
+    /^\/api\/stripe\/[^/]+\/(?:intent|setup_intent)$/.test(p) ||
+    p === "/api/organizations/aws_marketplace_resolve_status" ||
+    p === "/edge-api/kept-page" ||
+    p.startsWith("/edge-api/kept-page/")
+  ) {
+    return reply(
+      res,
+      { error: { type: "not_found_error", message: "Not available on this host." } },
+      404,
+    );
+  }
+  // Enterprise B2B admin, org analytics, Slack/GitHub cloud code channels, and
+  // self-hosted cloud runners have no local Claudex counterpart: return honest 404.
+  if (
+    /^\/api\/claude_code\/(?:insights|usage_analytics|skills)(?:\/|$)/.test(p) ||
+    /^\/api\/organizations\/[^/]+\/(?:analytics\/|centralized_management\/summary$|enterprise_auth\/v2\/|role-assignments$|roles\/[^/]+\/assignments$|grantable_share_groups(?:\/|$)|projects\/[^/]+\/accounts_bulk(?:\/|$)|my-access$|overage_spend_limits(?:\/|$)|prepaid\/commits\/|subscription\/preview_seat_purchase$)/.test(p) ||
+    /^\/v1\/code\/(?:channel_model_defaults$|channels\/|shared-sessions(?:\/|$)|slack\/connection$|approvals\/bulk-review(?:\/|$)|agent-proxy\/destinations$|aibo\/project$|runners\/self-hosted\/sessions(?:\/|$)|github\/)/.test(p)
+  ) {
+    return reply(
+      res,
+      { error: { type: "not_found_error", message: "Not available on this host." } },
+      404,
+    );
+  }
   // Claudex does not quote or sell Anthropic consumer subscriptions. Never
   // invent a $20/$200 offer, an active Pro tier, or a Stripe balance.
   if (method === "POST" && /^\/api\/billing\/[^/]+\/consumer_pricing$/.test(p))
@@ -83,6 +143,16 @@ export async function fixtureRoute(
     return reply(res, { sections: [], items: [] });
   if (/^\/api\/frame\/types\/[^/]+\/instances$/.test(p))
     return reply(res, { instances: [], default: null }); // 66f52f35 Rn
+  if (p === "/v1/design/me")
+    return reply(res, {
+      can_manage_org_sharing: false,
+      can_start_org_design_system_migration: false,
+      can_start_own_migration_list: false,
+    }); // shared-l-p-m-w-3 OM, cc107d34a zn
+  if (p === "/v1/design/projects")
+    return reply(res, { projects: [], items: [], next_page_token: null });
+  if (p === "/v1/design/org/received-projects")
+    return reply(res, { total: 0, total_is_minimum: false, projects: [] });
   if (p === "/v1/code/last_used_environment")
     return reply(res, { environment_id: null }); // caec4a2d4: h?.environment_id
   if (p === "/api/frame/artifacts")
@@ -168,7 +238,10 @@ export async function fixtureRoute(
       auto_permissions: { allowed: true, managed: false },
       bypass_permissions: { allowed: true, managed: false },
     });
-  if (p.endsWith("/activation/cowork/tasks"))
+  if (
+    p.endsWith("/activation/cowork/tasks") ||
+    p.endsWith("/activation/chorus_free/tasks")
+  )
     return reply(res, { tasks: [], panel_dismissed_at: null });
   if (p.endsWith("/member_invites") || p === "/api/organizations/discoverable")
     return reply(res, []);
@@ -208,6 +281,19 @@ export async function fixtureRoute(
     )
   )
     return reply(res, { environments: [], has_more: false }); // c43c83380 ve: environments[], has_more
+  if (
+    method === "GET" &&
+    /^\/v1\/environment_providers\/private\/organizations\/[^/]+\/mcp_servers\/tools$/.test(
+      p,
+    )
+  )
+    return reply(res, { tools: [] }); // shared-1 Qg: { tools: [...] }
+  if (p.startsWith("/v1/environment_providers/"))
+    return reply(
+      res,
+      { error: { type: "not_found_error", message: "Environment provider is not available on this host." } },
+      404,
+    );
   if (p.endsWith("/claude_in_slack/workspace_claims"))
     return reply(res, { claims: [] }); // c2d20a90c: claims[]
   if (p === "/v1/privacy-consents" || p === "/v1/privacy-consents/check")

@@ -146,7 +146,10 @@ function manifest(paths: HostPaths): string {
   });
 }
 
-function registered(paths: HostPaths): boolean {
+export function isChromeHostRegistered(
+  paths: HostPaths,
+  execImpl: typeof execFileSync = execFileSync,
+): boolean {
   try {
     if (
       readFileSync(paths.manifestPath, "utf8") !== manifest(paths) ||
@@ -154,16 +157,20 @@ function registered(paths: HostPaths): boolean {
     )
       return false;
     if (paths.registry) {
-      const output = execFileSync(
+      execImpl(
         "reg.exe",
         [
-          "query",
+          "add",
           `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${hostName}`,
           "/ve",
+          "/t",
+          "REG_SZ",
+          "/d",
+          paths.manifestPath,
+          "/f",
         ],
-        { encoding: "utf8", windowsHide: true },
+        { stdio: "ignore", windowsHide: true },
       );
-      return output.includes(paths.manifestPath);
     }
     return true;
   } catch {
@@ -195,7 +202,7 @@ export async function publishChromeExtensionEndpoint(
   fixture?: ChromeHostFixture,
 ): Promise<(() => void) | undefined> {
   const paths = hostPaths(fixture);
-  if (!registered(paths)) return undefined;
+  if (!isChromeHostRegistered(paths)) return undefined;
   return publish(paths, endpoint, isCurrent);
 }
 

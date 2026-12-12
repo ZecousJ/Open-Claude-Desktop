@@ -11,7 +11,13 @@ import os from "node:os";
 import path from "node:path";
 import { RemoteAccounts } from "../../electron/sub2api/identity";
 import { signInError } from "../../electron/sub2api/identity-support";
-import { RemoteBackend, type KeyStore } from "../../electron/sub2api/backend";
+import {
+  readBackendStartupCache,
+  RemoteBackend,
+  type KeyStore,
+} from "../../electron/sub2api/backend";
+import { modelSelectorOf } from "../../electron/official-ui/api/bootstrap";
+import type { AdapterContext } from "../../electron/official-ui/api/context";
 import { reconnectMessage } from "../../electron/sub2api/backend-support";
 import { deviceId } from "../../electron/sub2api/provision";
 import { registerRemoteAuthHandlers } from "../../electron/ipc/remote-auth";
@@ -451,9 +457,13 @@ test("the service ending the session signs this device out: revoke-all, a remove
       const events: AppEvent[] = [];
       let deactivated = 0;
       const members: Record<string, unknown> = {
+        store: {},
+        accountActivationIdentity: {},
         push: (event: AppEvent) => events.push(event),
         deactivate: async () => {
           deactivated++;
+          members.accountActivationIdentity = {};
+          members.store = undefined;
           members.remote = undefined;
         },
       };
@@ -634,6 +644,156 @@ const grokGroup = {
   subscription_type: "standard",
   status: "active",
 };
+
+test("the official model selectors keep the account catalog on a single-group restart", async () => {
+  const env = await setup({
+    catalog: {
+      default_model: "gpt-5.5",
+      items: [
+        {
+          id: "gpt-5.5",
+          display_name: "GPT-5.5",
+          sort: 10,
+          efforts: ["low", "high"],
+          default_effort: "high",
+          context_window: 400000,
+        },
+        { id: "gpt-5.5-mini", display_name: "Mini", sort: 20, hidden: true },
+        { id: "retired", display_name: "Retired", sort: 30 },
+      ],
+    },
+  });
+  try {
+    const { accounts, session } = await env.signIn();
+    accounts.profileRoot(session.accountId);
+    const backend = new RemoteBackend(accounts, session, env.root);
+    const keys = directKeys();
+    await backend.prepare(keys);
+    const cached = (now?: number) =>
+      readBackendStartupCache(env.root, session.accountId, env.mock.url, now);
+    const cache = cached();
+    assert.ok(cache);
+    const restored = new RemoteBackend(accounts, session, env.root);
+    assert.ok(restored.hydrateFromStartupCache(cache));
+    const selector = (source: RemoteBackend) =>
+      modelSelectorOf(
+        {
+          modelCatalog: async () => source.catalog,
+          settings: () => ({
+            activeProviderId: "sub2api",
+            providers: [source.provider],
+          }),
+          account: () => ({ id: session.accountId }),
+          log() {},
+        } as unknown as AdapterContext,
+        {},
+      );
+    const live = await selector(backend);
+    assert.deepEqual(
+      live.items.map((item) => item.id),
+      ["gpt-5.5", "gpt-5.5-mini"],
+    );
+    assert.deepEqual(await selector(restored), live);
+    assert.equal(cached(cache.savedAt + 8 * 86400_000), undefined);
+
+    const disabled = new RemoteBackend(accounts, session, env.root);
+    cache.bootstrapRaw.features = {
+      ...(cache.bootstrapRaw.features as object),
+      model_catalog: false,
+    };
+    assert.ok(disabled.hydrateFromStartupCache(cache));
+    assert.equal(disabled.catalog, null);
+  } finally {
+    await env.done();
+  }
+});
+
+test("a gateway outage preserves the last good catalog, an empty or refused list removes it", async () => {
+  const env = await setup();
+  try {
+    const { accounts, session } = await env.signIn();
+    accounts.profileRoot(session.accountId);
+    const backend = new RemoteBackend(accounts, session, env.root);
+    const keys = directKeys();
+    const cached = () =>
+      readBackendStartupCache(env.root, session.accountId, env.mock.url);
+    const available = env.mock.options.models;
+    await backend.prepare(keys);
+    const saved = cached();
+    assert.ok(saved);
+    env.mock.options.models = { status: 503, body: {} };
+    await backend.prepare(keys);
+    assert.deepEqual(cached(), saved);
+    env.mock.options.models = { status: 403, body: {} };
+    await backend.prepare(keys);
+    assert.equal(cached(), undefined);
+    env.mock.options.models = available;
+    await backend.prepare(keys);
+    assert.ok(cached());
+    env.mock.options.models = { status: 200, body: { data: [] } };
+    await backend.prepare(keys);
+    assert.equal(cached(), undefined);
+  } finally {
+    await env.done();
+  }
+});
+
+test("a restart follows the current catalog and routes when a group is removed", async () => {
+  const env = await setup({
+    keyGroups: [grokGroup],
+    modelsByGroup: { 4: ["gpt-5.5", "shared"], 11: ["grok-4", "shared"] },
+    catalog: {
+      default_model: "shared",
+      items: [
+        { id: "gpt-5.5", display_name: "GPT-5.5", sort: 10 },
+        { id: "grok-4", display_name: "Grok 4", sort: 20 },
+        { id: "shared", display_name: "Shared", sort: 30, group_id: 11 },
+      ],
+    },
+  });
+  try {
+    const { accounts, session } = await env.signIn();
+    accounts.profileRoot(session.accountId);
+    const backend = new RemoteBackend(accounts, session, env.root);
+    const keys = directKeys();
+    const restart = () => {
+      const cache = readBackendStartupCache(
+        env.root,
+        session.accountId,
+        env.mock.url,
+      );
+      assert.ok(cache);
+      const restored = new RemoteBackend(accounts, session, env.root);
+      assert.ok(restored.hydrateFromStartupCache(cache));
+      assert.deepEqual(restored.catalog, backend.catalog);
+      assert.deepEqual(restored.provider, backend.provider);
+      return restored;
+    };
+    await backend.prepare(keys);
+    const multi = restart();
+    assert.equal(
+      multi.provider?.routes?.find((r) => r.models.includes("shared"))?.groupId,
+      11,
+    );
+    multi.preferGroups([4]);
+    assert.equal(
+      multi.provider?.routes?.find((r) => r.models.includes("shared"))?.groupId,
+      4,
+    );
+
+    env.mock.options.keyGroups = [];
+    env.mock.options.catalog = {
+      default_model: "gpt-5.5",
+      items: [{ id: "gpt-5.5", display_name: "New name", sort: 10 }],
+    };
+    await backend.prepare(keys);
+    const single = restart();
+    assert.equal(single.provider?.routes, undefined);
+    assert.equal(single.catalog?.items[0]?.displayName, "New name");
+  } finally {
+    await env.done();
+  }
+});
 
 test("MG: every group's key is stored and each model routes to its group", async () => {
   const env = await setup({

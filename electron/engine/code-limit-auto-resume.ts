@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { codeLimitHeld, type HeldMessage } from "./code-limit-held";
 import { Listeners, type AppContext } from "../app/app-context";
 import { inAdapterScope, newAdapterScope } from "../official-ui/api/scope";
 import { flushState, readState, writeState } from "../official-ui/api/state";
@@ -11,7 +12,7 @@ const maxAttempts = 3;
 const continuationPrompt =
   "I hit my usage limit while you were working, but it has reset now. Please continue from where you left off.";
 
-function localCode(conversation: Conversation) {
+function desktopCode(conversation: Conversation) {
   return (
     conversation.mode === "code" &&
     !conversation.incognito &&
@@ -25,9 +26,17 @@ function localCode(conversation: Conversation) {
     !conversation.deviceChatOrigin &&
     !conversation.remoteControlStarted &&
     !conversation.remoteCodeWorktree &&
-    onThisMachine(conversation.environment)
+    conversation.environment?.kind !== "space"
   );
 }
+
+const localCode = (conversation: Conversation) =>
+  desktopCode(conversation) && onThisMachine(conversation.environment);
+
+const ownerMatches = (ownerId: string, conversation: Conversation) =>
+  !conversation.sessionAuthors ||
+  (conversation.sessionAuthors.ownerAccountUuid === ownerId &&
+    conversation.sessionAuthors.viewerAccountUuid === ownerId);
 
 function candidate(conversation: Conversation, now: number) {
   const turn = conversation.turns.at(-1);
@@ -76,6 +85,7 @@ function candidate(conversation: Conversation, now: number) {
 
 type Candidate = NonNullable<ReturnType<typeof candidate>>;
 type AccountLease = {
+  drafts: ReturnType<typeof codeLimitHeld>;
   id: string;
   engine: AppContext["engine"];
   store: AppContext["store"];
@@ -99,6 +109,13 @@ export interface CodeLimitAutoResume {
   arm(sessionId: string, enabled: boolean): void;
   attend(window: object): void;
   hold(window: object, ids: string[]): void;
+  setHeldMaySave(allowed: boolean): void;
+  setHeldMessages(
+    window: object,
+    sessionId: string,
+    messages: HeldMessage[],
+  ): void;
+  takeHeldMessages(window: object): HeldMessage[];
   release(window: object): void;
   subscribe(callback: (state: CodeLimitAutoResumeState) => void): () => void;
   hasHeldDraft(sessionId: string): boolean;
@@ -124,10 +141,7 @@ export function registerCodeLimitAutoResume(ctx: AppContext) {
     ctx.accountActivationIdentity === lease.generation &&
     ctx.store === lease.store;
   const owned = (lease: AccountLease, conversation: Conversation) =>
-    lease.engine.owns(conversation) &&
-    (!conversation.sessionAuthors ||
-      (conversation.sessionAuthors.ownerAccountUuid === lease.id &&
-        conversation.sessionAuthors.viewerAccountUuid === lease.id));
+    lease.engine.owns(conversation) && ownerMatches(lease.id, conversation);
   const candidates = (lease: AccountLease, now = Date.now()) =>
     lease.store.conversations.flatMap((conversation) => {
       const found = candidate(conversation, now);
@@ -154,6 +168,7 @@ export function registerCodeLimitAutoResume(ctx: AppContext) {
       flushState(stateKey);
     });
   const holdExists = (sessionId: string) =>
+    account?.drafts.unclaimed(sessionId) ||
     [...held.values()].some((sessions) => sessions.has(sessionId));
   const view = (): CodeLimitAutoResumeState => {
     const lease = account;
@@ -345,7 +360,28 @@ export function registerCodeLimitAutoResume(ctx: AppContext) {
       if (ids.length) held.set(window, new Set(ids));
       else held.delete(window);
     },
+    setHeldMaySave(allowed) {
+      if (account && current(account)) account.drafts.maySave(allowed);
+    },
+    setHeldMessages(window, sessionId, messages) {
+      if (account && current(account) && pages.has(window))
+        account.drafts.set(window, sessionId, messages);
+    },
+    takeHeldMessages(window) {
+      if (!account || !current(account) || !pages.has(window)) return [];
+      const messages = account.drafts.take(window);
+      if (messages.length)
+        held.set(
+          window,
+          new Set([
+            ...(held.get(window) ?? []),
+            ...messages.map((m) => m.sessionId),
+          ]),
+        );
+      return messages;
+    },
     release: (window) => {
+      account?.drafts.leave(window);
       pages.delete(window);
       held.delete(window);
     },
@@ -357,26 +393,38 @@ export function registerCodeLimitAutoResume(ctx: AppContext) {
     held.clear();
     pages.clear();
     const store = ctx.store;
+    const scope = newAdapterScope(owner.id, store.root);
     account = {
       id: owner.id,
       store,
       engine: ctx.engine,
       generation: ctx.accountActivationIdentity,
-      scope: newAdapterScope(owner.id, store.root),
+      scope,
+      drafts: codeLimitHeld(scope, owner, (sessionId) => {
+        const id = sessionId.slice("local_".length);
+        const c = store.conversations.find((c) => c.id === id);
+        return c && desktopCode(c) && ownerMatches(owner.id, c) ? c : undefined;
+      }),
     };
     tick();
     timer = setInterval(tick, 5000);
     timer.unref?.();
   });
   ctx.onAccountDeactivating(() => {
+    const retiring = account;
     account = undefined;
     held.clear();
     pages.clear();
     clearInterval(timer);
     publish();
+    retiring?.drafts.clear();
   });
   ctx.onEvent((event) => {
-    if (account && (event.type === "conversation" || event.type === "resync"))
+    if (account && (event.type === "conversation" || event.type === "resync")) {
+      account.drafts.prune(
+        event.type === "conversation" ? event.conversation.id : undefined,
+      );
       publish();
+    }
   });
 }

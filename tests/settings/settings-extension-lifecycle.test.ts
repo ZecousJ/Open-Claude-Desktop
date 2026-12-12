@@ -15,7 +15,7 @@ import { redactMcpText } from "../../electron/connectors/mcp-connection-logs";
 import { mcpServersConfig } from "../../electron/engine/mcp-config";
 import { createExtensionReads } from "../../electron/official-ui/native/extensions-read";
 
-function fixture() {
+function fixture({ tokenRequired = true } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "claudex-b34-extension-"));
   const source = path.join(root, "source");
   fs.mkdirSync(source);
@@ -30,7 +30,7 @@ function fixture() {
       token: {
         type: "string",
         title: "Token",
-        required: true,
+        required: tokenRequired,
         sensitive: true,
       },
       count: { type: "number", title: "Count", default: 1, min: 0, max: 5 },
@@ -138,6 +138,30 @@ const configure = (
     enabled: true,
     values,
   });
+
+test("clearing an optional extension secret removes its saved indicator on reopen", (t) => {
+  const f = fixture({ tokenRequired: false });
+  t.after(() => f.clean());
+  const saved = configure(f);
+  const edited = f.lifecycle.save({
+    id: "demo",
+    revision: saved.revision,
+    enabled: true,
+    values: { label: "new label" },
+  });
+  assert.deepEqual(edited.savedSecrets, ["token"]);
+  f.lifecycle.save({
+    id: "demo",
+    revision: edited.revision,
+    enabled: true,
+    values: { token: "" },
+  });
+  const reopened = f.lifecycle.details("demo");
+  assert.deepEqual(reopened.savedSecrets, []);
+  assert.equal(reopened.values.label, "new label");
+  assert.equal(reopened.values.token, undefined);
+  assert.deepEqual(f.lifecycle.runtimeConfig("demo", f.servers.demo)?.env, { TOKEN: "", COUNT: "1" });
+});
 
 test("pending schema install is disabled; encrypted configuration reaches an actual child process only at runtime", () => {
   const f = fixture();

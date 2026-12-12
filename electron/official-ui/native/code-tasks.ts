@@ -1,6 +1,10 @@
-import type { Conversation, Turn } from "../../../shared/types";
+import type { Conversation, Item, Turn } from "../../../shared/types";
 import { agentItems, agentThreadIds } from "../../../shared/workflow-usage";
 import type { CodeAgentThread } from "../../engine/code-agent-threads";
+
+export function codeTerminalOutput(item: Item) {
+  return (item.backgroundLaunchOutput ?? "") + (item.aggregatedOutput ?? "");
+}
 
 export function codeAgentOutput(turns: Turn[]) {
   return {
@@ -30,23 +34,32 @@ export function createCodeTasks({
   async function task(sessionId: string, taskId: string) {
     const conversation = await get(sessionId);
     if (!conversation) throw Error("Code session not found.");
-    if (
+    const terminal = taskId.startsWith("terminal-") ? conversation.turns
+      .flatMap(turn => turn.items).find(item => item.type === "commandExecution" &&
+        item.backgroundTerminalId && taskId === `terminal-${item.id}`) : undefined;
+    if (!terminal &&
       !agentItems(conversation.turns).some((item) =>
         agentThreadIds(item).includes(taskId),
       )
     )
       throw Error("Agent is not part of this conversation.");
-    return conversation;
+    return { conversation, terminal };
   }
   return {
     async stop(sessionId: string, taskId: string) {
-      const conversation = await task(sessionId, taskId);
+      const { conversation, terminal } = await task(sessionId, taskId);
       if (!writable() || conversation.archived)
         throw Error("Task controls are unavailable.");
+      if (terminal) {
+        if (!await call("stopBackgroundTerminal", conversation.id, terminal.backgroundTerminalId, terminal.id))
+          throw Error("The background terminal has already ended.");
+        return;
+      }
       await call("stopWorkflowAgent", conversation.id, taskId);
     },
     async output(sessionId: string, taskId: string) {
-      const conversation = await task(sessionId, taskId);
+      const { conversation, terminal } = await task(sessionId, taskId);
+      if (terminal) return { output: codeTerminalOutput(terminal), truncated: false };
       const thread = (await call(
         "readCodeAgent",
         conversation.id,

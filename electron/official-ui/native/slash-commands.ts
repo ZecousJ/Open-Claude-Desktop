@@ -9,6 +9,12 @@ import type { AdapterContext } from "../api/context";
 import { sessionAccountScope } from "./session-account-scope";
 import type { SkillReference } from "../../../shared/skill-references";
 import { expandSshMarkdownCommand, type SshSlashCommand } from "../../ssh/slash-commands";
+import { parseCodeAutoCompact } from "../../../shared/official-code-context";
+import {
+  parseDirectGitPluginSource,
+  type DirectGitPluginSource,
+} from "../../plugins/plugin-catalog";
+import { DEFAULT_CODE_AUTOCOMPACT_TOKENS } from "../../engine/engine-turn-setup";
 // Built-ins keep their existing host meaning; a custom prompt cannot shadow them.
 const reserved = new Set([
   "schedule",
@@ -83,6 +89,139 @@ const reserved = new Set([
 ]);
 export function isReservedCodeSlashCommand(name: string) {
   return reserved.has(name.toLowerCase());
+}
+
+export type ParsedAutoCompactSlashCommand =
+  | { kind: "status"; defaultTokens: number }
+  | { kind: "set"; tokens: number; scope: "global" | "session"; defaultTokens: number }
+  | { kind: "error"; message: string };
+
+/**
+ * Parse `/autocompact` arguments:
+ * - `/autocompact` -> status query (shows 400k default or active override)
+ * - `/autocompact auto` / `/autocompact default` / `/autocompact reset` -> reset to 400k default
+ * - `/autocompact 1M` / `/autocompact 400k` / `/autocompact 1.5k` -> threshold override
+ * - `/autocompact session 1M` / `/autocompact --session 1M` -> per-session only override
+ */
+export function parseAutoCompactSlashCommand(
+  rawArgs: string,
+): ParsedAutoCompactSlashCommand {
+  const trimmed = rawArgs.trim();
+  if (!trimmed) {
+    return { kind: "status", defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS };
+  }
+  let scope: "global" | "session" = "global";
+  let value = trimmed;
+  const scoped = /^(?:--session|session)\s+(.+)$/i.exec(trimmed);
+  if (scoped) {
+    scope = "session";
+    value = scoped[1]!.trim();
+  }
+  const lowered = value.toLowerCase();
+  if (lowered === "auto" || lowered === "default" || lowered === "reset") {
+    return {
+      kind: "set",
+      tokens: 0,
+      scope,
+      defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS,
+    };
+  }
+  const tokens = parseCodeAutoCompact(value);
+  if (tokens === undefined) {
+    return {
+      kind: "error",
+      message:
+        "Use /autocompact auto, /autocompact 1M, or enter a context limit of at least 1,000 tokens.",
+    };
+  }
+  return {
+    kind: "set",
+    tokens,
+    scope,
+    defaultTokens: DEFAULT_CODE_AUTOCOMPACT_TOKENS,
+  };
+}
+
+export type ParsedPluginSlashCommand =
+  | {
+      kind: "install";
+      target: string;
+      source: DirectGitPluginSource;
+      pluginName?: string;
+    }
+  | { kind: "list" }
+  | { kind: "remove"; id: string }
+  | { kind: "error"; message: string };
+
+/**
+ * Parse `/plugin` slash commands (`install <git-url|owner/repo>`, `list`, `remove <id>`).
+ */
+export function parsePluginSlashCommand(
+  rawArgs: string,
+): ParsedPluginSlashCommand {
+  const trimmed = rawArgs.trim();
+  if (!trimmed) {
+    return {
+      kind: "error",
+      message:
+        "Usage: /plugin install <git-url|owner/repo> | /plugin list | /plugin remove <plugin@marketplace>",
+    };
+  }
+  const parts = trimmed.split(/\s+/);
+  const action = parts[0]!.toLowerCase();
+  if (action === "list") {
+    if (parts.length > 1) {
+      return { kind: "error", message: "Usage: /plugin list" };
+    }
+    return { kind: "list" };
+  }
+  if (action === "remove" || action === "uninstall") {
+    const id = parts[1]?.trim();
+    if (!id || parts.length !== 2) {
+      return {
+        kind: "error",
+        message: "Usage: /plugin remove <plugin@marketplace>",
+      };
+    }
+    return { kind: "remove", id };
+  }
+  if (action === "install") {
+    const target = parts[1]?.trim();
+    if (!target) {
+      return {
+        kind: "error",
+        message: "Usage: /plugin install <git-url|owner/repo>",
+      };
+    }
+    let pluginName: string | undefined;
+    if (parts.length === 4 && (parts[2] === "--plugin" || parts[2] === "-p")) {
+      pluginName = parts[3]!.trim();
+    } else if (parts.length !== 2) {
+      return {
+        kind: "error",
+        message: "Usage: /plugin install <git-url|owner/repo> [--plugin <name>]",
+      };
+    }
+    try {
+      const source = parseDirectGitPluginSource(target);
+      return {
+        kind: "install",
+        target,
+        source,
+        ...(pluginName ? { pluginName } : {}),
+      };
+    } catch (error) {
+      return {
+        kind: "error",
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+  return {
+    kind: "error",
+    message:
+      "Usage: /plugin install <git-url|owner/repo> | /plugin list | /plugin remove <plugin@marketplace>",
+  };
 }
 
 const input = z

@@ -1,142 +1,365 @@
-import fs from 'node:fs';import path from 'node:path';import {createHash} from 'node:crypto';
-export const hostWorkspaceTrustRevision='claudex-workspace-trust-scope-v3';
-export const hostWorkspaceTrustOriginalHashes={
-  "ce2cf86ad-xBQnhcQf.js": "9d1f2f1744fa1880713d5b79e3e3576dd1e00dde56ca63143c566467db2e15a8",
-  "c516e93ca-D70RQPy8.js": "2b1f965f77d59ea07e3d55671e35051cbb532fd59673a86b98c1161629aa63be",
-  "c165c93f1-d-JWv0qg.js": "49a6bafe59de533e118c9fb1eee2f0378d96cd3d890eb0406efe393f5fcc4474",
-  "cc43287c9-BDrqHHqn.js": "8c2d97cb1dc34e2ecb2e1c6918bac434b698dee3833e447527b445b38509c03f",
-  "c6a2a31c4-Ctc4FG8F.js": "5e13d857dfdf2214034d4077f4e8334fd6b260d4ce2ac76a16ae2d126b182b7b"
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+
+export const hostWorkspaceTrustRevision = "claudex-workspace-trust-scope-v3";
+
+const trustQueryFile = "ce2cf86ad-DcrPaRwa.js";
+const trustStoreFile = "cff937db2-EsomZNxa.js";
+const trustGateFile = "c516e93ca-DvEhaqHK.js";
+const trustDialogFile = "c165c93f1-Bl4oB-L4.js";
+const codePageFile = "cd96f2f13-5LkiueD2.js";
+const sendTrustFile = "c6b8adeaf-BJMzU8Oz.js";
+const customizeFile = "c76f00e40-D8-gWg81.js";
+
+const chunkSpecs = {
+  trustQuery: {
+    label: "workspace-trust-query",
+    includes: [
+      'return e("epitaxy","workspace-trust",h(n),t)',
+      "m.getState().requestTrustOutcome(n,a.sources,r,{gateId:i?.gateId??t,alsoSends:i?.alsoSends,requestedBy:i?.requestedBy})",
+    ],
+  },
+  trustStore: {
+    label: "workspace-trust-store",
+    includes: [
+      'Symbol("workspace-trust-prompt")',
+      "sources:Array.from(new Set([...c.sources,...a])),",
+    ],
+  },
+  trustGate: {
+    label: "workspace-trust-gate",
+    includes: [
+      "g.getState().requestTrustOutcome(t,i.sources,n,{requestedBy:r})",
+      "isOpen:!0,workspace:L.cwd,isRemote:Y,",
+    ],
+  },
+  trustDialog: {
+    label: "workspace-trust-dialog",
+    includes: [
+      'id:"H6oNwW+m7/"',
+      'data-testid":"trust-dialog-folder"',
+      "function Y(c){let $=J9(46),{isOpen:u,workspace:d,",
+    ],
+  },
+  codePage: {
+    label: "workspace-trust-code-page",
+    includes: [
+      "q({cwd:t,sources:r.sources,targetBranch:e})",
+      'raisedBy:"branch_switch"',
+    ],
+  },
+  sendTrust: {
+    label: "workspace-trust-send",
+    includes: [
+      "ccd_send_check_trust",
+      "e.trusted||n(a,e.sources,o).then(",
+    ],
+  },
+  customize: {
+    label: "workspace-trust-customize",
+    includes: [
+      "ccd_customize_check_trust",
+      'raisedBy:"plugins_picker"',
+    ],
+  },
 };
-export const hostWorkspaceTrustInputHashes={
-  "ce2cf86ad-xBQnhcQf.js": "9d1f2f1744fa1880713d5b79e3e3576dd1e00dde56ca63143c566467db2e15a8",
-  "c516e93ca-D70RQPy8.js": "1e665cff0c14c2bdd3a0ec3c4666021ddc9624c8033b7990120984a1054ef5aa",
-  "c165c93f1-d-JWv0qg.js": "fd5e8ef55dc2496feb1be05b7636dad318f52f09dba617e6861b07a299008b45",
-  "cc43287c9-BDrqHHqn.js": "37435742fba07f7db79e31d4ffc92b10074cd5e7dbbb6274593968a1cd914d08",
-  "c6a2a31c4-Ctc4FG8F.js": "d364e54a07ab9bb8637470169f7aaa9364e515f50f83685a437cdb910c0615da"
+
+export const hostWorkspaceTrustOriginalHashes = {
+  [trustQueryFile]: "semantic-18.35363.2",
+  [trustStoreFile]: "semantic-18.35363.2",
+  [trustGateFile]: "semantic-18.35363.2",
+  [trustDialogFile]: "semantic-18.35363.2",
+  [codePageFile]: "semantic-18.35363.2",
+  [sendTrustFile]: "semantic-18.35363.2",
+  [customizeFile]: "semantic-18.35363.2",
 };
-export const hostWorkspaceTrustRules=[
+export const hostWorkspaceTrustInputHashes = {
+  [trustQueryFile]: "semantic-18.35363.2",
+  [trustStoreFile]: "semantic-18.35363.2",
+  [trustGateFile]: "semantic-18.35363.2",
+  [trustDialogFile]: "semantic-18.35363.2",
+  [codePageFile]: "semantic-18.35363.2",
+  [sendTrustFile]: "semantic-18.35363.2",
+  [customizeFile]: "semantic-18.35363.2",
+};
+
+export const hostWorkspaceTrustMessages = {
+  "de-DE": "Das Vertrauen gilt für das gesamte Repository unter {root}.",
+  "es-419": "La confianza se aplica a todo el repositorio en {root}.",
+  "es-ES": "La confianza se aplica a todo el repositorio en {root}.",
+  "fr-FR": "La confiance s’applique à l’ensemble du dépôt situé dans {root}.",
+  "hi-IN": "भरोसा {root} पर मौजूद पूरी रिपॉज़िटरी पर लागू होता है।",
+  "id-ID": "Kepercayaan berlaku untuk seluruh repositori di {root}.",
+  "it-IT": "L’attendibilità si applica all’intero repository in {root}.",
+  "ja-JP": "信頼は {root} にあるリポジトリ全体に適用されます。",
+  "ko-KR": "신뢰는 {root}에 있는 전체 저장소에 적용됩니다.",
+  "pt-BR": "A confiança se aplica a todo o repositório em {root}.",
+  "zh-CN": "信任将应用于位于 {root} 的整个仓库。",
+};
+
+export const hostWorkspaceTrustRules = [
   {
-    file: 'cc43287c9-BDrqHHqn.js',
-    name: 'picker-candidate-root-display',
-    before: 'let n = await x(e, t.sources, i);',
-    after: 'let n = await x(e, t.sources, i, { claudexTrustRoot: t.claudexTrustRoot });',
+    file: trustQueryFile,
+    role: "trustQuery",
+    name: "ssh-trust-query-identity",
+    before: 'return e("epitaxy","workspace-trust",h(n),t)',
+    after:
+      'return e("epitaxy","workspace-trust",h(n),t,...(n?.kind==="ssh"?[n.sshIdentityFile??""]:[]))',
   },
   {
-    file: 'ce2cf86ad-xBQnhcQf.js',
-    name: 'ssh-trust-query-identity',
-    before: 'return ["epitaxy", "workspace-trust", v(t), e];',
-    after: 'return ["epitaxy", "workspace-trust", v(t), e, ...(t?.kind === "ssh" ? [t.sshIdentityFile ?? ""] : [])];',
+    file: trustQueryFile,
+    role: "trustQuery",
+    name: "checked-root-display",
+    before:
+      "{gateId:i?.gateId??t,alsoSends:i?.alsoSends,requestedBy:i?.requestedBy})",
+    after:
+      "{gateId:i?.gateId??t,alsoSends:i?.alsoSends,requestedBy:i?.requestedBy,claudexTrustRoot:a.claudexTrustRoot})",
   },
   {
-    "file": "ce2cf86ad-xBQnhcQf.js",
-    "name": "merge-root-display",
-    "before": "                  sources: Array.from(new Set([...c.sources, ...r])),",
-    "after": "                  sources: Array.from(new Set([...c.sources, ...r])),\n                  claudexTrustRoot: s?.claudexTrustRoot ?? c.claudexTrustRoot,"
+    file: trustStoreFile,
+    role: "trustStore",
+    name: "merge-root-display",
+    before: "sources:Array.from(new Set([...c.sources,...a])),",
+    after:
+      "sources:Array.from(new Set([...c.sources,...a])),claudexTrustRoot:s?.claudexTrustRoot??c.claudexTrustRoot,",
   },
   {
-    "file": "ce2cf86ad-xBQnhcQf.js",
-    "name": "pending-root-display",
-    "before": "                cwd: n,\n                sources: r,",
-    "after": "                cwd: n,\n                claudexTrustRoot: s?.claudexTrustRoot,\n                sources: r,"
+    file: trustStoreFile,
+    role: "trustStore",
+    name: "pending-root-display",
+    before: "cwd:i,sources:a,",
+    after: "cwd:i,claudexTrustRoot:s?.claudexTrustRoot,sources:a,",
   },
   {
-    "file": "ce2cf86ad-xBQnhcQf.js",
-    "name": "checked-root-display",
-    "before": "{ gateId: i?.gateId ?? n });",
-    "after": "{ gateId: i?.gateId ?? n, claudexTrustRoot: a.claudexTrustRoot });"
+    file: trustGateFile,
+    role: "trustGate",
+    name: "requested-root-display",
+    before: "g.getState().requestTrustOutcome(t,i.sources,n,{requestedBy:r})",
+    after:
+      "g.getState().requestTrustOutcome(t,i.sources,n,{requestedBy:r,claudexTrustRoot:i.claudexTrustRoot})",
   },
   {
-    "file": "ce2cf86ad-xBQnhcQf.js",
-    "name": "requested-root-display",
-    "before": "{ requestedBy: r });",
-    "after": "{ requestedBy: r, claudexTrustRoot: i.claudexTrustRoot });"
+    file: trustGateFile,
+    role: "trustGate",
+    name: "gate-root-prop",
+    before: "isOpen:!0,workspace:L.cwd,isRemote:Y,",
+    after: "isOpen:!0,workspace:L.cwd,workspaceRoot:L.claudexTrustRoot,isRemote:Y,",
   },
   {
-    "file": "ce2cf86ad-xBQnhcQf.js",
-    "name": "prefetched-root-display",
-    "before": ": n(r, c.sources, o);",
-    "after": ": n(r, c.sources, o, { claudexTrustRoot: c.claudexTrustRoot });"
+    file: trustDialogFile,
+    role: "trustDialog",
+    name: "dialog-root-prop",
+    before: "function Y(c){let $=J9(46),{isOpen:u,workspace:d,",
+    after:
+      "function Y(c){let $=J9(46),{isOpen:u,workspace:d,workspaceRoot:__claudexTrustRoot,",
   },
   {
-    "file": "c516e93ca-D70RQPy8.js",
-    "name": "gate-root-prop",
-    "before": "                workspace: N.cwd,",
-    "after": "                workspace: N.cwd,\n                workspaceRoot: N.claudexTrustRoot,"
+    file: trustDialogFile,
+    role: "trustDialog",
+    name: "dialog-root-key",
+    before: "T=y(),E=ce(f||!u?null:d),",
+    after:
+      'T=y(),__claudexRoot=typeof __claudexTrustRoot==="string"&&__claudexTrustRoot.length>0&&__claudexTrustRoot.length<=4096&&!/[\\0\\r\\n]/.test(__claudexTrustRoot)?__claudexTrustRoot:void 0,__claudexRootKey=JSON.stringify([d,__claudexRoot,T.locale]),E=ce(f||!u?null:d),',
   },
   {
-    "file": "c516e93ca-D70RQPy8.js",
-    "name": "gate-root-memo-check",
-    "before": "    J1($, 25, N.cwd) ||",
-    "after": "    J1($, 25, N) ||"
+    file: trustDialogFile,
+    role: "trustDialog",
+    name: "dialog-existing-scope-description",
+    before:
+      'Z=N1($,27,d,0)||($[28]=a("div",{dir:"ltr",className:"font-mono-ui text-code text-primary break-all",children:a(J,{value:d})})),',
+    after:
+      'Z=N1($,27,__claudexRootKey,0)||($[28]=__claudexRoot&&__claudexRoot!==d?e("div",{children:[a("div",{dir:"ltr",className:"font-mono-ui text-code text-primary break-all",children:a(J,{value:d})}),a("p",{className:"text-footnote text-secondary break-all",children:T.formatMessage({defaultMessage:__claudexTrustMessages[T.locale]??"Trusting applies to the whole repository at {root}.",id:"claudex.workspace-trust.repository-scope"},{root:__claudexRoot})})]}):a("div",{dir:"ltr",className:"font-mono-ui text-code text-primary break-all",children:a(J,{value:d})})),',
   },
   {
-    "file": "c516e93ca-D70RQPy8.js",
-    "name": "gate-root-memo-store",
-    "before": "            N.cwd,\n          ),",
-    "after": "            N,\n          ),"
+    file: codePageFile,
+    role: "codePage",
+    name: "prefetched-root-display",
+    before: ':n(r,c.sources,o)})}function Zje()',
+    after: ':n(r,c.sources,o,{claudexTrustRoot:c.claudexTrustRoot})})}function Zje()',
   },
   {
-    "file": "c165c93f1-d-JWv0qg.js",
-    "name": "dialog-root-prop",
-    "before": "      workspace: i,",
-    "after": "      workspace: i,\n      workspaceRoot: __claudexTrustRoot,"
+    file: codePageFile,
+    role: "codePage",
+    name: "picker-candidate-root-display",
+    before:
+      "let n=await I(e,t.sources,i,{unprompted:R.picked!==!0||R.afterWait===!0,alsoSends:ne()});",
+    after:
+      "let n=await I(e,t.sources,i,{unprompted:R.picked!==!0||R.afterWait===!0,alsoSends:ne(),claudexTrustRoot:t.claudexTrustRoot});",
   },
   {
-    "file": "c165c93f1-d-JWv0qg.js",
-    "name": "dialog-root-key",
-    "before": "    h = d(),\n    g = T(a || !n ? null : i),",
-    "after": "    h = d(),\n    __claudexRoot = typeof __claudexTrustRoot === \"string\" && __claudexTrustRoot.length > 0 && __claudexTrustRoot.length <= 4096 && !/[\\0\\r\\n]/.test(__claudexTrustRoot) ? __claudexTrustRoot : undefined,\n    __claudexRootKey = JSON.stringify([i, __claudexRoot, h.locale]),\n    g = T(a || !n ? null : i),"
+    file: codePageFile,
+    role: "codePage",
+    name: "branch-root-capture",
+    before: "q({cwd:t,sources:r.sources,targetBranch:e})",
+    after:
+      "q({cwd:t,claudexTrustRoot:r.claudexTrustRoot,sources:r.sources,targetBranch:e})",
   },
   {
-    "file": "c165c93f1-d-JWv0qg.js",
-    "name": "dialog-existing-scope-description",
-    "before": "    E = J1($, 6, i)\n      ? K1($, 6, i, r(\"div\", { dir: \"ltr\", className: A, children: r(P, { value: i }) }))",
-    "after": "    E = J1($, 6, __claudexRootKey)\n      ? K1($, 6, __claudexRootKey, __claudexRoot && __claudexRoot !== i ? t(\"div\", { children: [r(\"div\", { dir: \"ltr\", className: A, children: r(P, { value: i }) }), __claudexRoot && __claudexRoot !== i ? r(\"p\", { className: M, children: h.formatMessage({ defaultMessage: __claudexTrustMessages[h.locale] ?? \"Trusting applies to the whole repository at {root}.\", id: \"claudex.workspace-trust.repository-scope\" }, { root: __claudexRoot }) }) : null] }) : r(\"div\", { dir: \"ltr\", className: A, children: r(P, { value: i }) }))"
+    file: codePageFile,
+    role: "codePage",
+    name: "branch-root-state",
+    before: "Ee?{cwd:Ee.cwd,sources:Ee.sources,",
+    after: "Ee?{cwd:Ee.cwd,claudexTrustRoot:Ee.claudexTrustRoot,sources:Ee.sources,",
   },
   {
-    "file": "cc43287c9-BDrqHHqn.js",
-    "name": "branch-root-capture",
-    "before": "ge({ cwd: t, sources: r.sources, targetBranch: e })",
-    "after": "ge({ cwd: t, claudexTrustRoot: r.claudexTrustRoot, sources: r.sources, targetBranch: e })"
+    file: codePageFile,
+    role: "codePage",
+    name: "branch-root-dialog",
+    before: 'workspace:E.cwd,sources:E.sources,raisedBy:"branch_switch"',
+    after:
+      'workspace:E.cwd,workspaceRoot:E.claudexTrustRoot,sources:E.sources,raisedBy:"branch_switch"',
   },
   {
-    "file": "cc43287c9-BDrqHHqn.js",
-    "name": "branch-root-state",
-    "before": "                cwd: he.cwd,\n                sources: he.sources,",
-    "after": "                cwd: he.cwd,\n                claudexTrustRoot: he.claudexTrustRoot,\n                sources: he.sources,"
+    file: sendTrustFile,
+    role: "sendTrust",
+    name: "send-prefetched-root-display",
+    before: "e.trusted||n(a,e.sources,o).then(",
+    after: "e.trusted||n(a,e.sources,o,{claudexTrustRoot:e.claudexTrustRoot}).then(",
   },
   {
-    "file": "cc43287c9-BDrqHHqn.js",
-    "name": "branch-root-dialog",
-    "before": "                workspace: N.cwd,\n                sources: N.sources,",
-    "after": "                workspace: N.cwd,\n                workspaceRoot: N.claudexTrustRoot,\n                sources: N.sources,"
+    file: customizeFile,
+    role: "customize",
+    name: "customize-root-capture",
+    before: "s({cwd:e,sources:t.sources})",
+    after: "s({cwd:e,claudexTrustRoot:t.claudexTrustRoot,sources:t.sources})",
   },
   {
-    "file": "c6a2a31c4-Ctc4FG8F.js",
-    "name": "customize-root-capture",
-    "before": "c({ cwd: e, sources: t.sources })",
-    "after": "c({ cwd: e, claudexTrustRoot: t.claudexTrustRoot, sources: t.sources })"
+    file: customizeFile,
+    role: "customize",
+    name: "customize-root-dialog",
+    before: 'workspace:o.cwd,sources:o.sources,raisedBy:"plugins_picker"',
+    after:
+      'workspace:o.cwd,workspaceRoot:o.claudexTrustRoot,sources:o.sources,raisedBy:"plugins_picker"',
   },
-  {
-    "file": "c6a2a31c4-Ctc4FG8F.js",
-    "name": "customize-root-dialog",
-    "before": "                workspace: s.cwd,\n                sources: s.sources,",
-    "after": "                workspace: s.cwd,\n                workspaceRoot: s.claudexTrustRoot,\n                sources: s.sources,"
-  }
 ];
-export const hostWorkspaceTrustMessages={"de-DE": "Das Vertrauen gilt für das gesamte Repository unter {root}.", "es-419": "La confianza se aplica a todo el repositorio en {root}.", "es-ES": "La confianza se aplica a todo el repositorio en {root}.", "fr-FR": "La confiance s’applique à l’ensemble du dépôt situé dans {root}.", "hi-IN": "भरोसा {root} पर मौजूद पूरी रिपॉज़िटरी पर लागू होता है।", "id-ID": "Kepercayaan berlaku untuk seluruh repositori di {root}.", "it-IT": "L’attendibilità si applica all’intero repository in {root}.", "ja-JP": "信頼は {root} にあるリポジトリ全体に適用されます。", "ko-KR": "신뢰는 {root}에 있는 전체 저장소에 적용됩니다.", "pt-BR": "A confiança se aplica a todo o repositório em {root}.", "zh-CN": "信任将应用于位于 {root} 的整个仓库。"};
-const sha=s=>createHash('sha256').update(s).digest('hex');
-export function deriveOfficialUiHostWorkspaceTrustModule(file,source){
- if(!Object.hasOwn(hostWorkspaceTrustInputHashes,file))return source;
- if(sha(source)!==hostWorkspaceTrustInputHashes[file])throw Error('Pinned workspace trust input mismatch: '+file);
- let result=source;for(const rule of hostWorkspaceTrustRules.filter(r=>r.file===file)){
- const at=result.indexOf(rule.before);if(at<0||result.indexOf(rule.before,at+rule.before.length)>=0)throw Error('Pinned workspace trust anchor mismatch: '+rule.name);
- result=result.slice(0,at)+rule.after+result.slice(at+rule.before.length);
- }if(file==="c165c93f1-d-JWv0qg.js")result="const __claudexTrustMessages="+JSON.stringify(hostWorkspaceTrustMessages)+";\n"+result;return result;
+
+const sha = (s) => createHash("sha256").update(s).digest("hex");
+
+function matchesSpec(source, spec) {
+  return spec.includes.every((needle) => source.includes(needle));
 }
-export function applyOfficialUiHostWorkspaceTrust(directory){
- directory=fs.realpathSync(directory);if(directory.split(path.sep).includes('.restore'))throw Error('Recovered sources are immutable');
- const rows=Object.keys(hostWorkspaceTrustInputHashes).map(file=>{const location=path.join(directory,file);if(fs.lstatSync(location).isSymbolicLink())throw Error('Workspace trust output symlink rejected');const source=fs.readFileSync(location,'utf8');return{file,location,source,output:deriveOfficialUiHostWorkspaceTrustModule(file,source)}});
- for(const row of rows)fs.writeFileSync(row.location,row.output);
- return{revision:hostWorkspaceTrustRevision,modules:rows.map(r=>({file:r.file,originalSha256:hostWorkspaceTrustOriginalHashes[r.file],inputSha256:sha(r.source),outputSha256:sha(r.output),rules:hostWorkspaceTrustRules.filter(x=>x.file===r.file).map(x=>x.name)}))};
+
+function toChunkIndex(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const dir = fs.realpathSync(dirOrIndex);
+    if (
+      dir.split(path.sep).includes(".restore") ||
+      dir.includes(path.join("work", "official-18.35363.2"))
+    ) {
+      throw Error("Official source directory is immutable");
+    }
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".js")).sort();
+    const map = new Map();
+    for (const f of files) map.set(f, fs.readFileSync(path.join(dir, f), "utf8"));
+    return {
+      dir,
+      files,
+      map,
+      get: (f) => map.get(f),
+      has: (f) => map.has(f),
+      set: (f, src) => {
+        if (!map.has(f)) files.push(f);
+        map.set(f, src);
+      },
+      entries: () => map.entries(),
+    };
+  }
+  if (dirOrIndex instanceof Map) {
+    const files = [...dirOrIndex.keys()].filter((f) => f.endsWith(".js")).sort();
+    return {
+      dir: null,
+      files,
+      map: dirOrIndex,
+      get: (f) => dirOrIndex.get(f),
+      has: (f) => dirOrIndex.has(f),
+      set: (f, src) => {
+        if (!dirOrIndex.has(f)) files.push(f);
+        dirOrIndex.set(f, src);
+      },
+      entries: () => dirOrIndex.entries(),
+    };
+  }
+  if (dirOrIndex && typeof dirOrIndex.entries === "function" && typeof dirOrIndex.set === "function") {
+    return dirOrIndex;
+  }
+  throw Error("Expected a chunk directory path, Map, or ChunkIndex.");
+}
+
+function findUniqueChunk(index, spec) {
+  const hits = [];
+  for (const [file, source] of index.entries()) {
+    if (matchesSpec(source, spec)) hits.push({ file, source });
+  }
+  if (hits.length !== 1) {
+    throw Error(
+      `Workspace trust semantic resolution failed for "${spec.label}": expected 1 match, got ${hits.length}`,
+    );
+  }
+  return hits[0];
+}
+
+function writeChunk(index, file, output) {
+  index.set(file, output);
+  if (typeof index.dir === "string" && index.dir.length > 0) {
+    const dir = fs.realpathSync(index.dir);
+    if (
+      dir.split(path.sep).includes(".restore") ||
+      dir.includes(path.join("work", "official-18.35363.2"))
+    ) {
+      throw Error("Official source directory is immutable");
+    }
+    const location = path.join(dir, file);
+    if (fs.existsSync(location) && fs.lstatSync(location).isSymbolicLink()) {
+      throw Error("Workspace trust output symlink rejected");
+    }
+    fs.writeFileSync(location, output);
+  }
+}
+
+function applyRole(role, source) {
+  let result = source;
+  for (const rule of hostWorkspaceTrustRules.filter((r) => r.role === role)) {
+    const at = result.indexOf(rule.before);
+    if (at < 0 || result.indexOf(rule.before, at + rule.before.length) >= 0) {
+      throw Error("Pinned workspace trust anchor mismatch: " + rule.name);
+    }
+    result = result.slice(0, at) + rule.after + result.slice(at + rule.before.length);
+  }
+  if (role === "trustDialog") {
+    result =
+      "const __claudexTrustMessages=" +
+      JSON.stringify(hostWorkspaceTrustMessages) +
+      ";\n" +
+      result;
+  }
+  return result;
+}
+
+export function deriveOfficialUiHostWorkspaceTrustModule(file, source) {
+  for (const [role, spec] of Object.entries(chunkSpecs)) {
+    if (matchesSpec(source, spec)) return applyRole(role, source);
+  }
+  return source;
+}
+
+export function applyOfficialUiHostWorkspaceTrust(dirOrIndex) {
+  const index = toChunkIndex(dirOrIndex);
+  const rows = Object.entries(chunkSpecs).map(([role, spec]) => {
+    const { file, source } = findUniqueChunk(index, spec);
+    return { role, file, source, output: applyRole(role, source) };
+  });
+  for (const row of rows) writeChunk(index, row.file, row.output);
+  return {
+    revision: hostWorkspaceTrustRevision,
+    modules: rows.map((r) => ({
+      file: r.file,
+      originalSha256: sha(r.source),
+      inputSha256: sha(r.source),
+      outputSha256: sha(r.output),
+      rules: hostWorkspaceTrustRules
+        .filter((x) => x.role === r.role)
+        .map((x) => x.name),
+    })),
+  };
 }

@@ -14,6 +14,8 @@ import { passthroughMethods } from "../../electron/engine/mcp-servers";
 import { Store } from "../../electron/store/store";
 import { registerComposerHandlers } from "../../electron/ipc/composer";
 import { registerConversationHandlers } from "../../electron/ipc/conversations";
+import { remoteCodeSend } from "../../electron/ipc/conversation-turn-handlers";
+import { CodeSendStart } from "../../electron/engine/code-send-start";
 import { createMemoryExtension, type CoworkAccountMemorySnapshot } from "../../electron/memory/inject";
 import { LocalMemoryStore } from "../../electron/memory/local-store";
 import { Melange, type MelangeSnapshot } from "../../electron/memory/melange";
@@ -784,6 +786,30 @@ function sendAnswer(method: string) {
   return {};
 }
 
+test("local desktop Cowork passes the file delivery format to new and existing turns", async (t) => {
+  for (const nativeCowork of [true, false]) {
+    const env = setup(sendAnswer);
+    t.after(env.close);
+    env.c.mode = "cowork";
+    env.c.threadId = undefined;
+    const input = {
+      conversationId: env.c.id, text: "Write a report", mode: "cowork",
+      attachments: [], providerId: "p", model: "m",
+    } satisfies Parameters<Engine["send"]>[0];
+    const send = () => env.engine.send(input, undefined, false, nativeCowork ? { nativeCowork: true } : {});
+    await send();
+    env.notify("turn/completed", { threadId: "fresh", turn: { id: "new-turn", status: "completed" } });
+    await send();
+    const turns = env.calls.filter(call => call.method === "turn/start");
+    assert.equal(turns.length, 2);
+    const thread = env.calls.find(call => call.method === "thread/start")!;
+    const prompts = [thread.params.developerInstructions, ...turns.map(turn => turn.params.collaborationMode.settings.developer_instructions)];
+    for (const instructions of prompts) {
+      assert.equal(/\[[^\]\n]+\]\(<\/[^>\n]+\.docx>\)/.test(instructions), nativeCowork);
+    }
+  }
+});
+
 test("unified Chat permissions survive Store restart and reach real engine thread and turn requests", async () => {
   for (const mode of ["chat", "cowork"] as const) {
     for (const permission of ["default", "auto"] as const) {
@@ -1175,6 +1201,52 @@ test("official current-session send bypasses only the legacy new-task suggestion
   assert.equal(env.c.codePermissionMode,'manual');assert.equal(env.store.settings.ccNewTaskPrompt,'ask');
   await assert.rejects(handlers.get('send')({continueCodeSession:true,text:'bad',mode:'code',providerId:'p',model:'m',attachments:[]}),/existing local Code/);
  }finally{env.close();}
+});
+
+test("remote Code send bypasses unrelated new-task interception and records officialCodeEventId", async () => {
+  const env = setup(sendAnswer);
+  try {
+    env.store.settings.ccNewTaskPrompt = "ask";
+    let suggestions = 0;
+    (env.engine as any).sessionAssistance.unrelatedTask = async () => {
+      suggestions++;
+      return true;
+    };
+    const handlers = new Map<string, any>();
+    registerConversationHandlers((n, f) => handlers.set(n, f), {
+      engine: env.engine,
+      store: env.store,
+      selectedAttachments: new Map(),
+      allowedFolder: (p: string) => p,
+      accountActivationIdentity: 1,
+      accountRetiring: false,
+      activeAccount: { id: "acc-1" },
+    } as any);
+    const eventId = "11111111-2222-4333-8444-555555555555";
+    const result = await handlers.get("send")(
+      {
+        conversationId: "c",
+        text: "Unrelated task sent over Remote Code",
+        mode: "code",
+        providerId: "p",
+        model: "m",
+        attachments: [],
+      },
+      {
+        [remoteCodeSend]: {
+          eventId,
+          current: () => true,
+          start: new CodeSendStart(),
+        },
+      },
+    );
+    assert.equal(suggestions, 0);
+    assert.equal(result.codeNewTask, undefined);
+    assert.equal(result.turns.at(-1).prompt, "Unrelated task sent over Remote Code");
+    assert.equal(result.turns.at(-1).officialCodeEventId, eventId);
+  } finally {
+    env.close();
+  }
 });
 
 test("unrelated Code tasks ask, stay here, or start a fresh linked session", async () => {

@@ -9,11 +9,11 @@ import path from "node:path";
 import { z } from "zod";
 import { modelProtocol } from "../../../shared/provider-routes";
 import {
-  HUANER_TECH,
   HIWONDER_KNOWLEDGE_SERVER,
   HIWONDER_KNOWLEDGE_TOOLS,
 } from "../../../shared/knowledge-api";
 import type { Conversation, Turn } from "../../../shared/types";
+import { isChatMessageTurn } from "../../../shared/branches";
 import type { McpServerState } from "../../../shared/settings-desktop-api";
 import {
   organizationUuid,
@@ -28,6 +28,7 @@ import { flushState } from "./state";
 import { creatingConversations } from "./incognito";
 import {
   rememberTurnIds,
+  leafMessageId,
   messageRef,
   assistantMessageId,
   userMessageId,
@@ -35,9 +36,12 @@ import {
   conversationAliases,
 } from "./conversations";
 import {
+  peekRestCompletion,
   reserveRestCompletion,
   RestCompletionReceiptError,
 } from "./rest-completion-receipts";
+import { normalizeCompletionQuotes } from "./completion-quotes";
+import { resolveCompletionQuoteSources } from "./completion-quote-source";
 import { savedChatEffort } from "./model-selection-preferences";
 import { modelSelectorOf } from "./bootstrap";
 import { RestCompletionTextStream } from "./rest-completion-stream";
@@ -72,9 +76,10 @@ const remoteConnectorTool = z.strictObject({
   needs_approval: z.boolean().optional(),
   backend_execution: z.literal(true),
   read_only_hint: z.boolean().optional(),
-  is_mcp_app: z.literal(false).optional(),
+  is_mcp_app: z.boolean().optional(),
 });
 const remoteConnectorTools = z.array(remoteConnectorTool).max(1000).default([]);
+const nativeSearchTools = z.array(nativeSearchTool).max(1).default([]);
 const nativeCompletionTools = z.array(z.union([nativeSearchTool, remoteConnectorTool]))
   .max(1001)
   .refine((tools) => tools.filter((tool) => "type" in tool).length <= 1)
@@ -83,9 +88,27 @@ const knowledgeUuid = connectorUuid(HIWONDER_KNOWLEDGE_SERVER);
 class NativeSearchCompletionError extends Error {
   constructor(readonly status: 400 | 403 | 409, message: string) { super(message); }
 }
+const restQuoteSchema = z
+  .object({
+    excerpt: z
+      .object({
+        text: z.string().max(1024 * 1024),
+        target_message_id: z.string().min(1).max(256).optional(),
+        prefix: z.string().max(100_000).optional(),
+        suffix: z.string().max(100_000).optional(),
+      })
+      .strict(),
+    comment: z.string().max(100_000).optional(),
+  })
+  .strict();
+const toolStatesSchema = z
+  .array(z.record(z.string(), z.unknown()))
+  .max(64)
+  .refine((items) => Buffer.byteLength(JSON.stringify(items), "utf8") <= 64 * 1024)
+  .optional();
 const inputSchema = z
   .object({
-    prompt: z.string().min(1).max(200000),
+    prompt: z.string().max(200000),
     hidden_context: z.array(z.string().max(4096)).max(8).optional(),
     model: z.string().min(1).max(256),
     timezone: z.string().max(128).optional(),
@@ -97,9 +120,13 @@ const inputSchema = z
     thinking_mode: z.enum(["auto", "standard", "off"]).transform((mode) =>
       mode === "off" ? "standard" : mode,
     ).optional(),
+    paprika_mode: z.enum(["extended"]).nullable().optional(),
+    input_mode: z.enum(["speech_input"]).optional(),
     tools: empty,
+    tool_states: toolStatesSchema,
     attachments: completionInlineSchema,
     files: completionFilesSchema,
+    quotes: z.array(restQuoteSchema).max(10).optional(),
     sync_sources: empty,
     completion_request_id: z.string().regex(uuid).nullable().optional(),
     rendering_mode: z.literal("messages"),
@@ -116,9 +143,9 @@ const inputSchema = z
         model: z.string().max(256),
         include_conversation_preferences: z.literal(true),
         project_uuid: z.string().regex(uuid).nullable().optional(),
-        paprika_mode: z.null().optional(),
+        paprika_mode: z.enum(["extended"]).nullable().optional(),
         compass_mode: z.literal("advanced").nullable().optional(),
-        tool_search_mode: z.null().optional(),
+        tool_search_mode: z.enum(["on", "off"]).nullable().optional(),
         is_temporary: z.boolean(),
         chat_memory_mode: z.enum(["enabled", "disabled"]).optional(),
       })
@@ -128,6 +155,7 @@ const inputSchema = z
   .strict();
 const retryInputSchema = inputSchema.extend({
   prompt: z.literal(""),
+  quotes: z.never().optional(),
   parent_message_uuid: z.string().min(1).max(512),
   turn_message_uuids: z
     .object({ assistant_message_uuid: z.string().regex(uuid) })
@@ -143,6 +171,8 @@ class CompletionProjectError extends Error {
   }
 }
 const rootMessageId = "00000000-0000-4000-8000-000000000000";
+const trackingLifetime = 15 * 60_000;
+const maxTrackedCompletions = 32;
 type CompletionDispatch =
   | { kind: "preparing" }
   | { kind: "cancelled" }
@@ -166,6 +196,7 @@ interface Operation {
   stopPending?: Promise<unknown>;
   before: Set<string>;
   turn?: string;
+  turnStatus?: Turn["status"];
   turnCreatedAt?: number;
   conversationCreatedAt?: number;
   threadId?: string;
@@ -263,6 +294,34 @@ export function forgetTemporaryCompletion(conversationId: string) {
   for (const [key, operation] of operations) if (operation.conversation === conversationId) operations.delete(key);
   for (const key of receipts.keys()) if (key.includes(`:${conversationId}:`)) receipts.delete(key);
 }
+export function hasPendingRestCompletionStart(
+  conversationId: string,
+  existing: Conversation | undefined,
+  owner: string,
+  identity: unknown,
+): boolean {
+  const preparing = new ScopedMap<string, Preparation>("rest-completion-preparing");
+  const prep = preparing.get(conversationId);
+  if (prep && prep.owner === owner && prep.identity === identity && !prep.stopRequested) return true;
+  const hasRecordedTurn = (turnId: string) =>
+    !!existing &&
+    (existing.turns.some((t) => t.id === turnId) ||
+      (existing.savedBranches ?? []).some((b) => b.turns.some((t) => t.id === turnId)));
+  const operations = new ScopedMap<string, Operation>("rest-completion-operations");
+  const now = Date.now();
+  for (const op of operations.values()) {
+    if (
+      op.conversation === conversationId &&
+      op.owner === owner &&
+      op.identity === identity &&
+      !op.stream.done &&
+      now - op.createdAt <= trackingLifetime &&
+      (!op.turn || !hasRecordedTurn(op.turn))
+    )
+      return true;
+  }
+  return false;
+}
 const canonical = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.map(canonical)
@@ -278,7 +337,6 @@ export function createRestCompletionRoute(
   options: {
     maxRequestBytes?: number;
     inlineAttachmentsSchema?: typeof completionInlineSchema;
-    /** Only the native transport may accept the original search descriptor. */
     nativeWebSearch?: boolean;
   } = {},
 ) {
@@ -287,8 +345,10 @@ export function createRestCompletionRoute(
     attachments: options.inlineAttachmentsSchema ?? completionInlineSchema,
   });
   const nativeRetrySchema = retryInputSchema.extend({ tools: nativeCompletionTools });
+  const searchOnlyRetrySchema = retryInputSchema.extend({ tools: nativeSearchTools });
   const connectorRetrySchema = retryInputSchema.extend({ tools: remoteConnectorTools });
   const nativeSchema = schema.extend({ tools: nativeCompletionTools });
+  const searchOnlySchema = schema.extend({ tools: nativeSearchTools });
   const connectorSchema = schema.extend({ tools: remoteConnectorTools });
   const omittedModelSchema = schema.extend({
     model: z.undefined().optional(),
@@ -298,6 +358,7 @@ export function createRestCompletionRoute(
     }),
   });
   const omittedNativeModelSchema = omittedModelSchema.extend({ tools: nativeCompletionTools });
+  const omittedSearchOnlyModelSchema = omittedModelSchema.extend({ tools: nativeSearchTools });
   const omittedConnectorModelSchema = omittedModelSchema.extend({ tools: remoteConnectorTools });
   const operations = new ScopedMap<string, Operation>(
     "rest-completion-operations",
@@ -374,6 +435,7 @@ export function createRestCompletionRoute(
       return;
     }
     op.turn = turn.id;
+    op.turnStatus = turn.status;
     rememberTurnIds(turn, {
       ...(op.kind === "retry" ? {} : { user: op.human }),
       assistant: op.assistant,
@@ -403,7 +465,22 @@ export function createRestCompletionRoute(
       status: number,
       message: string,
       type = "invalid_request_error",
-    ) => reply(res, { type: "error", error: { type, message } }, status);
+      errorCode?: string,
+    ) =>
+      reply(
+        res,
+        {
+          type: "error",
+          error: {
+            type,
+            message,
+            ...(errorCode
+              ? { error_code: errorCode, details: { error_code: errorCode } }
+              : {}),
+          },
+        },
+        status,
+      );
     const owner = ctx.account()?.id ?? "",
       identity = ctx.sessionIdentity?.();
     const organization = match[1];
@@ -439,7 +516,7 @@ export function createRestCompletionRoute(
         return reply(res, {});
       }
       if (match[3] === "stop_response") {
-        if (req.method !== "POST" || url.search)
+        if (req.method !== "POST" || (url.search && url.search !== "?via=join"))
           return error(400, "Invalid stop request.");
         const stop = await readBoundedJson(req, 4096);
         checkRequest();
@@ -591,7 +668,7 @@ export function createRestCompletionRoute(
           );
         checkRequest();
         check(op.owner, op.identity);
-        if (Date.now() - op.createdAt > 15 * 60_000)
+        if (Date.now() - op.createdAt > trackingLifetime)
           op.stream.fail(
             "Completion tracking expired. Reopen the conversation.",
             "completion_outcome_unknown",
@@ -640,13 +717,21 @@ export function createRestCompletionRoute(
       checkRequest();
       const retry =
         match[3] === "retry_completion" || match[3] === "retry_completion2";
-      const acceptsConnectors = ctx.allowCompletionConnectorMetadata === true;
+      const acceptsSearch = allowNativeSearch || ctx.allowCompletionWebSearch === true;
+      const acceptsConnectors = allowNativeSearch || ctx.allowCompletionConnectorMetadata === true;
       const requestSchema = retry
-        ? allowNativeSearch ? nativeRetrySchema : acceptsConnectors ? connectorRetrySchema : retryInputSchema
-        : allowNativeSearch ? nativeSchema : acceptsConnectors ? connectorSchema : schema;
+        ? acceptsSearch && acceptsConnectors ? nativeRetrySchema
+          : acceptsSearch ? searchOnlyRetrySchema
+          : acceptsConnectors ? connectorRetrySchema : retryInputSchema
+        : acceptsSearch && acceptsConnectors ? nativeSchema
+          : acceptsSearch ? searchOnlySchema
+          : acceptsConnectors ? connectorSchema : schema;
       let parsed = requestSchema.safeParse(raw);
       if (!parsed.success && !retry && ctx.richQuoteActions === true) {
-        const omitted = (allowNativeSearch ? omittedNativeModelSchema : acceptsConnectors ? omittedConnectorModelSchema : omittedModelSchema).safeParse(raw);
+        const omittedSchema = acceptsSearch && acceptsConnectors ? omittedNativeModelSchema
+          : acceptsSearch ? omittedSearchOnlyModelSchema
+          : acceptsConnectors ? omittedConnectorModelSchema : omittedModelSchema;
+        const omitted = omittedSchema.safeParse(raw);
         if (omitted.success) {
           const selector = await modelSelectorOf(ctx, {});
           checkRequest();
@@ -659,14 +744,40 @@ export function createRestCompletionRoute(
           }
         }
       }
-      if (!parsed.success)
+      if (!parsed.success) {
+        if (!retry && Object.hasOwn(raw, "quotes")) {
+          const { quotes: _ignoredQuotes, ...withoutQuotes } = raw;
+          if (requestSchema.safeParse(withoutQuotes).success) {
+            return error(
+              400,
+              "This quotes payload is not accepted on this transport.",
+              "invalid_request_error",
+              "quotes_not_accepted",
+            );
+          }
+        }
         return error(
           501,
           "This completion payload contains unsupported tools, attachment fields, research, custom modes or options.",
           "unsupported_completion",
         );
+      }
       const input = parsed.data;
-      let skillReferences;
+      if (input.attachments.some((item) => !item.file_name && item.kind !== "pasted_text"))
+        return error(
+          501,
+          "This completion payload contains unsupported tools, attachment fields, research, custom modes or options.",
+          "unsupported_completion",
+        );
+      const hasQuotes = !retry && (input.quotes?.length ?? 0) > 0;
+      if (hasQuotes && ctx.readOnly && !ctx.richQuoteActions)
+        return error(
+          400,
+          "Rich quotes are not accepted on this host.",
+          "invalid_request_error",
+          "quotes_not_accepted",
+        );
+      let skillReferences: ReturnType<typeof readOfficialSkillReferences> = undefined;
       try {
         skillReferences = readOfficialSkillReferences(input.prompt, input.hidden_context);
         if (retry && skillReferences) throw Error("A retry uses the original skill selection.");
@@ -678,7 +789,9 @@ export function createRestCompletionRoute(
       const connectors = input.tools.filter((tool) => "mcp_server_uuid" in tool);
       if (
         ctx.readOnly &&
-        (retry ? !ctx.allowChatRetry : input.parent_message_uuid === rootMessageId && !ctx.allowChatRootEdit)
+        (retry
+          ? !ctx.allowChatRetry
+          : input.parent_message_uuid === rootMessageId && !(ctx.allowChatRootEdit || ctx.allowChatEdit))
       )
         return error(
           403,
@@ -699,7 +812,7 @@ export function createRestCompletionRoute(
         );
 
       if (
-        (!retry && !input.prompt.trim()) ||
+        (!retry && !input.prompt.trim() && !hasAttachments && !hasQuotes) ||
         ("human_message_uuid" in input.turn_message_uuids
           ? input.turn_message_uuids.human_message_uuid
           : undefined) === input.turn_message_uuids.assistant_message_uuid
@@ -736,21 +849,6 @@ export function createRestCompletionRoute(
         creatingConversations.set(conversationId, creationPending);
       }
       try {
-        // Ordinary completion on a restricted host may only append at the leaf.
-        if (ctx.readOnly && !retry && input.parent_message_uuid &&
-            !(input.parent_message_uuid === rootMessageId && ctx.allowChatRootEdit)) {
-          const c = await ctx.loadConversation(conversationId);
-          checkRequest();
-          if (
-            c &&
-            (!c.turns.at(-1) ||
-              assistantMessageId(c.turns.at(-1)!) !== input.parent_message_uuid)
-          )
-            return error(
-              403,
-              "Message version changes are unavailable on this host.",
-            );
-        }
         const existing = await ctx.loadConversation(conversationId);
         checkRequest();
         if (
@@ -760,6 +858,20 @@ export function createRestCompletionRoute(
               existing.sessionAuthors.ownerAccountUuid !== owner))
         )
           return error(404, "Conversation not found.");
+        // Ordinary completion on a restricted host may only append at the leaf unless chat edit is authorized.
+        if (
+          ctx.readOnly &&
+          !retry &&
+          input.parent_message_uuid &&
+          !ctx.allowChatEdit &&
+          !(input.parent_message_uuid === rootMessageId && ctx.allowChatRootEdit) &&
+          existing &&
+          leafMessageId(existing) !== input.parent_message_uuid
+        )
+          return error(
+            403,
+            "Message version changes are unavailable on this host.",
+          );
         if (existing?.importedSessionResumePending)
           return error(
             409,
@@ -839,28 +951,18 @@ export function createRestCompletionRoute(
           ...(completion_request_id ? { requestId: completion_request_id } : {}),
           payloadHash,
         };
-        const receipt = temporary ? (() => {
-          const keys = [
-            ...(!retry ? [`human:${conversationId}:${receiptInput.humanId}`] : []),
-            `assistant:${conversationId}:${receiptInput.assistantId}`,
-            ...(completion_request_id ? [`request:${conversationId}:${completion_request_id}`] : []),
-          ];
-          const prior = keys.map(key => temporaryReceipts.get(key)).filter(row => row !== undefined);
-          if (prior.some(row => row.payloadHash !== payloadHash || row.operationId !== prior[0]?.operationId))
-            throw new RestCompletionReceiptError(409, "Completion identity is already bound to another request.");
-          if (!prior.length && temporaryReceipts.size + keys.length > 4096)
-            throw new RestCompletionReceiptError(503, "Temporary completion capacity is exhausted.");
-          const row = prior[0] ?? { payloadHash, operationId: randomUUID() };
-          for (const key of keys) temporaryReceipts.set(key, row);
-          return { fresh: prior.length === 0, operationId: row.operationId };
-        })() : reserveRestCompletion(
-          ctx,
-          { ...receiptInput, ...(retry ? { operation: "retry" as const } : {}) },
-          { equivalentConversationIds: [...conversationAliases]
-              .filter(([, target]) => target === conversationId).map(([page]) => page) },
-        );
-        if (!receipt.fresh) {
-          const prior = operations.get(receipt.operationId);
+        const equivalentConversationIds = [...conversationAliases]
+          .filter(([, target]) => target === conversationId)
+          .map(([page]) => page);
+        const tempKeys = temporary
+          ? [
+              ...(!retry ? [`human:${conversationId}:${receiptInput.humanId}`] : []),
+              `assistant:${conversationId}:${receiptInput.assistantId}`,
+              ...(completion_request_id ? [`request:${conversationId}:${completion_request_id}`] : []),
+            ]
+          : [];
+        const replayExisting = (operationId: string) => {
+          const prior = operations.get(operationId);
           if (!prior)
             return error(
               409,
@@ -876,6 +978,37 @@ export function createRestCompletionRoute(
             operation_id: prior.id,
             ...prior.stream.batch(0),
           });
+        };
+        // Read-only replay & conflict check BEFORE pre-dispatch validations so
+        // pre-dispatch rejections never persist irrevocable tombstones.
+        if (temporary) {
+          const prior = tempKeys
+            .map((key) => temporaryReceipts.get(key))
+            .filter((row) => row !== undefined);
+          if (prior.some((row) => row.payloadHash !== payloadHash || row.operationId !== prior[0]?.operationId))
+            throw new RestCompletionReceiptError(409, "Completion identity is already bound to another request.");
+          if (prior.length > 0) {
+            const row = prior[0]!;
+            const missingKeys = tempKeys.filter((key) => !temporaryReceipts.has(key));
+            if (missingKeys.length > 0 && temporaryReceipts.size + missingKeys.length <= 4096) {
+              for (const key of missingKeys) temporaryReceipts.set(key, row);
+            }
+            return replayExisting(row.operationId);
+          }
+        } else {
+          const peeked = peekRestCompletion(
+            ctx,
+            { ...receiptInput, ...(retry ? { operation: "retry" as const } : {}) },
+            { equivalentConversationIds },
+          );
+          if (peeked.found) {
+            const bound = reserveRestCompletion(
+              ctx,
+              { ...receiptInput, ...(retry ? { operation: "retry" as const } : {}) },
+              { equivalentConversationIds },
+            );
+            return replayExisting(bound.operationId);
+          }
         }
         if (requestedSearch && !researchRequested && existing && existing.webSearch !== true)
           return error(409, "The conversation's web search setting is off. Enable it and wait for the save before sending.");
@@ -943,9 +1076,10 @@ export function createRestCompletionRoute(
         };
         if (projectId && !shared) await verifyProject();
         let target: Turn | undefined, kind: "retry" | "edit" | undefined;
+        const messageTurns = existing?.turns.filter(isChatMessageTurn) ?? [];
         if (retry) {
           // Resolve from the authoritative active transcript, not a stale cached index.
-          target = existing?.turns.find(
+          target = messageTurns.find(
             (t) => userMessageId(t) === input.parent_message_uuid,
           );
           if (!target)
@@ -955,24 +1089,25 @@ export function createRestCompletionRoute(
             );
           kind = "retry";
         } else if (existing && input.parent_message_uuid === rootMessageId) {
-          target = existing.turns[0];
+          target = messageTurns[0];
           if (!target)
             return error(409, "The first message is no longer available.");
           kind = "edit";
         } else if (input.parent_message_uuid) {
-          const at =
-            existing?.turns.findIndex(
-              (t) => assistantMessageId(t) === input.parent_message_uuid,
-            ) ?? -1;
+          const at = messageTurns.findIndex(
+            (t) => assistantMessageId(t) === input.parent_message_uuid,
+          );
           if (at < 0)
             return error(501, "This message branch is not supported.");
-          if (at < existing!.turns.length - 1) {
-            target = existing!.turns[at + 1];
-            kind = "edit";
-          }
+          target = messageTurns[at + 1];
+          if (target) kind = "edit";
         }
-        if (kind && ctx.readOnly && !(kind === "retry" && ctx.allowChatRetry) &&
-            !(kind === "edit" && input.parent_message_uuid === rootMessageId && ctx.allowChatRootEdit))
+        if (
+          kind &&
+          ctx.readOnly &&
+          !(kind === "retry" && ctx.allowChatRetry) &&
+          !(kind === "edit" && (ctx.allowChatEdit || (input.parent_message_uuid === rootMessageId && ctx.allowChatRootEdit)))
+        )
           return error(
             403,
             "Message version changes are unavailable on this host.",
@@ -988,7 +1123,7 @@ export function createRestCompletionRoute(
             501,
             "Changing thinking mode while editing or retrying is unavailable. Keep the current message mode.",
           );
-        if (target && (target.compaction || target.shell || target.review))
+        if (target && (target.shell || target.review))
           return error(501, "This message type cannot be edited or retried.");
         // Versioned attachment creation needs its own atomic preparation/dispatch
         // contract. Never fall back to ordinary send for an edit or retry.
@@ -1012,10 +1147,26 @@ export function createRestCompletionRoute(
           )
         )
           return error(409, "A response is already in progress.");
-        for (const [key, op] of operations)
-          if (op.stream.done && Date.now() - op.createdAt > 15 * 60_000)
-            operations.delete(key);
-        if (operations.size >= 32)
+        const now = Date.now();
+        for (const [key, op] of operations) {
+          if (now - op.createdAt <= trackingLifetime) continue;
+          if (op.turnStatus === "inProgress") {
+            // Detached readers never observe the terminal turn. Keep Stop bound
+            // to long-running turns even when their SSE stream has expired.
+            if (operations.size < maxTrackedCompletions) continue;
+            let saved: Conversation | undefined;
+            try {
+              saved = await ctx.loadConversation(op.conversation);
+            } catch {
+              checkRequest();
+              continue;
+            }
+            checkRequest();
+            if (saved?.turns.some(t => t.id === op.turn && t.status === "inProgress")) continue;
+          } else if (!op.stream.done) continue;
+          operations.delete(key);
+        }
+        if (operations.size >= maxTrackedCompletions)
           return error(
             409,
             "Too many tracked completions. Reopen an existing conversation.",
@@ -1091,9 +1242,96 @@ export function createRestCompletionRoute(
               "The attachment preparation result could not be confirmed.",
             );
         }
+        let promptText = input.prompt;
+        let completionQuotes: import("../../../shared/completion-quotes").CompletionQuote[] | undefined;
+        if (hasQuotes && input.quotes?.length) {
+          try {
+            const protoQuotes = input.quotes.map((q) => ({
+              passage: {
+                case: "excerpt" as const,
+                value: {
+                  text: q.excerpt.text,
+                  ...(q.excerpt.target_message_id !== undefined
+                    ? { targetMessageId: q.excerpt.target_message_id }
+                    : {}),
+                  ...(q.excerpt.prefix !== undefined ? { prefix: q.excerpt.prefix } : {}),
+                  ...(q.excerpt.suffix !== undefined ? { suffix: q.excerpt.suffix } : {}),
+                },
+              },
+              ...(q.comment !== undefined ? { comment: q.comment } : {}),
+            }));
+            const resolved = resolveCompletionQuoteSources(
+              {
+                conversation: existing,
+                current: () => {
+                  try {
+                    checkRequest();
+                    return true;
+                  } catch {
+                    return false;
+                  }
+                },
+                userMessageId,
+                assistantMessageId,
+                messageRef: (id) => messageRef(pageConversationId, id),
+              },
+              protoQuotes,
+            );
+            const prepared = normalizeCompletionQuotes({
+              text: input.prompt,
+              quotes: resolved.quotes,
+            });
+            if (prepared.text.length > 200000) {
+              return error(
+                400,
+                "The quoted message exceeds the message limit.",
+                "invalid_request_error",
+                "quotes_malformed",
+              );
+            }
+            if (skillReferences?.length) {
+              const offset = prepared.text.length - prepared.typedText.length;
+              skillReferences = skillReferences.map((ref) => ({
+                ...ref,
+                start: ref.start + offset,
+                end: ref.end + offset,
+              }));
+            }
+            promptText = prepared.text;
+            completionQuotes = prepared.quotes;
+          } catch (cause) {
+            checkRequest();
+            return error(
+              400,
+              cause instanceof Error ? cause.message : "Invalid quote payload.",
+              "invalid_request_error",
+              "quotes_malformed",
+            );
+          }
+        }
         const effort = input.effort ?? (input.thinking_mode !== "standard" && !existing?.turns.length && !existing?.effort
           ? await savedChatEffort(ctx, input.model, catalog) : undefined);
         checkRequest();
+        // Reserve the receipt ONLY after all pre-dispatch validations & preparations succeed.
+        const receipt = temporary
+          ? (() => {
+              const prior = tempKeys
+                .map((key) => temporaryReceipts.get(key))
+                .filter((row) => row !== undefined);
+              if (prior.some((row) => row.payloadHash !== payloadHash || row.operationId !== prior[0]?.operationId))
+                throw new RestCompletionReceiptError(409, "Completion identity is already bound to another request.");
+              if (!prior.length && temporaryReceipts.size + tempKeys.length > 4096)
+                throw new RestCompletionReceiptError(503, "Temporary completion capacity is exhausted.");
+              const row = prior[0] ?? { payloadHash, operationId: randomUUID() };
+              for (const key of tempKeys) temporaryReceipts.set(key, row);
+              return { fresh: prior.length === 0, operationId: row.operationId };
+            })()
+          : reserveRestCompletion(
+              ctx,
+              { ...receiptInput, ...(retry ? { operation: "retry" as const } : {}) },
+              { equivalentConversationIds },
+            );
+        if (!receipt.fresh) return replayExisting(receipt.operationId);
         const op: Operation = {
           id: receipt.operationId,
           kind,
@@ -1111,7 +1349,7 @@ export function createRestCompletionRoute(
                 : "",
           assistant: input.turn_message_uuids.assistant_message_uuid,
           model: input.model,
-          prompt: kind === "retry" ? target!.prompt : input.prompt,
+          prompt: kind === "retry" ? target!.prompt : promptText,
           requests: new Set(
             completion_request_id ? [completion_request_id] : [],
           ),
@@ -1119,13 +1357,7 @@ export function createRestCompletionRoute(
           before: new Set(existing?.turns.map((t) => t.id) ?? []),
           ...(requestedSearch ? { searchRequired: true as const } : {}),
           ...(initialKnowledge ? { knowledgeRequired: knowledgeTools } : {}),
-          stream: new RestCompletionTextStream({
-            deferTextForCitations:
-              requestedSearch || researchRequested || existing?.webSearch === true ||
-              existing?.research === true || !!initialKnowledge ||
-              !!existing && (HIWONDER_KNOWLEDGE_TOOLS.some((tool) => chatKnowledgeToolEnabled(existing, tool)) ||
-                !!existing.knowledgeBases?.some((base) => base !== HUANER_TECH)),
-          }),
+          stream: new RestCompletionTextStream(),
         };
         operations.set(op.id, op);
         checkRequest();
@@ -1140,8 +1372,9 @@ export function createRestCompletionRoute(
             ? { conversationId: op.conversation }
             : { newConversationId: op.conversation }),
           mode: "chat",
-          text: input.prompt,
+          text: promptText,
           officialChatMessageIds,
+          ...(completionQuotes === undefined ? {} : { completionQuotes }),
           ...(skillReferences ? { skillReferences } : {}),
           attachments: [],
           providerId: provider.id,
@@ -1161,6 +1394,7 @@ export function createRestCompletionRoute(
         };
         const versionOptions = {
           officialChatMessageIds,
+          ...(completionQuotes === undefined ? {} : { completionQuotes }),
           ...(input.effort ? { effort: input.effort } : {}),
           ...(kind === "edit" ? { attachments: [] } : {}),
           ...(skillReferences ? { skillReferences } : {}),
@@ -1204,7 +1438,7 @@ export function createRestCompletionRoute(
               kind === "retry" ? "retryResponse" : "editPrompt",
               op.conversation,
               target!.id,
-              ...(kind === "edit" ? [input.prompt] : []),
+              ...(kind === "edit" ? [promptText] : []),
               provider.id,
               input.model,
               versionOptions,
@@ -1255,8 +1489,9 @@ export function createRestCompletionRoute(
           preparing.delete(conversationId);
       }
     } catch (e) {
+      if (e instanceof RequestBodyError)
+        return error(e.status, e.message, "invalid_request_error", e.errorCode);
       if (
-        e instanceof RequestBodyError ||
         e instanceof NativeSearchCompletionError ||
         e instanceof CompletionProjectError ||
         e instanceof RestCompletionReceiptError ||

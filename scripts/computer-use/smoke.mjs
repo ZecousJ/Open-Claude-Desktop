@@ -109,7 +109,11 @@ export async function smoke(argv) {
     windowsHide: true,
   });
   const reported = (version.stdout ?? "").trim();
-  if (version.status !== 0 || reported !== manifest.version)
+  const validVersions = new Set([
+    manifest.version,
+    `${manifest.driver} ${manifest.version}`,
+  ]);
+  if (version.status !== 0 || !validVersions.has(reported))
     throw new Error(
       `--version reported ${JSON.stringify(reported)} (exit ${version.status}), expected ${manifest.version}`,
     );

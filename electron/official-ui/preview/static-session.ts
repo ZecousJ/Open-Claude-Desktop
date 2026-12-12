@@ -85,6 +85,15 @@ export async function openStaticArtifactPreview(
     });
     res.end(req.method === "HEAD" ? undefined : staticPreviewShell);
   });
+  const onOwnerStartNavigation = (
+    _event?: unknown,
+    _url?: string,
+    isInPlace?: boolean,
+    isMainFrame?: boolean,
+  ) => {
+    if (isMainFrame === false || isInPlace === true) return;
+    retire();
+  };
   const retire = () => {
     if (retired) return;
     retired = true;
@@ -92,7 +101,7 @@ export async function openStaticArtifactPreview(
     if (handshakeTimer) clearTimeout(handshakeTimer);
     ipcMain.removeListener("claudex-static-preview-ready", ready);
     owner.removeListener("closed", retire);
-    owner.webContents.removeListener("did-start-navigation", retire);
+    owner.webContents.removeListener("did-start-navigation", onOwnerStartNavigation);
     try {
       off?.();
     } catch {
@@ -205,7 +214,7 @@ export async function openStaticArtifactPreview(
       throw Error("Static preview is unavailable.");
     }
     owner.once("closed", retire);
-    owner.webContents.on("did-start-navigation", retire);
+    owner.webContents.on("did-start-navigation", onOwnerStartNavigation);
     await new Promise<void>((resolve, reject) => {
       rejectListening = reject;
       server.once("error", reject);

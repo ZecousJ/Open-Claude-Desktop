@@ -194,7 +194,8 @@ export async function createOfficialCodeSession(
       !isConversationModel(model) ||
       (provider.models.length > 0 &&
         model !== provider.model &&
-        !provider.models.includes(model))
+        !provider.models.includes(model) &&
+        !provider.routes?.some((route) => route.models.includes(model)))
     )
       return fail(400, "The requested Code model is unavailable.");
 

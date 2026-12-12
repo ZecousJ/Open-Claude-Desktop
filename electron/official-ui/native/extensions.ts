@@ -177,6 +177,7 @@ export function registerExtensions(host: NativeHost) {
       await withInstallFeedback("preview", () => install.preview());
     })
     .on("Extensions.installDxtFromDirectory", directoryUnavailable)
+    .on("Extensions.installFromDirectory", directoryUnavailable)
     .on("Extensions.getExtension", directoryUnavailable)
     .on("Extensions.getExtensionVersions", directoryUnavailable)
     .on("Extensions.openExtensionsFolder", () =>

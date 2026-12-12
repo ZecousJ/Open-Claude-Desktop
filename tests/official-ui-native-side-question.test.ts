@@ -9,6 +9,8 @@ import type { AdapterContext } from "../electron/official-ui/api/context";
 import { organizationUuid } from "../electron/official-ui/api/context";
 import { nativeSideQuestionRoute } from "../electron/official-ui/api/native-side-question";
 import type { Conversation } from "../shared/types";
+// @ts-expect-error Untyped ESM build script.
+import { sideQuestionErrorTarget } from "../scripts/official-ui-side-question-error.mjs";
 
 async function start(handler:http.RequestListener) {
  const server=http.createServer(handler);server.listen(0,"127.0.0.1");await once(server,"listening");
@@ -34,12 +36,12 @@ test("native side-question route sends selected owned history through the real s
   const text=await result.text();assert.equal(result.status,200);assert.match(text,/content_block_delta/);assert.match(text,/Side /);assert.match(text,/answer/);assert.match(text,/message_stop/);
   assert.deepEqual(request.input.map((m:any)=>[m.role,m.content[0].text]),[["user","First"],["assistant","Answer"],["user","Earlier?"],["assistant","Partial."],["user","Why?"]]);
   assert.deepEqual(request.tools,[]);assert.deepEqual(request.reasoning,{effort:"none"});assert.equal(JSON.stringify(conversation),snapshot);assert.equal(closes,1);
-  const file="build/official-ui/ui/assets/v1/shared-100-CDJp2jvs.js";
+  const file="build/official-ui/ui/assets/v1/"+sideQuestionErrorTarget;
   const source=ts.createSourceFile(file,fs.readFileSync(file,"utf8"),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
-  const original=source.statements.filter((item):item is ts.FunctionDeclaration=>ts.isFunctionDeclaration(item)&&item.name?.text==="a0");
+  const original=source.statements.filter((item):item is ts.FunctionDeclaration=>ts.isFunctionDeclaration(item)&&item.getText(source).includes("/side_question"));
   assert.equal(original.length,1);
   const names=Object.fromEntries(["Ping","MessageStart","ContentBlockStart","ContentBlockStop","MessageDelta","MessageStop","MessageLimit","Error","Completion","ContentBlockDelta"].map(x=>[x,x.replace(/[A-Z]/g,(v,at)=>(at?"_":"")+v.toLowerCase())]));
-  const producer=vm.runInNewContext(`(${original[0].getText(source)})`,{pD:names,wz:(s:string)=>JSON.parse(s),NG:()=>({}),Eg:()=>({}),f9:(data:any)=>Error(data.fallbackMessage),QN:async(path:string,opts:any)=>{
+  const producer=vm.runInNewContext(`(${original[0].getText(source)})`,{i:names,a:(s:string)=>JSON.parse(s),r:()=>({}),e:()=>({}),t:(data:any)=>Error(data.fallbackMessage),n:async(path:string,opts:any)=>{
     const response=await fetch(api.url+path,{method:opts.method,headers:opts.headers,body:opts.body});await opts.onopen(response);
     for(const frame of (await response.text()).split("\n\n")){const event=/^event: (.+)$/m.exec(frame)?.[1],data=/^data: (.+)$/m.exec(frame)?.[1];if(event&&data)opts.onmessage({event,data});}
   }});

@@ -1,28 +1,36 @@
 import {
-  Do as useState,
-  Eo as useRef,
-  Ja as jsxs,
-  Ka as Fragment,
-  wo as useMemo,
-  qa as jsx,
-  vo as useEffect,
-} from "./vendor-frame-iz8L1jC9.js";
-import {
-  l as Message,
-  p as useIntl,
-  t as FormattedDate,
-} from "./vendor-intl-D9Num-b5.js";
-import {
-  Ft as Dialog,
-  ah as Notice,
-  fX as Badge,
-  kv as openWindow,
-  ln as useWindow,
-  tw as Button,
-  uR as Skeleton,
-} from "./shared-frame-DH1u5uQk.js";
-import { B5 as RemoteImage, Ua as Markdown } from "./shared-12-Dk64PZOo.js";
-import { hz as ConfirmExternalLink } from "./shared-w-0-DddGQu6H.js";
+  Badge,
+  Button,
+  ConfirmExternalLink,
+  Dialog,
+  FormattedDate,
+  Fragment,
+  Message,
+  Notice,
+  Skeleton,
+  Suspense,
+  jsx,
+  jsxs,
+  lazy,
+  openWindow,
+  useEffect,
+  useIntl,
+  useMemo,
+  useRef,
+  useState,
+  useWindow,
+} from "./claudex-official-exports.js";
+
+const LazyMarkdown = lazy(() =>
+  import("./claudex-official-markdown-exports.js").then((m) => ({
+    default: m.Markdown,
+  })),
+);
+const LazyRemoteImage = lazy(() =>
+  import("./claudex-official-markdown-exports.js").then((m) => ({
+    default: m.RemoteImage,
+  })),
+);
 
 const endpoint = "/api/claudex/service-announcements";
 const refreshMs = 60_000;
@@ -286,43 +294,51 @@ function Archive({
                 className: "p-lg text-center text-body text-secondary",
                 children: label(intl, "No announcements yet.", "暂无公告。"),
               }),
-            state.rows?.map((row) =>
-              jsxs(
-                "section",
-                {
-                  className:
-                    "flex flex-col gap-md border-b pb-lg last:border-0 last:pb-0",
-                  children: [
-                    jsxs("div", {
-                      className: "flex items-center justify-between gap-sm",
-                      children: [
-                        jsx("h4", {
-                          className: "text-heading font-semibold text-primary",
-                          children: row.title,
-                        }),
-                        row.createdAt > 0 &&
-                          jsx("time", {
-                            className: "shrink-0 text-caption text-secondary",
-                            dateTime: new Date(row.createdAt).toISOString(),
-                            children: jsx(FormattedDate, {
-                              value: row.createdAt,
-                              year: "numeric",
-                              month: "long",
-                              day: "numeric",
-                            }),
+            open &&
+              state.rows?.map((row) =>
+                jsxs(
+                  "section",
+                  {
+                    className:
+                      "flex flex-col gap-md border-b pb-lg last:border-0 last:pb-0",
+                    children: [
+                      jsxs("div", {
+                        className: "flex items-center justify-between gap-sm",
+                        children: [
+                          jsx("h4", {
+                            className: "text-heading font-semibold text-primary",
+                            children: row.title,
                           }),
-                      ],
-                    }),
-                    jsx(Markdown, {
-                      text: row.content,
-                      className: "text-body text-secondary",
-                      allowDontAskAgain: false,
-                    }),
-                  ],
-                },
-                row.id,
+                          row.createdAt > 0 &&
+                            jsx("time", {
+                              className: "shrink-0 text-caption text-secondary",
+                              dateTime: new Date(row.createdAt).toISOString(),
+                              children: jsx(FormattedDate, {
+                                value: row.createdAt,
+                                year: "numeric",
+                                month: "long",
+                                day: "numeric",
+                              }),
+                            }),
+                        ],
+                      }),
+                      jsx(Suspense, {
+                        fallback: jsx("p", {
+                          className:
+                            "whitespace-pre-wrap text-body text-secondary",
+                          children: row.content,
+                        }),
+                        children: jsx(LazyMarkdown, {
+                          text: row.content,
+                          className: "text-body text-secondary",
+                          allowDontAskAgain: false,
+                        }),
+                      }),
+                    ],
+                  },
+                  row.id,
+                ),
               ),
-            ),
           ],
         }),
       ],
@@ -576,10 +592,13 @@ function Popup({ item, write, mark }) {
               jsx("div", {
                 className:
                   "flex min-w-0 flex-1 items-center justify-center rounded-lg bg-surface-2",
-                children: jsx(RemoteImage, {
-                  src: imageUrl,
-                  alt: "",
-                  allowDontAskAgain: false,
+                children: jsx(Suspense, {
+                  fallback: null,
+                  children: jsx(LazyRemoteImage, {
+                    src: imageUrl,
+                    alt: "",
+                    allowDontAskAgain: false,
+                  }),
                 }),
               }),
             jsx(Dialog.CloseButton, { className: "absolute end-4 top-4" }),

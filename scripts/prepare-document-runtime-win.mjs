@@ -5,6 +5,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import {
+  LIBREOFFICE_PRUNE_VERSION,
+  pruneLibreOfficeWin,
+} from "./release/prune-libreoffice.mjs";
 
 const exec = promisify(execFile);
 const version = "26.2.4.2";
@@ -13,18 +17,67 @@ const sha256 =
 const url = `https://downloadarchive.documentfoundation.org/libreoffice/old/${version}/win/x86_64/LibreOffice_${version}_Win_x86-64.msi`;
 const root = path.resolve("build/document-runtime-win");
 const executable = path.join("program", "soffice.exe");
+const binary = path.join("program", "soffice.bin");
 const cRuntime = path.join("program", "vcruntime140.dll");
 const manifest = path.join(root, "manifest.json");
 const cached = await fs
   .readFile(manifest, "utf8")
   .then(JSON.parse)
   .catch(() => null);
+const hasCoreFiles = Boolean(
+  (await fs.stat(path.join(root, executable)).catch(() => null)) &&
+    (await fs.stat(path.join(root, binary)).catch(() => null)) &&
+    (await fs.stat(path.join(root, cRuntime)).catch(() => null)),
+);
+
+async function writeManifest(pruneStats) {
+  await fs.writeFile(
+    manifest,
+    JSON.stringify(
+      {
+        version,
+        url,
+        sha256,
+        license: "MPL-2.0 / LGPL-3.0+",
+        pruned: true,
+        pruneVersion: LIBREOFFICE_PRUNE_VERSION,
+        prunedAt: new Date().toISOString(),
+        pruneStats: {
+          beforeBytes: pruneStats.beforeBytes,
+          afterBytes: pruneStats.afterBytes,
+          savedBytes: pruneStats.savedBytes,
+          beforeFiles: pruneStats.beforeFiles,
+          afterFiles: pruneStats.afterFiles,
+          removedFiles: pruneStats.removedFiles,
+        },
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+}
+
 if (
   cached?.sha256 === sha256 &&
-  (await fs.stat(path.join(root, executable)).catch(() => null)) &&
-  (await fs.stat(path.join(root, cRuntime)).catch(() => null))
-)
+  cached?.pruned === true &&
+  cached?.pruneVersion === LIBREOFFICE_PRUNE_VERSION &&
+  hasCoreFiles
+) {
   process.exit(0);
+}
+
+// Fast upgrade path: prune an existing unpruned copy of the pinned MSI in place
+// instead of re-downloading the ~350 MB MSI installer.
+if (cached?.sha256 === sha256 && !cached?.pruned && hasCoreFiles) {
+  const pruneStats = await pruneLibreOfficeWin(root);
+  await writeManifest(pruneStats);
+  console.log(
+    "Pruned cached private Windows document runtime",
+    version,
+    `saved ${(pruneStats.savedBytes / 1048576).toFixed(2)} MiB (${pruneStats.removedFiles} files)`,
+  );
+  process.exit(0);
+}
 
 const temporary = await fs.mkdtemp(
   path.join(os.tmpdir(), "claudex-office-win-"),
@@ -108,15 +161,13 @@ try {
     );
   }
   await fs.access(path.join(root, cRuntime));
-  await fs.writeFile(
-    manifest,
-    JSON.stringify(
-      { version, url, sha256, license: "MPL-2.0 / LGPL-3.0+" },
-      null,
-      2,
-    ) + "\n",
+  const pruneStats = await pruneLibreOfficeWin(root);
+  await writeManifest(pruneStats);
+  console.log(
+    "Prepared pruned private Windows document runtime",
+    version,
+    `saved ${(pruneStats.savedBytes / 1048576).toFixed(2)} MiB (${pruneStats.removedFiles} files)`,
   );
-  console.log("Prepared private Windows document runtime", version);
 } finally {
   await fs.rm(temporary, { recursive: true, force: true });
 }

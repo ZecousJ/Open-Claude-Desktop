@@ -16,7 +16,8 @@ import {
   type OfficialUiReadRequest,
 } from "../../shared/official-ui-web";
 import { encodeWireValue } from "../../shared/web-wire";
-import { parseRpcRequest, webPaths } from "../../shared/web-protocol";
+import { parseRpcRequest, webErrorCodes, webPaths } from "../../shared/web-protocol";
+import { LinkRequestError } from "../../runner/src/control-link";
 import { negotiatedOfficialAction } from "../../src-web/official/negotiated-action";
 import { createOfficialReadFetch } from "../../src-web/official/read-fetch";
 import { memoryWebstore, useElectronShim } from "./runner-core-support.test";
@@ -41,10 +42,13 @@ test("original Web Code settings save through the authenticated Runner and reope
   );
   const webstore = memoryWebstore();
   let pause = false;
+  let refuseSettings = false;
   const writing = signal();
   const release = signal();
   const transport = {
     async request(op: string, userId: number, body?: unknown) {
+      if (refuseSettings && op === "store.settings.put")
+        throw new LinkRequestError({ code: webErrorCodes.quotaExceeded, message: "Quota exceeded" });
       if (pause && op === "store.settings.put") {
         pause = false;
         writing.resolve();
@@ -189,7 +193,7 @@ test("original Web Code settings save through the authenticated Runner and reope
     assert.equal(settings.ccr_branch_prefix, prefix);
     assert.equal(settings.ccr_auto_archive_on_pr_close, autoArchive);
   };
-  await checkSettings("claude", false);
+  await checkSettings("claudex", false);
   const mutation = {
     ccr_branch_prefix: "fixture.7",
     ccr_auto_archive_on_pr_close: true,
@@ -214,7 +218,7 @@ test("original Web Code settings save through the authenticated Runner and reope
   pause = true;
   const saving = save(mutation);
   await writing.promise;
-  await checkSettings("claude", false);
+  await checkSettings("claudex", false);
   assert.equal(events, 0);
   release.resolve();
   const answer = await saving;
@@ -267,7 +271,7 @@ test("original Web Code settings save through the authenticated Runner and reope
     409,
   );
   const other = await open("other", 2);
-  assert.equal(other.settings.codeBranchPrefix ?? "claude", "claude");
+  assert.equal(other.settings.codeBranchPrefix ?? "claudex", "claudex");
   assert.equal(other.settings.prAutoArchive ?? false, false);
   await other.close();
 
@@ -286,9 +290,9 @@ test("original Web Code settings save through the authenticated Runner and reope
   await ctx.store.close();
   ctx.store = await open("reset");
   identity = {};
-  await checkSettings("claude", false);
+  await checkSettings("claudex", false);
   sync.receive(desktopLease, ctx.store.settings);
-  assert.equal(desktop.settings.codeBranchPrefix, "claude");
+  assert.equal(desktop.settings.codeBranchPrefix, "claudex");
   assert.equal(desktop.settings.prAutoArchive, false);
   const toolSearch = { tool_search_mode: "off" };
   const connectorSuggestions = { enabled_connector_suggestions: false };
@@ -401,10 +405,50 @@ test("original Web Code settings save through the authenticated Runner and reope
   assert.deepEqual(await (await save(resetFallback)).json(), resetFallback);
   assert.equal(ctx.store.settings.modelAutoFallback, true);
   assert.equal(ctx.store.settings.switchModelsOnFlag, undefined);
+  assert.equal(events, 18);
+
+  const assistance = { ccr_prompt_suggestions: false, ccr_dynamic_workflows: false };
+  ctx.store.settings.workflows = { size: "large", keywordTrigger: false };
+  assert.equal((await save({ ccr_prompt_suggestions: "false" })).status, 400);
+  assert.equal((await save({ ccr_dynamic_workflows: "false" })).status, 400);
+  assert.equal((await action(request(assistance))).status, 409);
+  refuseSettings = true;
+  assert.equal((await save(assistance)).status, 503);
+  const unchanged = (await (await fetch("/api/account")).json()).settings;
+  assert.equal(unchanged.ccr_prompt_suggestions, true);
+  assert.equal(unchanged.ccr_dynamic_workflows, true);
+  refuseSettings = false;
+  const retry = await fetch("/api/account/settings?via=bg", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(assistance),
+  });
+  assert.equal(retry.status, 200, await retry.clone().text());
+  assert.deepEqual(await retry.json(), assistance);
+  assert.equal(ctx.store.settings.ccPromptSuggestions, false);
+  assert.deepEqual(ctx.store.settings.workflows, {
+    enabled: false, size: "large", keywordTrigger: false,
+  });
+  await ctx.store.close();
+  ctx.store = await open("assistance-reopen");
+  identity = {};
+  const reopened = (await (await fetch("/api/bootstrap")).json()).account.settings;
+  assert.equal(reopened.ccr_prompt_suggestions, false);
+  assert.equal(reopened.ccr_dynamic_workflows, false);
+  assert.equal(ctx.store.settings.ccPromptSuggestions, false);
+  assert.equal(ctx.store.settings.workflows?.enabled, false);
+  await sync.refresh();
+  assert.equal(desktop.settings.ccPromptSuggestions, false);
+  assert.equal(desktop.settings.workflows?.enabled, false);
+  assert.equal(await sync.save({ ccPromptSuggestions: true, workflows: { enabled: true } }), true);
+  assert.equal(ctx.store.settings.ccPromptSuggestions, true);
+  assert.deepEqual(ctx.store.settings.workflows, {
+    enabled: true, size: "large", keywordTrigger: false,
+  });
   webstore.failNext("store.settings.put");
   assert.equal((await save(mutation)).status, 503);
-  await checkSettings("claude", false);
-  assert.equal(events, 18);
+  await checkSettings("claudex", false);
+  assert.equal(events, 20);
   dispatcher.options.officialUiActions = false;
   const readOnlyBootstrap = await (await fetch("/api/bootstrap")).json();
   assert.equal(
@@ -421,6 +465,8 @@ test("the original desktop PATCH writes the settings read by its local store on 
   ]);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "code-settings-native-"));
   let store = new Store(root);
+  store.settings.workflows = { size: "small", keywordTrigger: false };
+  let failSave = false;
   let identity = {};
   const account = {
     id: "fixture-owner",
@@ -446,6 +492,7 @@ test("the original desktop PATCH writes the settings read by its local store on 
     },
     localCall: async (method, settings) => {
       assert.equal(method, "saveSettings");
+      if (failSave) throw Error("Settings are unavailable.");
       store.settings = settingsSchema.parse(settings);
       store.flush();
     },
@@ -488,6 +535,14 @@ test("the original desktop PATCH writes the settings read by its local store on 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+  const assistance = { ccr_prompt_suggestions: false, ccr_dynamic_workflows: false };
+  failSave = true;
+  assert.equal((await patchCapability(assistance)).status, 503);
+  const unchanged = (await (await fetch(origin + "/api/account")).json()).settings;
+  assert.equal(unchanged.ccr_prompt_suggestions, true);
+  assert.equal(unchanged.ccr_dynamic_workflows, true);
+  failSave = false;
+  assert.equal((await patchCapability(assistance)).status, 200);
   assert.equal(
     (await patchCapability({ preview_feature_uses_artifacts: false })).status,
     409,
@@ -511,6 +566,10 @@ test("the original desktop PATCH writes the settings read by its local store on 
     200,
   );
   store = new Store(root);
+  assert.equal(store.settings.ccPromptSuggestions, false);
+  assert.deepEqual(store.settings.workflows, {
+    enabled: false, size: "small", keywordTrigger: false,
+  });
   assert.equal(store.settings.chatExecution, true);
   assert.equal(store.settings.artifacts, true);
   identity = {};
@@ -521,4 +580,6 @@ test("the original desktop PATCH writes the settings read by its local store on 
   );
   assert.equal(bootstrap.account.settings.ccr_branch_prefix, "native.1");
   assert.equal(bootstrap.account.settings.ccr_auto_archive_on_pr_close, true);
+  assert.equal(bootstrap.account.settings.ccr_prompt_suggestions, false);
+  assert.equal(bootstrap.account.settings.ccr_dynamic_workflows, false);
 });

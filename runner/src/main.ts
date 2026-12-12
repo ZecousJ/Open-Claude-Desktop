@@ -400,10 +400,15 @@ export async function startRunner(
     forget: (userId) => {
       hub.forget(userId);
       // The user's sandboxes are gone with the context: so are their listeners.
-      for (const id of sandboxesOf(userId)) void egress?.close(id);
+      for (const id of sandboxesOf(userId)) {
+        environmentNetworks.delete(id);
+        void egress?.close(id);
+      }
       egressIds.delete(userId);
+      userNetworks.delete(userId);
     },
     flush: (userId) => hub.flush(userId),
+    flushAll: () => hub.flushAll(),
     maxEngines: config.maxEngines,
     maxUsers: config.maxUsers,
     guard: { modes: config.modes },
@@ -426,6 +431,8 @@ export async function startRunner(
       welcome: (frame) => {
         codeRunCapacity.welcome(frame.codeRunCapacity === true);
         log(`claudex-runner: linked as ${frame.runnerId}`);
+        // Reconcile any stores quarantined during a transient link drop.
+        void dispatcher.reconcileStores();
         // The link is up: the users whose tasks are due can be woken now.
         wakes.scan();
       },
@@ -464,7 +471,7 @@ export async function startRunner(
             clearTimeout(timer);
             resolve();
           },
-          { admitNew: true },
+          { admitNew: false },
         );
       });
       wakes.stop();
@@ -506,7 +513,13 @@ async function main() {
     if (stopping) return;
     stopping = true;
     console.error(`claudex-runner: ${signal}; finishing running turns`);
-    void runner.stop().then(() => process.exit(0));
+    void runner
+      .stop()
+      .then(() => process.exit(0))
+      .catch((error) => {
+        console.error(error);
+        process.exit(1);
+      });
   };
   process.on("SIGTERM", () => stop("SIGTERM"));
   process.on("SIGINT", () => stop("SIGINT"));

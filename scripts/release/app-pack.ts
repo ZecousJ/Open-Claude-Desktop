@@ -14,6 +14,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { appPackKeptFolder, keepDigest } from "../../electron/updates/app-pack";
 import {
   claudexDownloadUrl,
@@ -31,6 +32,18 @@ const option = (name: string) => {
 const version = option("version");
 if (!version || !/^\d+\.\d+\.\d+$/.test(version))
   throw new Error("Pass --version x.y.z");
+if (argv.includes("--upload")) {
+  const { releaseGateRefusal } = await import("./assert-release-gate.mjs");
+  const root = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../..",
+  );
+  const refusal = releaseGateRefusal(root, version);
+  if (refusal) {
+    console.error(refusal);
+    process.exit(1);
+  }
+}
 const unpacked = path.resolve(option("unpacked") ?? "release/win-unpacked");
 const out = path.resolve(option("out") ?? "release");
 const resources = path.join(unpacked, "resources");

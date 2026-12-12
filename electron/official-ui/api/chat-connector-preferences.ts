@@ -35,19 +35,29 @@ export function chatConnectorPreferences(
   ctx: AdapterContext,
   conversation: Conversation,
 ) {
-  const hasKnowledge = hiwonderKnowledgeEnabled(conversation) ||
-    conversation.connectorOverrides?.[HIWONDER_KNOWLEDGE_SERVER] === false;
+  const owner = ctx.account()?.id;
+  if (
+    conversation.mode !== "chat" ||
+    conversation.environment?.kind === "ssh" ||
+    (conversation.sessionAuthors &&
+      (conversation.sessionAuthors.ownerAccountUuid !== owner ||
+        conversation.sessionAuthors.viewerAccountUuid !== owner))
+  )
+    return undefined;
+  const hasKnowledge =
+    hiwonderKnowledgeEnabled(conversation) ||
+    conversation.connectorOverrides?.[HIWONDER_KNOWLEDGE_SERVER] === false ||
+    !!ctx.knowledgeOffer;
   if (!conversation.connectorToolOverrides && !hasKnowledge) return undefined;
-  const configured = ctx.settings().mcpServers ?? {};
-  const entries = Object.entries(
-    conversation.connectorToolOverrides ?? {},
-  ).flatMap(([name, tools]) => {
-    if (name === HIWONDER_KNOWLEDGE_SERVER || !Object.hasOwn(configured, name)) return [];
-    return Object.entries(tools).map(
-      ([tool, enabled]) => [connectorUuid(name) + ":" + tool, enabled] as const,
-    );
-  });
-  const result = Object.fromEntries(entries);
+  const result: Record<string, boolean> = {};
+  if (conversation.connectorToolOverrides) {
+    const configured = ctx.settings?.()?.mcpServers ?? {};
+    for (const [name, tools] of Object.entries(conversation.connectorToolOverrides)) {
+      if (name === HIWONDER_KNOWLEDGE_SERVER || !Object.hasOwn(configured, name)) continue;
+      for (const [tool, enabled] of Object.entries(tools))
+        result[connectorUuid(name) + ":" + tool] = enabled;
+    }
+  }
   if (hasKnowledge)
     for (const tool of HIWONDER_KNOWLEDGE_TOOLS)
       result[knowledgeEnabledKey(tool)] = chatKnowledgeToolEnabled(conversation, tool);
@@ -208,7 +218,7 @@ export async function withChatConnectorPreferences<T>(
           const nextEnabled = choice === true;
           if (nextEnabled && !wasEnabled && !knowledge?.base.available)
             throw new ChatConnectorError(409, "The knowledge base is unavailable. Try again when it reconnects.");
-          if (change.kind === "send" && choice !== null && nextEnabled === wasEnabled) continue;
+          if (choice !== null && nextEnabled === wasEnabled) continue;
           nextKnowledge.set(target.tool, nextEnabled);
         } else if (change.kind === "send" && !Object.hasOwn(saved, key) && choice === target.accountEnabled) {
           continue;

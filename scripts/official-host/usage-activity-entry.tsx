@@ -7,9 +7,7 @@ import { setLocale, useT, t } from "../../src/i18n";
 import { cost } from "../../src/settings/usage-activity/format";
 // Supplied by the pinned official shared module, never a second toast system.
 // @ts-expect-error Delivered pinned JavaScript has no declaration file.
-import { oS as useToasts } from "./shared-l-p-m-w-2-BMCa56Vr.js";
-// @ts-expect-error Delivered pinned JavaScript has no declaration file.
-import { p as useIntl } from "./vendor-intl-D9Num-b5.js";
+import { useToasts, useIntl } from "./claudex-official-exports.js";
 import "./usage-activity-host.css";
 export function createUsageActivityClient(
   owner: string,

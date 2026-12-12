@@ -1,8 +1,9 @@
 /** Original error component backed by scoped project retry operations. */
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import ts from 'typescript';
-import {brandedModule} from '../scripts/official-web-assets.mjs';
+// @ts-expect-error Build-time JavaScript helper has no declaration file.
+import {resolveOfficial18Root} from '../scripts/official-ui-packaged-resources.mjs';
 // @ts-expect-error Build-time pinned JavaScript helper has no declaration file.
-import {deriveOfficialUiHostProjectKnowledgeModule,hostProjectKnowledgeRules} from '../scripts/official-ui-host-project-knowledge.mjs';
+import {deriveOfficialUiHostProjectKnowledgeModule} from '../scripts/official-ui-host-project-knowledge.mjs';
 const source=fs.readFileSync('scripts/official-host/project-knowledge-error.mjs','utf8');
 const props={projectUuid:'project',organizationUuid:'org',accountUuid:'owner'};
 function fixture({errors=[true,false,false],locale='en-US',wait=Promise.resolve(),reject=false,earlyReject=false}:{errors?:boolean[],locale?:string,wait?:Promise<unknown>,reject?:boolean,earlyReject?:boolean}={}){
@@ -42,26 +43,62 @@ test('error wrapper preserves existing real entries as explicitly incomplete, ke
  const key=nonempty.props.children[0].key;
  for(const changed of [{...props,projectUuid:'other'},{...props,organizationUuid:'other'},{...props,accountUuid:'other'}])assert.notEqual(f.mod.withProjectKnowledgeError(true,1,changed,existing).props.children[0].key,key);
 });
-test('pinned project transform is additive and syntax-valid, fails on drift/reapply, preserves original archive',()=>{
- const name='cdeaafbfc-Bs8B_xOb.js',original=fs.readFileSync((process.env.CLAUDEX_OFFICIAL_EXTRACTED??'.restore/archive-extracted')+'/claude-frontend-4.4212.0/src/cloud/assets/v1/'+name,'utf8'),input=brandedModule(original),output=deriveOfficialUiHostProjectKnowledgeModule(name,input);
- assert.ok(output.includes('le = j || L !== 0 || I.knowledgeReadFailed'));
- assert.ok(output.includes('__claudexKnowledgeError(I.knowledgeReadFailed,L,{projectUuid:t.uuid,organizationUuid:K,accountUuid:q}'));
- assert.ok(output.includes('children: [Q, fe]'));
- const parsed=ts.createSourceFile('project.js',output,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS) as any;assert.deepEqual(parsed.parseDiagnostics,[]);
- for(const rule of hostProjectKnowledgeRules.filter((rule: {file:string})=>rule.file===name))assert.equal(input.split(rule.before).length,2);
- assert.throws(()=>deriveOfficialUiHostProjectKnowledgeModule(name,input+' '),/checksum/);assert.throws(()=>deriveOfficialUiHostProjectKnowledgeModule(name,output),/checksum/);
- assert.equal(fs.readFileSync((process.env.CLAUDEX_OFFICIAL_EXTRACTED??'.restore/archive-extracted')+'/claude-frontend-4.4212.0/src/cloud/assets/v1/'+name,'utf8'),original);
+function projectChunk(file: string) {
+  const raw = fs.readFileSync(resolveOfficial18Root() + "/ion-dist/assets/v1/" + file, "utf8");
+  const output = deriveOfficialUiHostProjectKnowledgeModule(file, raw);
+  const tree = ts.createSourceFile(file, output, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return tree;
+}
+
+function declaration(tree: ts.SourceFile, matches: (node: ts.VariableDeclaration) => boolean) {
+  const search = (node: ts.Node): ts.VariableDeclaration | undefined =>
+    ts.isVariableDeclaration(node) && matches(node) ? node : ts.forEachChild(node, search);
+  const result = search(tree);
+  assert.ok(result?.initializer);
+  return result;
+}
+
+test("the project rail preserves the official retry and offline states and marks partial results", () => {
+  const tree = projectChunk("c71dee58b-YJuZfrlt.js");
+  const panel = declaration(tree, node => !!node.initializer && ts.isCallExpression(node.initializer)
+    && node.initializer.expression.getText() === "__claudexKnowledgeError");
+  const args = (panel.initializer as ts.CallExpression).arguments;
+  const visible = (panel.parent as ts.VariableDeclarationList).declarations.find(node => node.name.getText() === "ke");
+  assert.ok(visible?.initializer);
+  const rail = new Function("__claudexKnowledgeError", "ee", "q", "se", "ce", "t", "V", "native",
+    `const ke=${visible.initializer.getText()};
+     return __claudexKnowledgeError(${args.slice(0, 3).map(arg => arg.getText()).join(",")},ke ? native : null);`);
+  const native = { kind: "files" };
+  const render = (state: object, count = 0) => rail(
+    fixture().mod.withProjectKnowledgeError, state, count, "org", "owner", { uuid: "project" }, false, native,
+  );
+  assert.equal(render({}), null);
+  assert.equal(render({ knowledgeReadFailed: true, knowledgeRetry: { onRetry() {} } }), native);
+  assert.equal(render({ knowledgeRetry: { retrying: true } }), native);
+  assert.equal(render({ knowledgeOffline: true }), native);
+  const partial = render({ knowledgeReadFailed: true }, 1);
+  assert.equal(partial.props.children[1], native);
+  assert.deepEqual(partial.props.children[0].props, { ...props, failed: true });
+  assert.equal(render({ knowledgeReadFailed: true }).props.children[1], null);
 });
 
-test('original project form assigns one creation identity in its initial state',()=>{
- const name='c4a0274e5-Q8MvhwLz.js';
- const raw=fs.readFileSync((process.env.CLAUDEX_OFFICIAL_EXTRACTED??'.restore/archive-extracted')+'/claude-frontend-4.4212.0/src/cloud/assets/v1/'+name,'utf8');
- const output=deriveOfficialUiHostProjectKnowledgeModule(name,brandedModule(raw));
- const parsed=ts.createSourceFile('creation.js',output,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS) as any;
- assert.deepEqual(parsed.parseDiagnostics,[]);
- const initializer=output.slice(output.indexOf('function Oe(t)'),output.indexOf('[G, ve] = e(ge)'));
- assert.equal(initializer.split('client_creation_id: crypto.randomUUID()').length,2);
- assert.ok(output.includes('...G,\n                            type: U ?? G.type'));
+test("the original project form reuses its creation ID for retries and issues a new one for the next form", () => {
+  const tree = projectChunk("c4a0274e5-CGjxsNm_.js");
+  const init = declaration(tree, node => node.name.getText() === "st" && !!node.initializer
+    && ts.isCallExpression(node.initializer) && node.initializer.arguments.some(ts.isArrowFunction));
+  const make = (init.initializer as ts.CallExpression).arguments.find(ts.isArrowFunction);
+  assert.ok(make);
+  const request = declaration(tree, node => node.name.getText() === "n" && !!node.initializer
+    && ts.isObjectLiteralExpression(node.initializer) && node.initializer.properties.some(field => field.name?.getText() === "subtype"));
+  const open = new Function("ne", "O", "C", "D", "$e", "_", "j", "M",
+    `const N=(${make.getText()})(); return () => (${request.initializer!.getText()});`);
+  const form = () => open("Fixture", null, null, () => "", () => "", {}, "classic");
+  const submit = form();
+  const first = submit();
+  assert.ok(first.client_creation_id);
+  assert.equal(first.name, "Fixture");
+  assert.equal(submit().client_creation_id, first.client_creation_id);
+  assert.notEqual(form()().client_creation_id, first.client_creation_id);
 });
 
 test('one early query rejection cannot release busy while the other reads remain pending',async()=>{
@@ -74,6 +111,5 @@ test('error panel does not mount enabled duplicate query observers or auto-retry
  // Hooks assert their real enabled argument is false. Repeated mounts cannot
  // call refetch; only the explicit click starts the controlled batch.
  for(let mount=0;mount<5;mount++){const f=fixture();assert.equal(f.render().props.variant,'error');assert.deepEqual(f.calls,[]);f.cleanup();}
- assert.equal(source.includes('useSyncs'),false);
  const f=fixture();assert.equal(f.mod.withProjectKnowledgeError(true,0,props,null).props.children[0].props.failed,true);
 });

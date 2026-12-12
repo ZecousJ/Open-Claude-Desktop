@@ -12,6 +12,9 @@ import {
   pluginCatalog,
   pluginDetails,
   marketplaceSource,
+  parseDirectGitPluginSource,
+  normalizeGitPluginSourceKey,
+  type DirectGitPluginSource,
 } from "./plugin-catalog";
 import { text } from "./plugins-support";
 import { splitPluginId } from "./plugins-support";
@@ -176,6 +179,132 @@ export class PluginService {
         userAdded: true,
       });
     return { name, alreadyAdded: result?.alreadyAdded === true };
+  }
+
+  /**
+   * Direct `/plugin install <git-url|owner/repo>` flow (Claude Code 2.1.337):
+   * validates Git URL / `owner/repo`, supports SSH->HTTPS fallback on SSH
+   * transport/auth failures, cleanly replaces duplicate marketplace entries,
+   * and installs the target (or discovered) plugin(s).
+   */
+  async installFromGit(
+    sourceInput: unknown,
+    options: {
+      pluginName?: string;
+      replaceDuplicate?: boolean;
+    } = {},
+  ): Promise<{
+    parsed: DirectGitPluginSource;
+    sourceUsed: string;
+    marketplaceName: string;
+    replaced: boolean;
+    usedHttpsFallback: boolean;
+    installedPlugins: string[];
+    appsNeedingAuth: string[];
+  }> {
+    if (!this.networkAllowed()) throw new Error("Network access required");
+    const parsed = parseDirectGitPluginSource(sourceInput);
+    const replaceDuplicate = options.replaceDuplicate !== false;
+    const rpc = await this.rpc();
+
+    // Detect & cleanly replace any duplicate marketplace pointing to the same Git repository.
+    let replaced = false;
+    const before = await this.list().catch(() => undefined);
+    const duplicates = (before?.marketplaces ?? []).filter((entry) => {
+      const existingKey = entry.source
+        ? normalizeGitPluginSourceKey(entry.source)
+        : undefined;
+      return existingKey === parsed.canonicalKey;
+    });
+    if (replaceDuplicate && duplicates.length > 0) {
+      for (const dup of duplicates) {
+        for (const installed of (before?.plugins ?? []).filter(
+          (p) => p.marketplace === dup.name && p.installed,
+        )) {
+          await this.uninstall(installed.id);
+        }
+        await rpc.call("marketplace/remove", { marketplaceName: dup.name });
+        this.syncState?.update(dup.name);
+        replaced = true;
+      }
+    }
+
+    const addWith = async (source: string) =>
+      rpc.call("marketplace/add", {
+        source,
+        ...(parsed.ref ? { ref: parsed.ref } : {}),
+      });
+
+    let sourceUsed = parsed.primarySource;
+    let usedHttpsFallback = false;
+    let added: any;
+    try {
+      added = await addWith(parsed.primarySource);
+    } catch (sshError) {
+      if (parsed.transport !== "ssh" || !parsed.fallbackHttpsUrl) throw sshError;
+      sourceUsed = parsed.fallbackHttpsUrl;
+      usedHttpsFallback = true;
+      added = await addWith(parsed.fallbackHttpsUrl);
+    }
+
+    let marketplaceName = text(added?.marketplaceName, 200) ?? parsed.repoName;
+    if (replaceDuplicate && added?.alreadyAdded === true && !replaced) {
+      const existingCatalog = await this.list();
+      for (const installed of existingCatalog.plugins.filter(
+        (p) => p.marketplace === marketplaceName && p.installed,
+      )) {
+        await this.uninstall(installed.id);
+      }
+      await rpc.call("marketplace/remove", { marketplaceName });
+      this.syncState?.update(marketplaceName);
+      added = await addWith(sourceUsed);
+      marketplaceName = text(added?.marketplaceName, 200) ?? marketplaceName;
+      replaced = true;
+    }
+
+    if (marketplaceName) {
+      this.syncState?.update(marketplaceName, {
+        source: parsed.httpsUrl,
+        lastUpdated: Date.now(),
+        userAdded: true,
+      });
+    }
+
+    const catalog = await this.list();
+    const candidates = catalog.plugins.filter(
+      (entry) => entry.marketplace === marketplaceName && entry.installable,
+    );
+    const requested = options.pluginName?.trim();
+    const selected = requested
+      ? candidates.filter((entry) => entry.name === requested)
+      : candidates.length <= 1
+        ? candidates
+        : candidates.filter((entry) => entry.name === parsed.repoName).length > 0
+          ? candidates.filter((entry) => entry.name === parsed.repoName)
+          : candidates;
+
+    if (requested && selected.length === 0)
+      throw new Error(
+        `Plugin "${requested}" was not found in ${marketplaceName}.`,
+      );
+
+    const installedPlugins: string[] = [];
+    const appsNeedingAuth = new Set<string>();
+    for (const entry of selected) {
+      const result = await this.install(entry.id);
+      installedPlugins.push(entry.id);
+      for (const app of result.appsNeedingAuth) appsNeedingAuth.add(app);
+    }
+
+    return {
+      parsed,
+      sourceUsed,
+      marketplaceName,
+      replaced,
+      usedHttpsFallback,
+      installedPlugins,
+      appsNeedingAuth: [...appsNeedingAuth],
+    };
   }
 
   async removeMarketplace(name: string, userAddedOnly = false) {

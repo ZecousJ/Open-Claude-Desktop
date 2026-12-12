@@ -1,4 +1,5 @@
 import { organizationProjectWorkspaces } from "./organization-projects";
+import { officialUiAccountPrefs } from "./account-ui-settings";
 import { officialCapabilityPreferences } from "./capability-preferences";
 import { officialClassificationEnabled, officialCodeFlaggedSwitchEnabled } from "./classification-settings";
 import { officialChatFont } from "./appearance";
@@ -54,6 +55,8 @@ import { readBoundedJson, RequestBodyError } from "./request-body";
 import { officialAccountMenuGate, officialAccountMenuMessages } from "../../../shared/official-account-menu";
 
 const defaultsByRoot = new Map<string, Record<string, any>>();
+const localeOverlayByKey = new Map<string, Record<string, string>>();
+const customGatedImportsByRoot = new Map<string, Record<string, any>>();
 const bootstrapTranslators = new Map<string, Promise<(text: string) => string>>();
 function loadDefaults(root: string): Record<string, any> {
   const key = path.resolve(root);
@@ -75,6 +78,73 @@ function loadDefaults(root: string): Record<string, any> {
   return defaults;
 }
 
+function loadLocaleOverlay(
+  root: string,
+  kind: "gated-messages" | "server-localizations",
+  locale: string,
+): Record<string, string> | null {
+  const resolvedRoot = path.resolve(root);
+  const lang = locale.toLowerCase().startsWith("zh") ? "zh-Hans" : "en-US";
+  const cacheKey = `${resolvedRoot}:${kind}:${lang}`;
+  if (localeOverlayByKey.has(cacheKey)) return localeOverlayByKey.get(cacheKey)!;
+  const file = path.join(resolvedRoot, "data", `${kind}-${lang}.json`);
+  if (!fs.existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>;
+    localeOverlayByKey.set(cacheKey, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function loadValidGatedImports(
+  root: string,
+  baseImports: Record<string, any> | undefined,
+): Record<string, any> {
+  const resolvedRoot = path.resolve(root);
+  const cached = customGatedImportsByRoot.get(resolvedRoot);
+  if (cached) return { ...cached };
+  const assetsDir = path.join(resolvedRoot, "ui", "assets", "v1");
+  const hasAssetsDir = fs.existsSync(assetsDir);
+  const combined: Record<string, any> = {};
+  const customFile = path.join(resolvedRoot, "ui", "custom-3p-gated-imports.json");
+  const customEntries: Record<string, any> = fs.existsSync(customFile)
+    ? (() => {
+        try {
+          return JSON.parse(fs.readFileSync(customFile, "utf8")) as Record<string, any>;
+        } catch {
+          return {};
+        }
+      })()
+    : {};
+  const checkAndAdd = (entries: Record<string, any> | undefined) => {
+    if (!entries || typeof entries !== "object") return;
+    for (const [k, v] of Object.entries(entries)) {
+      if (k === "cardinal" || !v || typeof v !== "object") continue;
+      if (!hasAssetsDir) {
+        combined[k] = v;
+        continue;
+      }
+      const id = typeof v.id === "string" ? v.id : "";
+      const hash = typeof v.hash === "string" ? v.hash : "";
+      const file =
+        typeof v.file === "string"
+          ? v.file
+          : id && hash
+            ? `${id}-${hash}.js`
+            : "";
+      if (file && fs.existsSync(path.join(assetsDir, path.basename(file)))) {
+        combined[k] = v;
+      }
+    }
+  };
+  checkAndAdd(baseImports);
+  checkAndAdd(customEntries);
+  customGatedImportsByRoot.set(resolvedRoot, combined);
+  return { ...combined };
+}
+
 /**
  * Whether a model can search the web here: the engine sends web search only
  * over a Responses route (electron/engine/engine-guards.ts assertSendable).
@@ -91,37 +161,52 @@ export function canSearch(ctx: AdapterContext, model: string) {
 
 /** Office add-ins are separate integrations, not a Claudex subscription tier. */
 export function currentUserAccessOf(ctx: AdapterContext) {
-  const access = structuredClone(loadDefaults(ctx.root).current_user_access ?? {
-    features: [], account_features: [],
-  });
-  access.features ??= [];
-  if (ctx.webSearchAllowed?.() === false) {
-    const search = access.features.find(
-      (feature: { feature: string }) => feature.feature === "web_search",
-    );
-    if (search) search.status = "blocked_by_org_admin";
-    else access.features.push({ feature: "web_search", status: "blocked_by_org_admin" });
-  }
-  const office = access.features.find((feature: {feature: string}) => feature.feature === "work_across_apps");
-  if (office) office.status = "blocked_by_platform";
-  else access.features.push({feature: "work_across_apps", status: "blocked_by_platform"});
-  if (!ctx.readOnly && ctx.localCall) {
-    const cloudCode = access.features.find(
-      (feature: { feature: string }) => feature.feature === "claude_code_web",
-    );
-    const cloudCodeStatus = ctx.officialDesktopCloudCode?.available() ||
-      ctx.officialRemoteCode ? "available" : "blocked_by_platform";
-    if (cloudCode) cloudCode.status = cloudCodeStatus;
-    else access.features.push({ feature: "claude_code_web", status: cloudCodeStatus });
-    // Native Cowork starts here. Only the Web Runner serves cloud Cowork creation.
-    const cloudCowork = access.features.find(
-      (feature: { feature: string }) => feature.feature === "dramatic_shrimp",
-    );
-    if (cloudCowork) cloudCowork.status = "blocked_by_platform";
-  }
+  const baseAccess = loadDefaults(ctx.root).current_user_access ?? {
+    features: [],
+    account_features: [],
+  };
+  const access = {
+    ...baseAccess,
+    features: Array.isArray(baseAccess.features)
+      ? baseAccess.features.map((feature: Record<string, unknown>) => ({ ...feature }))
+      : [],
+    account_features: Array.isArray(baseAccess.account_features)
+      ? [...baseAccess.account_features]
+      : [],
+  };
+  const status = (feature: string, value: string) => {
+    const entry = access.features.find((row: { feature: string }) => row.feature === feature);
+    if (!entry) access.features.push({ feature, status: value });
+    else if (entry.status !== "blocked_by_org_admin") entry.status = value;
+  };
+  if (ctx.webSearchAllowed?.() === false) status("web_search", "blocked_by_org_admin");
+
+  // The recorded bootstrap includes vendor entitlements independent of this host.
+  for (const feature of [
+    "work_across_apps", "google_meet", "personal_finance", "claude_for_apple_watch_enabled", "office_addin",
+    "claude_code_fast_mode", "claude_code_security", "claude_code_security_project_creation",
+    "cloud_session_sharing", "science_fields_profile_sync", "org_audit_log_export", "member_usage_dashboard",
+    "cobalt_plinth_external_sharing", "cobalt_plinth_external_invites", "cobalt_plinth_org_sharing",
+    "cobalt_plinth_presence",
+  ]) status(feature, "blocked_by_platform");
+
   if (ctx.readOnly) {
-    const skill = access.features.find((feature: { feature: string }) => feature.feature === "skill_creation");
-    if (skill) skill.status = ctx.allowSkillCreation === true ? "available" : "blocked_by_platform";
+    for (const feature of [
+      "claude_code_desktop", "claude_code_desktop_bypass_permissions", "claude_code_desktop_auto_permissions",
+      "browser_data_import",
+    ]) status(feature, "blocked_by_platform");
+    if (!ctx.officialCodeHistory) {
+      status("claude_code", "blocked_by_platform");
+      status("claude_code_web", "blocked_by_platform");
+    }
+    if (!ctx.officialCodeTriggerWrites) status("claude_code_routines", "blocked_by_platform");
+    if (!ctx.officialCoworkHistory) status("cowork", "blocked_by_platform");
+    if (!ctx.officialCoworkFollowupAvailable) status("dramatic_shrimp", "blocked_by_platform");
+    status("skill_creation", ctx.allowSkillCreation ? "available" : "blocked_by_platform");
+  } else if (ctx.localCall) {
+    status("claude_code_web", ctx.officialDesktopCloudCode?.available() || ctx.officialRemoteCode
+      ? "available" : "blocked_by_platform");
+    status("dramatic_shrimp", "blocked_by_platform");
   }
   return access;
 }
@@ -136,6 +221,8 @@ export function organizationOf(ctx: AdapterContext) {
     // Vendor tier flags also drive billing copy; never borrow a recorded tier
     // merely to unlock navigation. Actual model availability is catalog-backed.
     capabilities: ["chat"],
+    ...(ctx.codeLimitAutoResume && ctx.localCall && !ctx.readOnly && ctx.isCurrent?.() && ctx.stateDirectory?.()
+      ? { data_retention: "default" } : {}),
     settings: {},
     active_flags: [],
     rate_limit_tier: null,
@@ -177,6 +264,7 @@ export function accountOf(
   if (!account || !organization) return undefined;
   const settings = ctx.settings();
   const profile = accountProfileFields(ctx);
+  const uiPrefs = officialUiAccountPrefs();
   const completionProtocol = completionProtocolDescriptor(ctx);
   return {
     uuid: account.id,
@@ -294,6 +382,8 @@ export function accountOf(
       // Captured personal choices (model, web search, egress, voice, drafts,
       // privacy and tool choices) do not belong to this account. Omit unknown
       // settings instead of claiming they are enabled or disabled.
+      // Persisted UI account preferences (banner dismissals, feature toggles, etc.).
+      ...uiPrefs,
       // The recorded account's per-tool choices do not belong to the signed-in
       // Claudex user. An empty map inherits that user's real connector policy.
       enabled_mcp_tools: accountConnectorToolSettings(ctx),
@@ -307,7 +397,8 @@ export function accountOf(
         ? { chat_font: settings.chatFont }
         : {}),
       locale: officialLocale(ctx),
-      has_finished_claudeai_onboarding: true,
+      has_finished_claudeai_onboarding:
+        uiPrefs.has_finished_claudeai_onboarding ?? true,
       work_function: profile.work_function,
     },
     memberships: [{ role: "admin", organization }],
@@ -495,9 +586,11 @@ export async function bootstrapOf(ctx: AdapterContext) {
     });
   const organization = organizationOf(ctx);
   const { locale, source: localeSource } = officialLocaleSelection(ctx);
-  const growthbook = structuredClone(
-    base.org_growthbook ?? { hashing_algorithm: "djb2", features: {} },
-  );
+  const baseGrowthbook = base.org_growthbook ?? { hashing_algorithm: "djb2", features: {} };
+  const growthbook = {
+    ...baseGrowthbook,
+    features: { ...(baseGrowthbook.features ?? {}) },
+  };
   const releasedLocales: unknown = growthbook.features?.["2420925338"]?.defaultValue?.released;
   const deliveredLocales = new Set(officialLocales(ctx.root));
   (growthbook.features ??= {})["2420925338"] = {
@@ -518,6 +611,14 @@ export async function bootstrapOf(ctx: AdapterContext) {
     growthbook.features["794656599"] = { defaultValue: false };
   }
   growthbook.features["4287354656"] = { defaultValue: false };
+  // Drop hardcoded English A/B button labels so Scheduled tasks use localized i18n catalogs.
+  const scheduledFeature = growthbook.features["3464867297"];
+  const scheduledCopy = scheduledFeature?.defaultValue;
+  if (scheduledCopy && typeof scheduledCopy === "object" && !Array.isArray(scheduledCopy)) {
+    const nextCopy = { ...(scheduledCopy as Record<string, unknown>) };
+    delete nextCopy.create_label;
+    growthbook.features["3464867297"] = { ...scheduledFeature, defaultValue: nextCopy };
+  }
   if (ctx.officialDesktopCloudCode?.available())
     growthbook.features["2831057674"] = { defaultValue: true };
   if (ctx.readOnly)
@@ -534,11 +635,69 @@ export async function bootstrapOf(ctx: AdapterContext) {
   const canOfferAccountMenu = !ctx.readOnly && ctx.browserAccountsAvailable?.() === true;
   if (!ctx.readOnly)
     growthbook.features[officialAccountMenuGate] = { defaultValue: canOfferAccountMenu };
-  if (!ctx.readOnly && typeof ctx.localCall === "function")
+  if (!ctx.readOnly && typeof ctx.localCall === "function") {
     growthbook.features["4255272488"] = { defaultValue: true }; // desktop-notification-level-picker
-  const gatedImports = structuredClone(base.gated_imports ?? {});
+    // 18.35363.2 local Claudex-supported capabilities: release channel selector,
+    // local MCP App views, and local MCP App frame sandbox domains.
+    growthbook.features["1773133884"] = { defaultValue: true };
+    growthbook.features["2945647101"] = { defaultValue: true };
+    growthbook.features["3789909924"] = { defaultValue: true };
+    growthbook.features["581918024"] = { defaultValue: true };
+  }
+  const rawSettings = ctx.settings() as unknown as Record<string, unknown>;
+  const autoModeAllowed =
+    rawSettings.disableAutoMode !== "disable" &&
+    rawSettings.disableAutoMode !== true &&
+    (ctx.chatPermissionModes === undefined || ctx.chatPermissionModes.includes("auto"));
+  // Default new Cowork & Code sessions to Auto mode when allowed by policy/settings.
+  growthbook.features["1264229735"] = {
+    defaultValue: autoModeAllowed && preference(ctx.settings(), "taskPermission") === "auto",
+  }; // cowork_auto_mode_by_default
+  const codeDefaultPref = rawSettings.codeDefaultPermissionMode ?? rawSettings.defaultPermissionMode;
+  if (!autoModeAllowed || (codeDefaultPref === undefined && rawSettings.taskPermission === "default")) {
+    growthbook.features["1709592054"] = { defaultValue: false }; // ccd_auto_default_mode
+    growthbook.features["2771887748"] = { defaultValue: false }; // ccr_auto_default_mode
+  }
+  // Disable client-side gzip completion compression (min_bytes > max_bytes so
+  // shared-0 T1/c81b22736 never gzips or preloads the gzip worker).
+  growthbook.features["1123121231"] = {
+    defaultValue: { min_bytes: 33554432, max_bytes: 1024, keep_tools: false },
+  };
+  // Load-shed server title generation (apps_load_shed_controls) so 18.35363.2
+  // falls back directly to PUT /chat_conversations/:id?via=auto without a 501.
+  const loadShedFeature = growthbook.features["2016217141"];
+  const loadShedValue = loadShedFeature?.defaultValue;
+  growthbook.features["2016217141"] = {
+    ...(loadShedFeature && typeof loadShedFeature === "object" ? loadShedFeature : {}),
+    defaultValue: {
+      ...(loadShedValue && typeof loadShedValue === "object" && !Array.isArray(loadShedValue)
+        ? (loadShedValue as Record<string, unknown>)
+        : {}),
+      claudeai_title_generation: true,
+    },
+  };
+  // 18.35363.2 proprietary Anthropic cloud & commercial promo gates: explicitly OFF.
+  for (const disabledGate of [
+    "4149773716", // Code Security requires a hosted project service
+    "1975011952", // quizzical_leaf commercial promo
+    "3392204951", // witty_muffin commercial promo
+    "1949077749", // OfficeAddinFiles live Anthropic cloud bridge
+    "288297788", // ReadLinkImages cloud image proxy
+    "claude_for_apple_watch_enabled",
+    "personal_finance",
+    "google_meet",
+    "calm_crystal",
+    "wobbly_eclipse",
+    "quizzical_leaf",
+    "witty_muffin",
+  ]) {
+    growthbook.features[disabledGate] = { defaultValue: false };
+  }
+  const gatedImports: Record<string, any> = loadValidGatedImports(
+    ctx.root,
+    base.gated_imports,
+  );
   delete gatedImports.cardinal;
-
   if (ctx.officialCodeWorkspaceDiffAvailable && ctx.isCurrent?.() === true) {
     (growthbook.features ??= {})["2023598694"] = { defaultValue: false };
     growthbook.features["3867332596"] = { defaultValue: true };
@@ -573,13 +732,16 @@ export async function bootstrapOf(ctx: AdapterContext) {
   };
   const sideQuestions = !!ctx.account() && ctx.isCurrent?.() !== false && !!ctx.sideQuestionGateway;
   growthbook.features["3717420587"] = { defaultValue: sideQuestions };
+  growthbook.features["2974407705"] = { defaultValue: !!ctx.account() && ctx.isCurrent?.() !== false };
   // ccr_file_attachments is the original Code composer's remote file gate.
   if (ctx.officialCodeUpload === true)
     growthbook.features["1639550458"] = { defaultValue: true };
   // Hashed claudeai_saffron_frontend key in the frozen official configuration.
   // The page's editor must enforce the actual host limits before saving.
-  const memoryConfig = growthbook.features?.["3903416871"]?.defaultValue;
-  if (memoryConfig && typeof memoryConfig === "object") {
+  const memoryFeature = growthbook.features?.["3903416871"];
+  const memoryConfigRaw = memoryFeature?.defaultValue;
+  if (memoryConfigRaw && typeof memoryConfigRaw === "object") {
+    const memoryConfig = { ...memoryConfigRaw };
     if (ctx.readOnly) {
       const canSynthesize = ctx.memoryGenerationAvailable?.() === true;
       memoryConfig.edit_resynthesize_enabled = canSynthesize && memoryConfig.edit_resynthesize_enabled === true;
@@ -593,14 +755,19 @@ export async function bootstrapOf(ctx: AdapterContext) {
       memoryConfig.max_num_controls ?? memoryLimits.editsPerScope,
       memoryLimits.editsPerScope,
     );
+    growthbook.features["3903416871"] = { ...memoryFeature, defaultValue: memoryConfig };
   }
   const {
     account_settings_template: _accountTemplate,
     organization_template: _organizationTemplate,
     ...wireDefaults
   } = base;
+  const gatedOverlay = loadLocaleOverlay(ctx.root, "gated-messages", locale);
+  const serverLocOverlay = loadLocaleOverlay(ctx.root, "server-localizations", locale);
+  const isZhLocale = locale.toLowerCase().startsWith("zh");
   return {
     ...wireDefaults,
+    ...(serverLocOverlay ? { server_localizations: serverLocOverlay } : {}),
     account: account ?? null,
     organizations: organization ? [organization] : [],
     featureFlagsOrgUuid: organization?.uuid ?? null,
@@ -610,11 +777,12 @@ export async function bootstrapOf(ctx: AdapterContext) {
     growthbook,
     org_growthbook: growthbook,
     // The official merger only adopts a public catalog when its bootstrap
-    // locale agrees. Unrecovered gated translations keep their recorded
-    // English fallback; their coverage remains an explicit inventory gap.
+    // locale agrees. Localized gated message overlays are loaded from data/.
     gated_messages: {
       ...(base.gated_messages ?? { messages: {}, gates: {} }),
       messages: {
+        ...(base.gated_messages?.messages ?? {}),
+        ...(gatedOverlay ?? {}),
         ...(richQuotes ? {
           "secret:1xgqplv": translate("Reply"),
           "secret:8ot1xa": translate("Write a reply"),
@@ -622,12 +790,17 @@ export async function bootstrapOf(ctx: AdapterContext) {
           "secret:ebcglr": translate("Cancel"),
           "secret:dp31aq": translate("Save"),
           "secret:7bcw8c": translate("Add"),
-          "secret:puv8n3": "The quote must be at most {max} characters.",
-          "secret:xhxj9b": "You can add up to {count} quotes.",
-          "secret:1kx83wx": "The reply must be at most {max} characters.",
+          "secret:puv8n3": isZhLocale
+            ? "引用内容最多不能超过 {max} 个字符。"
+            : "The quote must be at most {max} characters.",
+          "secret:xhxj9b": isZhLocale
+            ? "最多可添加 {count} 条引用。"
+            : "You can add up to {count} quotes.",
+          "secret:1kx83wx": isZhLocale
+            ? "回复内容最多不能超过 {max} 个字符。"
+            : "The reply must be at most {max} characters.",
         } : {}),
         ...(accountMenu ? officialAccountMenuMessages(translate) : {}),
-        ...(base.gated_messages?.messages ?? {}),
       },
       gates: [
         ...(Array.isArray(base.gated_messages?.gates) ? base.gated_messages.gates : [])
@@ -717,6 +890,28 @@ export async function bootstrapRoute(
   if (p === "/api/organizations") {
     const organization = organizationOf(ctx);
     return reply(res, organization ? [organization] : []);
+  }
+  const modelSelectorRead =
+    /^\/api\/organizations\/([^/]+)\/model_selector\/([^/]+)$/.exec(p);
+  if (modelSelectorRead && (req.method === "GET" || !req.method)) {
+    const owner = ctx.account()?.id;
+    if (!owner)
+      return reply(
+        res,
+        { error: { type: "authentication_error", message: "Sign in to continue." } },
+        401,
+      );
+    if (modelSelectorRead[1] !== organizationUuid(owner))
+      return reply(
+        res,
+        { type: "error", error: { type: "not_found_error", message: "Organization not found" } },
+        404,
+      );
+    const selector = await modelSelectorOf(ctx, loadDefaults(ctx.root));
+    return reply(res, {
+      model_selector_config: selector.config,
+      model_selector_state: selector.state,
+    });
   }
   // The model the person picked for a surface (shared-0 15821): kept for the next bootstrap.
   const selection =

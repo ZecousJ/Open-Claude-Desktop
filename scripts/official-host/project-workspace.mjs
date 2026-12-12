@@ -1,10 +1,8 @@
-import { Do as useState, ho as useContext, io as createContext, qa as jsx } from "./vendor-frame-iz8L1jC9.js";
-import { jg as useGet } from "./shared-l-p-m-w-1-O9prfPUL.js";
-import { ce as useAccount, ClaudexProjectAccount } from "./shared-l-p-m-w-2-BMCa56Vr.js";
+import { useState, useContext, createContext, jsx, useGet, useAccount, ClaudexProjectAccount } from "./claudex-official-exports.js";
 
-const SelectionContext = createContext(null);
+const SelectionContext = (globalThis.__claudexProjectSelectionCtx ??= createContext(null));
 const emptyWorkspaces = [];
-const projectChats = new Map();
+const projectChats = (globalThis.__claudexProjectChats ??= new Map());
 
 export function rememberClaudexProjectChat(accountUuid, conversationUuid) {
   projectChats.set(conversationUuid, accountUuid);

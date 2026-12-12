@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { codeEffortInput } from "../../electron/ipc/code-model-preferences";
+import { skillReferencesSchema } from "../../shared/skill-references";
 import {
   cloudCodeEventId,
   cloudCodeSession,
@@ -20,15 +21,30 @@ import type { WebAppContext } from "./web-app-context";
 
 const warm = z.strictObject({
   title: z.literal("__warming__"),
-  model: z.string().min(1).max(200),
+  model: z.string().min(1).max(200).optional(),
   memory_mode: z.enum(["enabled", "disabled"]).optional(),
   effort_level: codeEffortInput.optional(),
-  surface: z.literal("hub"),
+  surface: z.string().min(1).max(128).optional(),
   timezone: z
     .string()
     .regex(/^[A-Za-z0-9_+\-/]{1,128}$/)
     .optional(),
   project_uuid: z.string().uuid().optional(),
+  permission_mode: z.enum(["default", "auto", "bypassPermissions"]).optional(),
+  opening_permission_mode: z.enum(["default", "auto", "bypassPermissions"]).optional(),
+  has_space: z.boolean().optional(),
+  extended_thinking_enabled: z.boolean().optional(),
+  no_target_device: z.boolean().optional(),
+  started_from: z.string().max(128).optional(),
+  started_as_artifact_type_id: z.string().max(128).optional(),
+  session_type: z.string().max(64).optional(),
+  origin_artifact_id: z.string().max(128).optional(),
+  builtin_servers: z.record(z.string().min(1).max(128), z.boolean().optional()).optional(),
+  seeded_summon: z.union([z.boolean(), z.string().max(256), z.record(z.string(), z.unknown())]).nullable().optional(),
+  seeded_kind: z.string().max(128).nullable().optional(),
+  program_use_case_id: z.string().max(128).nullable().optional(),
+  onboarding_variant: z.string().max(128).nullable().optional(),
+  content_capture: z.union([z.boolean(), z.string().max(128), z.record(z.string(), z.unknown())]).nullable().optional(),
 });
 const event = z.strictObject({
   type: z.literal("user"),
@@ -36,6 +52,7 @@ const event = z.strictObject({
   session_id: z.string().optional(),
   parent_tool_use_id: z.null().optional(),
   shouldQuery: z.literal(false).optional(),
+  skill_references: skillReferencesSchema.optional(),
   file_attachments: coworkFileAttachments,
   message: z.strictObject({
     role: z.literal("user"),
@@ -61,7 +78,9 @@ const control = z.strictObject({
     }),
     z.strictObject({
       subtype: z.literal("initialize"),
-      rendersChromeSetupOffer: z.literal(true),
+      rendersChromeSetupOffer: z.boolean().optional(),
+      sdkMcpServers: z.unknown().optional(),
+      sdkMcpServerManifests: z.unknown().optional(),
     }),
     z.strictObject({
       subtype: z.literal("set_model"),
@@ -76,6 +95,8 @@ const claim = z.strictObject({
       z.strictObject({
         payload: z.union([event, control]),
         user_declared_urls: z.array(z.string()).max(50).optional(),
+        mentioned_account_ids: z.array(z.string()).max(100).optional(),
+        device_attestation: z.unknown().optional(),
       }),
     )
     .min(1)
@@ -86,6 +107,7 @@ const json = (status: number, value: unknown): OfficialUiReadResponse => ({
   contentType: "application/json",
   body: Buffer.from(JSON.stringify(value)),
 });
+type WarmInput = Omit<z.infer<typeof warm>, "model"> & { model: string };
 type Reservation = {
   id: string;
   owner: string;
@@ -94,17 +116,40 @@ type Reservation = {
   tab: string;
   webSession: string | undefined;
   store: WebAppContext["store"];
-  input: z.infer<typeof warm>;
+  input: WarmInput;
   createdAt: number;
   expires: number;
   busy: boolean;
-  claimed?: { eventId: string; body: string; answer: OfficialUiReadResponse };
+  claimed?: { eventId: string; bodyHash: string; answer: OfficialUiReadResponse };
 };
+const MAX_WARM_PER_USER = 4;
+const MAX_WARM_GLOBAL = 256;
 const reservations = new Map<string, Reservation>();
+let pruneTimer: ReturnType<typeof setInterval> | undefined;
 const prune = () => {
+  const now = Date.now();
   for (const [key, row] of reservations)
-    if (!row.busy && row.expires < Date.now()) reservations.delete(key);
+    if (!row.busy && row.expires < now) reservations.delete(key);
+  if (reservations.size === 0 && pruneTimer) {
+    clearInterval(pruneTimer);
+    pruneTimer = undefined;
+  }
 };
+const ensurePruneTimer = () => {
+  if (!pruneTimer) {
+    pruneTimer = setInterval(prune, 60_000);
+    pruneTimer.unref?.();
+  }
+};
+
+export function clearOfficialCoworkWarmForStore(store: WebAppContext["store"]) {
+  for (const [key, row] of reservations)
+    if (row.store === store && !row.busy) reservations.delete(key);
+  if (reservations.size === 0 && pruneTimer) {
+    clearInterval(pruneTimer);
+    pruneTimer = undefined;
+  }
+}
 
 function ownsReservation(frame: CallFrame, ctx: WebAppContext, row: Reservation) {
   return ctx.activeAccount?.id === row.owner &&
@@ -150,18 +195,25 @@ export function reserveOfficialCoworkWarm(
     !/^application\/json(?:\s*;|$)/i.test(request.contentType)
   )
     return json(400, { error: "Unsupported Cowork warm options." });
+  const provider = ctx.store.settings.providers.find(
+    (item) => item.id === ctx.store.settings.activeProviderId,
+  );
+  const resolvedModel = parsed.data.model ?? provider?.model;
+  if (!resolvedModel)
+    return json(400, { error: "The requested Cowork model is unavailable." });
   const { tabId, webSession } = frame.user;
   if (!isWebTabId(tabId))
     return json(401, { error: "A current web session is required." });
   prune();
   if (
     [...reservations.values()].filter((row) => row.owner === owner).length >=
-      4 ||
-    reservations.size >= 16
+      MAX_WARM_PER_USER ||
+    reservations.size >= MAX_WARM_GLOBAL
   )
     return json(503, { error: "Cowork warm capacity is unavailable." });
   const id = randomUUID(),
     key = cloudCodeSessionKey({ id }, owner);
+  const input: WarmInput = { ...parsed.data, model: resolvedModel };
   reservations.set(key, {
     id,
     owner,
@@ -170,15 +222,16 @@ export function reserveOfficialCoworkWarm(
     tab: tabId,
     webSession: webSession?.id,
     store: ctx.store,
-    input: parsed.data,
+    input,
     createdAt: Date.now(),
     expires: Date.now() + 5 * 60_000,
     busy: false,
   });
+  ensurePruneTimer();
   return json(200, {
     session: {
       id: `session_${key}`,
-      config: { model: parsed.data.model },
+      config: { model: resolvedModel },
       tags: ["cowork-remote"],
     },
   });
@@ -389,9 +442,9 @@ export async function claimOfficialCoworkWarm(
     (entry) => entry.subtype === "apply_flag_settings",
   );
   const model = settings.find((entry) => entry.subtype === "set_model");
-  const claimBody = Buffer.from(request.body).toString("base64");
+  const claimBodyHash = createHash("sha256").update(request.body).digest("hex");
   if (row.claimed)
-    return row.claimed.body === claimBody
+    return row.claimed.bodyHash === claimBodyHash
       ? row.claimed.answer
       : json(409, { error: "This Cowork opening was already claimed." });
   if (row.busy) return json(409, { error: "The Cowork start is in progress." });
@@ -404,6 +457,9 @@ export async function claimOfficialCoworkWarm(
         ...options,
         message,
         message_uuid: payload.uuid,
+        ...(payload.skill_references
+          ? { skill_references: payload.skill_references }
+          : {}),
         ...(payload.file_attachments
           ? { file_attachments: payload.file_attachments }
           : {}),
@@ -438,7 +494,7 @@ export async function claimOfficialCoworkWarm(
     });
     row.claimed = {
       eventId: payload.uuid.toLowerCase(),
-      body: claimBody,
+      bodyHash: claimBodyHash,
       answer,
     };
     return answer;

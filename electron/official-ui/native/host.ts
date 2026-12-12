@@ -1,3 +1,4 @@
+import { forgetUnsavedWork } from "./unsaved-work";
 import { extensionDropPaths, takeExtensionDropFile } from "./extension-drop";
 import { observeConversationListUpdates } from "./conversation-list-updates";
 /**
@@ -18,7 +19,8 @@ import { observeConversationListUpdates } from "./conversation-list-updates";
 import fs from "node:fs";
 import { createNativeInvocationScope } from "./invocation-scope";
 import path from "node:path";
-import { BrowserWindow, ipcMain } from "electron";
+import * as electron from "electron";
+import type { BrowserWindow } from "electron";
 import type { AdapterContext } from "../api/context";
 import {
   AttachmentSelectionGrants,
@@ -50,6 +52,18 @@ export interface NativeStore<T> {
   set(next: T): void;
   update(change: (current: T) => T): void;
 }
+
+export const DEFAULT_EIPC_UUID = "c7ffe15e-17f6-65bd-8514-a9166dbe74e3";
+export const DEFAULT_EIPC_PREFIX = `$eipc_message$_${DEFAULT_EIPC_UUID}_$_`;
+export const ARTIFACT_APP_PAGE_METHODS = [
+  "reportAbout",
+  "reportArtifactGone",
+  "reportDialogState",
+  "reportOffered",
+  "reportShellDialog",
+  "reportTitleRow",
+  "reportWork",
+] as const;
 
 interface Contract {
   invokes: { channel: string }[];
@@ -84,9 +98,17 @@ export class NativeHost {
   /** The official windows this host serves (the main one and any others). */
   private windows = new Set<BrowserWindow>();
   private windowBindings = new WeakMap<BrowserWindow, { origin: string; current(): boolean }>();
+  /** Standalone Artifact App windows granted least-privilege access to `ArtifactAppPage.*` only. */
+  private artifactAppWindows = new Set<BrowserWindow>();
+  private artifactAppBindings = new WeakMap<BrowserWindow, { origin: string; current(): boolean }>();
   private currentWindow(window: BrowserWindow) {
     const binding = this.windowBindings.get(window);
     try { return this.windows.has(window) && !window.isDestroyed() && binding?.current() === true; }
+    catch { return false; }
+  }
+  private currentArtifactAppWindow(window: BrowserWindow) {
+    const binding = this.artifactAppBindings.get(window);
+    try { return this.artifactAppWindows.has(window) && !window.isDestroyed() && binding?.current() === true; }
     catch { return false; }
   }
   private folderSelections = new WeakMap<BrowserWindow, Map<string, { owner: string | undefined; activation: unknown; expires: number; version: number }>>();
@@ -139,20 +161,29 @@ export class NativeHost {
         "utf8",
       ),
     );
-    this.channels.push({
-      channel: "claudex:export-account-data",
-      op: "claudex:export-account-data",
-      sync: false,
-    });
+    const bareChannels = [
+      "claudex:export-account-data",
+      "list-mcp-servers",
+      "connect-to-mcp-server",
+      "request-open-mcp-settings",
+    ];
+    for (const channel of bareChannels) {
+      this.channels.push({ channel, op: channel, sync: false });
+    }
     // The preload's event-only namespaces have no invoke or sync contract.
     this.namespaces.set("Navigation", new Set(["claude.web"]));
     this.namespaces.set("MenuEvents", new Set(["claude.web"]));
     this.namespaces.set("DeepLink", new Set(["claude.web"]));
+    this.namespaces.set("Toast", new Set(["claude.web"]));
+    this.namespaces.set("ArtifactAppPage", new Set(["claude.artifactAppWindow"]));
+    const seenChannels = new Set<string>(bareChannels);
     for (const [list, sync] of [
       [contract.invokes, false],
       [contract.sync, true],
     ] as const)
       for (const { channel } of list) {
+        if (seenChannels.has(channel)) continue;
+        seenChannels.add(channel);
         const parts = channel.split("_$_");
         if (parts.length < 4) {
           this.channels.push({ channel, op: channel, sync });
@@ -169,6 +200,41 @@ export class NativeHost {
           sync,
         });
       }
+    this.prefix ||= DEFAULT_EIPC_PREFIX;
+    // Include standalone Artifact App window (`claude.artifactAppWindow` / `ArtifactAppPage`)
+    // channels alongside `mainView.js` namespaces even when absent from mainView's contract.
+    for (const method of ARTIFACT_APP_PAGE_METHODS) {
+      const channel = `${this.prefix}claude.artifactAppWindow_$_ArtifactAppPage_$_${method}`;
+      if (!seenChannels.has(channel)) {
+        seenChannels.add(channel);
+        this.channels.push({
+          channel,
+          op: `ArtifactAppPage.${method}`,
+          sync: false,
+        });
+      }
+    }
+    for (const method of ["titleBarReady", "firstPaintPresented"]) {
+      const channel = `${this.prefix}claude.internal.ui_$_MainWindowTitleBar_$_${method}`;
+      if (!seenChannels.has(channel)) {
+        seenChannels.add(channel);
+        this.channels.push({
+          channel,
+          op: `MainWindowTitleBar.${method}`,
+          sync: false,
+        });
+      }
+    }
+  }
+
+  /** The active `$eipc_message$_<uuid>_$_` prefix resolved from the IPC contract. */
+  get eipcPrefix() {
+    return this.prefix;
+  }
+
+  /** Namespaces registered for a domain (e.g. `Toast` -> `claude.web`). */
+  namespacesFor(domain: string): ReadonlySet<string> {
+    return this.namespaces.get(domain) ?? new Set();
   }
 
   /** Registers the handler of "Domain.method". */
@@ -181,6 +247,25 @@ export class NativeHost {
   answer(value: unknown, ...ops: string[]) {
     for (const op of ops) this.handlers.set(op, () => structuredClone(value));
     return this;
+  }
+
+  /** Grants a standalone Artifact App window least-privilege access to `ArtifactAppPage.*` only. */
+  attachArtifactAppWindow(
+    window: BrowserWindow,
+    binding = { origin: this.origin, current: () => true },
+  ) {
+    if (this.artifactAppWindows.has(window)) return;
+    if (!binding.current()) throw new Error("This account window has retired.");
+    this.artifactAppBindings.set(window, binding);
+    this.artifactAppWindows.add(window);
+    window.once("closed", () => {
+      this.detachArtifactAppWindow(window);
+    });
+  }
+
+  detachArtifactAppWindow(window: BrowserWindow) {
+    this.artifactAppWindows.delete(window);
+    this.artifactAppBindings.delete(window);
   }
 
   /** Serves one more official window; it leaves when it closes. */
@@ -227,6 +312,7 @@ export class NativeHost {
             window,
             (this.selectionEpoch.get(window) ?? 0) + 1,
           );
+          if (phase === "document") forgetUnsavedWork(window);
           if (!this.coworkDraftSelection.navigate(window, url, phase))
             this.attachmentSelections.revokeWindow(window);
           this.extensionDrops.delete(window);
@@ -257,6 +343,7 @@ export class NativeHost {
    * already-dispatched work or the separate HTTP/window-manager transports. */
   detach(window: BrowserWindow) {
     const existed = this.windows.delete(window);
+    forgetUnsavedWork(window);
     this.windowBindings.delete(window);
     if (this.caller === window) this.caller = undefined;
     this.attachmentSelections.revokeWindow(window);
@@ -370,7 +457,10 @@ export class NativeHost {
     event: string,
     ...args: unknown[]
   ) {
-    if (!this.currentWindow(window)) return;
+    const allowed =
+      this.currentWindow(window) ||
+      (domain === "ArtifactAppPage" && this.currentArtifactAppWindow(window));
+    if (!allowed) return;
     for (const namespace of this.namespaces.get(domain) ?? [])
       window.webContents.send(
         `${this.prefix}${namespace}_$_${domain}_$_${event}`,
@@ -440,17 +530,30 @@ export class NativeHost {
     // Only an official window's own top frame, on the loopback origin.
     const verify = (
       event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
+      allowArtifactApp = false,
     ) => {
-      const window = BrowserWindow.fromWebContents(event.sender);
-      if (
-        !window ||
-        !this.currentWindow(window) ||
-        event.senderFrame !== event.sender.mainFrame ||
-        URL.parse(event.senderFrame.url)?.origin !== this.originFor(window)
-      )
-        throw new Error("Untrusted IPC sender");
-      this.caller = window;
-      return window;
+      const window = electron.BrowserWindow.fromWebContents(event.sender);
+      if (window && this.currentWindow(window)) {
+        if (
+          event.senderFrame !== event.sender.mainFrame ||
+          URL.parse(event.senderFrame.url)?.origin !== this.originFor(window)
+        )
+          throw new Error("Untrusted IPC sender");
+        this.caller = window;
+        return window;
+      }
+      if (allowArtifactApp && window && this.currentArtifactAppWindow(window)) {
+        const binding = this.artifactAppBindings.get(window);
+        if (
+          !binding ||
+          event.senderFrame !== event.sender.mainFrame ||
+          URL.parse(event.senderFrame.url)?.origin !== binding.origin
+        )
+          throw new Error("Untrusted IPC sender");
+        this.caller = window;
+        return window;
+      }
+      throw new Error("Untrusted IPC sender");
     };
     // This channel is NOT in the official API dispatch table and is never
     // exposed to the page. Only our isolated preload's trusted File listener
@@ -468,7 +571,7 @@ export class NativeHost {
           this.attachmentSelections,
           (window) => this.selectedFileScope(window as BrowserWindow),
         );
-        const window = BrowserWindow.fromWebContents(event.sender);
+        const window = electron.BrowserWindow.fromWebContents(event.sender);
         if (window && new URL(event.senderFrame!.url).pathname === "/new")
           this.coworkDraftSelection.selected(window, this.selectedFileScope(window), this.originFor(window));
       } catch {
@@ -479,18 +582,23 @@ export class NativeHost {
       try {
         const window = verify(event);
         const url = new URL(event.senderFrame!.url);
-        if (url.pathname !== "/epitaxy" || !/^#settings\/desktop\/extensions(?:\/|$)/.test(url.hash))
+        const onExtensionsPage =
+          (/^\/settings\/desktop\/extensions\/?$/.test(url.pathname) &&
+            (!url.hash || url.hash === "#")) ||
+          (url.pathname === "/epitaxy" &&
+            /^#settings\/desktop\/extensions(?:\/|$)/.test(url.hash));
+        if (!onExtensionsPage)
           throw Error("Invalid extension drop.");
         const files = extensionDropPaths(paths);
         this.extensionDrops.set(window, { identity: this.ctx.sessionIdentity?.(), files });
         event.returnValue = true;
       } catch { event.returnValue = false; }
     };
-    ipcMain.on("claudex:extension-drop", extensionDrop);
-    this.disposers.push(() => ipcMain.removeListener("claudex:extension-drop", extensionDrop));
-    ipcMain.on(attachmentSelectionChannel, selected);
+    electron.ipcMain.on("claudex:extension-drop", extensionDrop);
+    this.disposers.push(() => electron.ipcMain.removeListener("claudex:extension-drop", extensionDrop));
+    electron.ipcMain.on(attachmentSelectionChannel, selected);
     this.disposers.push(() =>
-      ipcMain.removeListener(attachmentSelectionChannel, selected),
+      electron.ipcMain.removeListener(attachmentSelectionChannel, selected),
     );
     for (const { channel, op, sync } of this.channels) {
       // The official window manager registers its own channels.
@@ -505,22 +613,26 @@ export class NativeHost {
             event.returnValue = { error: (error as Error).message };
           }
         };
-        ipcMain.on(channel, listener);
-        this.disposers.push(() => ipcMain.removeListener(channel, listener));
+        electron.ipcMain.on(channel, listener);
+        this.disposers.push(() => electron.ipcMain.removeListener(channel, listener));
       } else {
-        ipcMain.handle(channel, (event, ...args) => {
-          const window = verify(event);
+        const allowArtifactApp = op.startsWith("ArtifactAppPage.");
+        electron.ipcMain.handle(channel, (event, ...args) => {
+          const window = verify(event, allowArtifactApp);
+          const windowCurrent = () =>
+            this.currentWindow(window) ||
+            (allowArtifactApp && this.currentArtifactAppWindow(window));
           const dispatch = async () => {
             const result = await this.invocation.run(
-              { current: () => this.currentWindow(window) }, () => this.dispatch(op, args));
-            if (!this.currentWindow(window)) throw new Error("This account window has retired.");
+              { current: windowCurrent }, () => this.dispatch(op, args));
+            if (!windowCurrent()) throw new Error("This account window has retired.");
             return result;
           };
           return this.ctx.withCallerWindow
             ? this.ctx.withCallerWindow(window, dispatch)
             : dispatch();
         });
-        this.disposers.push(() => ipcMain.removeHandler(channel));
+        this.disposers.push(() => electron.ipcMain.removeHandler(channel));
       }
     }
     return this;
@@ -533,6 +645,9 @@ export class NativeHost {
 
   dispose() {
     let failed = false;
+    for (const window of [...this.artifactAppWindows]) {
+      this.detachArtifactAppWindow(window);
+    }
     for (const window of [...this.windows]) {
       try {
         this.detach(window);

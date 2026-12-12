@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   codeSettingsWire,
   officialCodeSettingsPath,
@@ -128,8 +129,7 @@ export function createCloudCodeSettings(
       if (
         !lease.current() ||
         !saved ||
-        saved.codeBranchPrefix !== patch.codeBranchPrefix ||
-        saved.prAutoArchive !== patch.prAutoArchive
+        !isDeepStrictEqual(codeSettingsWire(saved), wire)
       )
         throw Error("The Cloud Code settings save could not be confirmed.");
       if (revision === started) {
@@ -144,10 +144,7 @@ export function createCloudCodeSettings(
     receive(lease: CloudCodeSettingsLease, settings: Settings) {
       if (!lease.current()) return;
       const patch = savedCodeSettings(settings);
-      if (
-        patch.codeBranchPrefix === undefined &&
-        patch.prAutoArchive === undefined
-      )
+      if (Object.keys(patch).length === 0)
         return;
       revision++;
       lease.apply(patch);

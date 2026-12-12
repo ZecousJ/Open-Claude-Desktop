@@ -1,5 +1,34 @@
 import { officialSimplifiedChineseLocale } from "../../shared/official-appearance-capability";
 
+/**
+ * Dynamically-composed or test-verified native strings that may not appear as
+ * single contiguous literals inside `electron/`. Shared with `scripts/build.mjs`
+ * when trimming the 11 web catalogs bundled into `dist-electron/main.js`.
+ */
+export const nativeCatalogExtraKeys: readonly string[] = [
+  "Close Chat",
+  "Close Task",
+  "Close Page",
+  "Close Tab",
+  "Close Pane",
+  "Close Window",
+  "Extension compatibility has not been verified. Check its runtime and platform requirements before installing.",
+  "Choose the extension again in the system picker",
+  "Choose the extension package to install",
+];
+
+/** Filter a full web catalog down to a set of native-only keys. */
+export function trimCatalogToKeys(
+  catalog: Record<string, string>,
+  allowedKeys: ReadonlySet<string>,
+): Record<string, string> {
+  const trimmed: Record<string, string> = {};
+  for (const key of Object.keys(catalog)) {
+    if (allowedKeys.has(key)) trimmed[key] = catalog[key];
+  }
+  return trimmed;
+}
+
 const catalogs: Record<
   string,
   () => Promise<{ default: Record<string, string> }>

@@ -1,6 +1,9 @@
+import path from "node:path";
 import { initialCaptionOverlay } from "../../app/caption-overlay";
 import { officialBootColors, recordOfficialBootColors, recordOfficialBootSurface } from "../../app/official-startup-shell";
-import { app, dialog, Menu, MessageChannelMain, powerMonitor, shell, systemPreferences } from "electron";
+import { aboutWindowAncientJournal } from "../../app/about-window";
+import { setActiveVoiceCallLive } from "../../updates/updater";
+import { app, dialog, Menu, MessageChannelMain, nativeTheme, powerMonitor, shell, systemPreferences, type BrowserWindow } from "electron";
 /**
  * Builds the native host for the official window: every domain module
  * registers its operations, and the recorded first answers (legacy.ts) cover
@@ -27,6 +30,7 @@ import { registerCodeSessionEnvironment } from "./code-session-environment";
 import { registerExperimentalCoworkSessions } from "./cowork-sessions";
 import { registerCodeTerminals } from "./code-terminals";
 import { registerCodeEditors } from "./code-editors";
+import { registerUnsavedWork } from "./unsaved-work";
 import { registerCodeLimitAutoResumeNative } from "./code-limit-auto-resume";
 import { registerCoworkMemory } from "./memory";
 import { registerLocalScheduleReads } from "./schedules";
@@ -51,13 +55,25 @@ import { createDirectMcpBridge } from "./direct-mcp";
 import { registerQuickEntry } from "./quick-entry";
 import { registerDesktopNotifications } from "./desktop-notifications";
 import { registerWindowLayout, type WindowLayoutIntegration } from "./window-layout";
+import { registerArtifactAppsNative } from "./artifact-apps";
+import { registerDesignSystemsNative } from "./design-systems";
+import { registerMcpAppViews } from "./mcp-app-views";
+import { registerOfficeAddinFiles } from "./office-addin";
+import { registerCedarLedgerNative } from "./cedar-ledger";
 import { officialLocalServerName } from "../../connectors/extension-identity";
+
+export interface NativeHostExtras {
+  preloadDir?: string;
+  getOrigin?: () => string;
+  resetZoom?: () => Promise<void> | void;
+  beforeArtifactAppLoad?: (window: BrowserWindow, origin: string) => Promise<void> | void;
+}
 
 /** One host for every official window of the app (created with the first one). */
 export function createNativeHost(origin: string, ctx: AdapterContext, features: unknown, dictation?: {
   availability: Parameters<typeof registerOfficialDictation>[1];
   credential: Parameters<typeof registerOfficialDictation>[2];
-}, notificationIntegration?: Parameters<typeof registerDesktopNotifications>[1], windowLayout?: WindowLayoutIntegration) {
+}, notificationIntegration?: Parameters<typeof registerDesktopNotifications>[1], windowLayout?: WindowLayoutIntegration, extras?: NativeHostExtras) {
   const host = new NativeHost(origin, ctx);
   host.on("claudex:export-account-data", async (options: unknown) => {
     if (!host.ctx.localCall) throw Error("Account export is unavailable.");
@@ -97,6 +113,128 @@ export function createNativeHost(origin: string, ctx: AdapterContext, features: 
       if (profile) recordOfficialBootColors(profile, colors);
     }
   });
+  const pageProcessStartedAt = Date.now();
+  host.on("WindowControl.reportRailPlaceholder", () => undefined);
+  host.on("WindowControl.reportHeldThemeMode", () => undefined);
+  registerUnsavedWork(host);
+  host.on("WindowControl.reportGoMenuPageItem", () => undefined);
+  host.on("WindowControl.reportTitleRowCenter", () => false);
+  host.on("WindowControl.getPageProcessAgeMs", () =>
+    Math.max(0, Date.now() - pageProcessStartedAt),
+  );
+  host.on("WindowControl.getPageCodeBytes", () => null);
+  host.on("WindowControl.getPageMemoryMib", () => {
+    const win = host.caller ?? host.window;
+    if (!win || win.isDestroyed()) return null;
+    try {
+      const pid = win.webContents.getOSProcessId();
+      const metric = app.getAppMetrics?.().find((entry) => entry.pid === pid);
+      if (metric?.memory?.workingSetSize != null) {
+        return Math.round(metric.memory.workingSetSize / 1024);
+      }
+    } catch {}
+    return null;
+  });
+  host.answer(
+    "busy",
+    "WindowControl.replacePageProcess",
+    "WindowControl.replacePageProcessAsAsked",
+    "WindowControl.replacePageProcessOnShow",
+  );
+  host.answer(false, "LeanReloadQuery.isDue");
+  host.answer(null, "Auth.signInChecksWanted");
+  host.answer(undefined, "Auth.signInCheckDone");
+  host.on("Auth.doAuthInBrowser", async (rawUrl: unknown) => {
+    if (typeof rawUrl !== "string") throw new Error("Invalid authentication URL.");
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error("Invalid authentication URL.");
+    }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password)
+      throw new Error("Unsupported authentication URL.");
+    await shell.openExternal(parsed.href);
+  });
+  host.answer(
+    undefined,
+    "LateBranchHint.expectBranchHint",
+    "LateBranchHint.provideBranchHint",
+    "PagePopups.close",
+  );
+  host.store("PagePopups", "pagePopup", { watched: false, up: false, changes: 0 });
+  // Claudex account authentication is independent of Claude Desktop's optional deployment setup.
+  const deployment = host.store("Custom3pSetup", "bootstrapState", {
+    configured: false,
+    origin: "none",
+    health: "never",
+    login: {
+      enabled: false,
+      source: { type: "none", remote: false },
+      thirdPartyConfigured: false,
+      thirdPartyCanRun: false,
+      needsInteractiveAuth: false,
+      hybrid: false,
+      apiSignInAllowed: false,
+    },
+  });
+  host.store("Custom3pSetup", "hybridTransition", { state: "none" });
+  host.on("Custom3pSetup.getLoginDesktop3pStatus", () => deployment.get().login);
+  host.answer(null, "Custom3pSetup.getConfigHealth");
+  host.store("ClaudeVM", "guestDiskFull", false);
+  host.store("FizzyFrost", "state", { phase: "idle" });
+  host.store("FizzyFrost", "loginRequests", []);
+  host.store("FizzyFrost", "connectPrompts", []);
+  host.answer({ result: "unavailable" }, "FizzyFrost.start", "FizzyFrost.startForCard");
+  host.answer(undefined, "FizzyFrost.check");
+  host.answer({ opened: false }, "FizzyFrost.openApprovalLink", "FizzyFrost.openApproval");
+  host.answer({ denied: false }, "FizzyFrost.denyApproval", "FizzyFrost.takeOtherRoad");
+  host.store("Simulator", "setupNotice", []);
+  host.store("Simulator", "debugToolsNotAllowed", []);
+  host.store("Simulator", "androidCliLicenseNotes", []);
+  // Placed servers run in the Science VM. Pane extensions belong to the
+  // embedded browser. Neither inventory includes desktop MCPB extensions.
+  host.answer([], "PlacedPlugins.list");
+  host.answer("refused", "PlacedPlugins.setAllowed");
+  host.answer({ outcome: "stop" }, "PluginResources.readResource");
+  host.answer({ available: false }, "PaneExtensions.getPaneExtensions", "PaneExtensions.getInstalledExtensions");
+  host.answer(false,
+    "PaneExtensions.activatePaneExtension",
+    "PaneExtensions.setPaneExtensionPinned",
+    "PaneExtensions.removePaneExtension",
+    "PaneExtensions.choosePaneExtensionMenuItem",
+    "PaneExtensions.openPaneExtensionOptions",
+    "PaneExtensions.dismissDisabledNotice",
+  );
+  host.answer({ completed: false }, "PaneExtensions.checkForExtensionUpdates");
+  host.answer("refused", "PaneExtensions.removeInstalledExtension", "PaneExtensions.setInstalledExtensionEnabled");
+  host.answer("stale", "PaneExtensions.answerExtensionAdd");
+  host.answer(undefined,
+    "PaneExtensions.setExtensionAddReady",
+    "PaneExtensions.setExtensionRefusalReady",
+    "PaneExtensions.setExtensionRefusalsDrawn",
+    "PaneExtensions.setExtensionRemovalDrawn",
+    "PaneExtensions.setShowsExtensionTabs",
+  );
+  for (const method of [
+    "status",
+    "deviceStatus",
+    "setName",
+    "pairDevice",
+    "scanDevices",
+    "pickDevice",
+    "cancelScan",
+    "submitPin",
+    "forgetDevice",
+    "pickFolder",
+    "preview",
+    "install",
+  ]) {
+    host.on(`Buddy.${method}`, () => {
+      throw new NativeRefusal("unavailable", "Apple Watch / Buddy is not supported on this host.");
+    });
+  }
+  host.answer(undefined, "BuddyBleTransport.reportState", "BuddyBleTransport.rx", "BuddyBleTransport.log");
   const cleanups: (() => void)[] = [];
   if (dictation) cleanups.push(registerOfficialDictation(host, dictation.availability, dictation.credential));
   let direct: ReturnType<typeof createDirectMcpBridge> | undefined;
@@ -138,6 +276,12 @@ export function createNativeHost(origin: string, ctx: AdapterContext, features: 
     return new Map(names);
   };
   host.on("list-mcp-servers", () => [...directNames().keys()]);
+  host.on("request-open-mcp-settings", () => {
+    const window = host.caller ?? host.window;
+    if (window && !window.isDestroyed()) {
+      host.emitTo(window, "Navigation", "navigate", "/settings/developer");
+    }
+  });
   host.on("connect-to-mcp-server", (name: unknown) => {
     if (typeof name !== "string") throw Error("Invalid MCP server name.");
     const window = host.caller;
@@ -190,9 +334,33 @@ export function createNativeHost(origin: string, ctx: AdapterContext, features: 
   cleanups.push(registerDesktopIntl(host));
   registerDevice(host);
   cleanups.push(registerRemoteControl(host, powerMonitor));
-  registerWindowActivity(host);
+  cleanups.push(registerWindowActivity(host, nativeTheme));
+  if (extras?.resetZoom) host.on("WindowState.resetZoom", extras.resetZoom);
   cleanups.push(registerHostPower(host));
   cleanups.push(registerAutoUpdater(host));
+  host.on("AboutWindow.ancientJournal", () => aboutWindowAncientJournal());
+  if (ctx.onAccountDeactivating) {
+    cleanups.push(ctx.onAccountDeactivating(() => setActiveVoiceCallLive(false)));
+  }
+  cleanups.push(() => setActiveVoiceCallLive(false));
+  const preloadDir = extras?.preloadDir ?? path.join(app.getAppPath?.() ?? process.cwd(), "dist-electron");
+  const artifactApps = registerArtifactAppsNative(host, {
+    preloadPath: path.join(preloadDir, "artifact-app-preload.cjs"),
+    getOrigin: extras?.getOrigin,
+    beforeLoad: extras?.beforeArtifactAppLoad,
+  });
+  cleanups.push(() => artifactApps?.dispose?.());
+  cleanups.push(registerDesignSystemsNative(host));
+  const mcpAppViews = registerMcpAppViews(host, {
+    getWindow: () => host.caller ?? host.window,
+    preloadPath: path.join(preloadDir, "mcp-app-view-preload.cjs"),
+    eipcPrefix: `${host.eipcPrefix}claude.mcpAppView_$_`,
+  });
+  cleanups.push(() => mcpAppViews?.dispose?.());
+  registerOfficeAddinFiles(host, {
+    allowedOrigin: extras?.getOrigin ?? origin,
+  });
+  cleanups.push(registerCedarLedgerNative(host));
   registerBrowserNavigation(host);
   registerOfficialAppMenu(host, () => Menu.getApplicationMenu());
   const focusCodeFiles = registerResources(host);
@@ -232,12 +400,21 @@ export function createNativeHost(origin: string, ctx: AdapterContext, features: 
   cleanups.push(registerCodeLimitAutoResumeNative(host));
   cleanups.push(registerGit(host));
   cleanups.push(registerLaunch(host, focusCodeFiles, preferences.autoOpenFiles, preferences.resetChromeImportPrompt));
+  for (const op of [
+    "QuickEntry.submissionReceived",
+    "QuickEntry.submissionTaken",
+    "MenuEvents.editCommandUnclaimed",
+  ]) {
+    if (!host.has(op)) host.on(op, () => undefined);
+  }
   host.fallback = legacyAnswers(() => host.caller ?? host.window!, host.ctx, features);
   host.start();
   return {
     host,
     quickEntry,
     supportBundle,
+    artifactApps,
+    mcpAppViews,
     unsupported: host.unanswered(),
     dispose: () => {
       for (const cleanup of cleanups) cleanup();

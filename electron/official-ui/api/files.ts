@@ -28,7 +28,7 @@ import {
 import { readState, writeState } from "./state";
 import { ScopedMap, currentAdapterScope, bindAdapterScope, scopedValue } from "./scope";
 import { registerIncognitoRegistryCleanup } from "../../app/incognito-retirement";
-import { readBoundedBytes, RequestBodyError } from "./request-body";
+import { readBoundedBytes, readBoundedJson, RequestBodyError } from "./request-body";
 import { attachmentFileName } from "../../engine/composer-files";
 import { incognitoDraftId, incognitoUploadFolder } from "../../workspace/incognito-upload";
 import {
@@ -732,8 +732,81 @@ export async function filesRoute(
   ctx: AdapterContext,
 ): Promise<boolean> {
   const method = req.method ?? "GET";
+  if (p === "/v1/filestore/fs/removeFile") {
+    if (method !== "POST") return reply(res, { error: "method_not_allowed" }, 405);
+    const owner = ctx.account()?.id;
+    const activation = ctx.sessionIdentity?.();
+    const headerOrg =
+      typeof req.headers["x-organization-uuid"] === "string"
+        ? req.headers["x-organization-uuid"]
+        : undefined;
+    if (!owner || (headerOrg && headerOrg !== organizationUuid(owner))) {
+      return reply(res, { error: "unauthorized" }, 403);
+    }
+    if (ctx.readOnly) {
+      return reply(
+        res,
+        { error: "File changes are unavailable on this host." },
+        501,
+      );
+    }
+    try {
+      const body = await readBoundedJson(req, 16 * 1024);
+      if (
+        ctx.isCurrent?.() === false ||
+        ctx.account()?.id !== owner ||
+        ctx.sessionIdentity?.() !== activation
+      ) {
+        return reply(res, { error: "The account changed during this request." }, 409);
+      }
+      const rawId =
+        typeof body.file_id === "string"
+          ? body.file_id
+          : typeof body.path === "string"
+            ? body.path
+            : "";
+      if (!rawId || rawId.length > 512) {
+        return reply(res, { error: "Choose a valid file identifier." }, 400);
+      }
+      // Match strictly against owned files in the active account's registry.
+      // Never delete arbitrary paths on the host filesystem.
+      const normalized = rawId.replace(/^\/+/, "");
+      const direct = knownFile(normalized) ?? knownFile(normalized.split("/")[0] ?? "");
+      const matchedFile =
+        direct ??
+        [...files.values()].find(
+          (entry) =>
+            entry.id === normalized ||
+            `${entry.id}/${entry.name}` === normalized ||
+            entry.name === normalized,
+        );
+      if (!matchedFile) {
+        return reply(res, { removed: false, error: "File not found." }, 404);
+      }
+      ownedUploadReads.delete(matchedFile);
+      files.delete(matchedFile.id);
+      for (const [alias, local] of cloudAliases) {
+        if (alias === matchedFile.id || local === matchedFile.id) {
+          cloudAliases.delete(alias);
+        }
+      }
+      persist();
+      return reply(res, { removed: true, file_id: matchedFile.id });
+    } catch (error) {
+      return reply(
+        res,
+        {
+          error:
+            error instanceof RequestBodyError
+              ? error.message
+              : "Invalid file removal request.",
+        },
+        error instanceof RequestBodyError ? error.status : 400,
+      );
+    }
+  }
   const matched =
-    /^\/api\/(?:organizations\/)?([^/]+)\/(?:upload|cowork\/attachments|conversations\/[^/]+\/wiggle\/upload-file|convert_document|convert_pdf_token|files\/[^/]+\/(?:preview|thumbnail|contents|content_preview|document_pdf))$/.exec(
+    /^\/api\/(?:organizations\/)?([^/]+)\/(?:upload|cowork\/attachments|conversations\/[^/]+\/wiggle\/upload-file|convert_document|convert_pdf_token|agent_session_files\/[^/]+\/content|files\/[^/]+\/(?:preview|thumbnail|contents|content_preview|document_pdf))$/.exec(
       p,
     );
   if (!matched) return false;
@@ -886,6 +959,44 @@ export async function filesRoute(
           res.off?.("close", cancel);
         }
       }
+    }
+    const agentSessionFile =
+      /^\/api\/organizations\/[^/]+\/agent_session_files\/([^/]+)\/content$/.exec(
+        p,
+      );
+    if (agentSessionFile && (method === "GET" || method === "HEAD")) {
+      const file = knownFile(agentSessionFile[1]);
+      const bytes = file ? await fileBytes(ctx, file, observe) : undefined;
+      check();
+      if (ctx.isCurrent && !ctx.isCurrent()) {
+        return reply(
+          res,
+          {
+            type: "error",
+            error: {
+              type: "authentication_error",
+              message: "The account changed during this request.",
+            },
+          },
+          401,
+        );
+      }
+      if (!file || !bytes) {
+        return reply(
+          res,
+          {
+            type: "error",
+            error: { type: "not_found_error", message: "File not found" },
+          },
+          404,
+        );
+      }
+      res.writeHead(200, {
+        ...attachmentResponseHeaders(file, file.mediaType, true),
+        "Content-Length": bytes.length,
+      });
+      res.end(method === "HEAD" ? undefined : bytes);
+      return true;
     }
     const served =
       /^\/api\/(?:organizations\/)?[^/]+\/files\/([^/]+)\/(preview|thumbnail|contents|content_preview|document_pdf)$/.exec(
@@ -1079,4 +1190,38 @@ export function forgetIncognitoUploadDraft(draftId: string) {
     files.delete(id);
     ownedUploadReads.delete(file);
   }
+}
+
+const MCP_APP_FILE_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Resolves an owned uploaded/session file by opaque ID for MCP App widget
+ * file-upload arguments. Strictly scoped to the active account's file registry.
+ */
+export async function readOwnedFileForMcpApp(
+  ctx: AdapterContext,
+  fileId: string,
+): Promise<
+  | {
+      fileId: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      base64: string;
+    }
+  | undefined
+> {
+  if (!ctx.account()?.id || ctx.isCurrent?.() === false) return undefined;
+  const file = knownFile(fileId);
+  if (!file || file.size > MCP_APP_FILE_MAX_BYTES) return undefined;
+  const bytes = await fileBytes(ctx, file);
+  if (!bytes || bytes.length > MCP_APP_FILE_MAX_BYTES) return undefined;
+  if (ctx.isCurrent?.() === false) return undefined;
+  return {
+    fileId: file.id,
+    fileName: file.name,
+    mimeType: file.mediaType,
+    sizeBytes: bytes.length,
+    base64: bytes.toString("base64"),
+  };
 }

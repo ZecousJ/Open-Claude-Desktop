@@ -10,6 +10,7 @@ import { BrowserWindow, dialog, ipcMain, nativeTheme } from "electron";
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import {
+  checkoutPaymentMethods,
   checkoutWindowChannels,
   checkoutWindowMethods,
   type CheckoutWindowInfo,
@@ -22,7 +23,7 @@ import { dirname, onAppEvent, routedCall } from "../main";
 import type { OfficialActivationLease } from "./activation-lease";
 
 /** The methods this window offers (owner, 2026-10-31: WeChat Pay and Alipay). */
-const offeredMethods = ["wxpay", "alipay"];
+const offeredMethods = [...checkoutPaymentMethods];
 
 interface OwnedCheckout {
   readonly window: BrowserWindow;

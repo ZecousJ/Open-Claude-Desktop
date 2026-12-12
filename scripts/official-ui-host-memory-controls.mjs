@@ -2,277 +2,307 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const shared = "shared-0-BgsOqC85.js";
-const editor = "cffc9ea71-B7zNZ9tc.js";
-const account = "c953053b7-DrQ3In9z.js";
+const shared = "cc35c0cf1-yzV67Qac.js";
+const editor = "cffc9ea71-5VsljDhf.js";
+const account = "c953053b7-Cfa3zN5d.js";
 
 export const hostMemoryControlsRevision =
   "original-memory-controls-reset-fence-v1";
+
 export const hostMemoryControlsOriginalHashes = {
-  [shared]: "51ea5a9194e05ac89c14f18c3943a94769bb3de50ccf63d4737b4dd01bfd99c4",
-  [editor]: "e7fbb89aaee469e9643cb3539126f6a9d83367e15dd3a1c4346ec494a58178f0",
-  [account]: "8082b9a3b939a2e2ed8eff99b1cc62d62212c414b5ed3d255db0f3508a8194e9",
-};
-export const hostMemoryControlsInputHashes = {
-  [shared]: "e26abd6e4cfee614061b69e1e06289efce3da4f42fa1b440eabf6ee7b0f8729d",
-  [editor]: "350e1f96c3ad3561751bd174f96babf250e5b990aca56850dbc019ec40829b68",
-  [account]: "5bbe2de846c9715f770a72d54cd5b04b9b0332547ee7bd5f118b3922d84b1226",
+  [shared]:
+    "68630464d95429e57524d29704fd16118bb5b15a89d54ef60e865a35c0d4fc17",
+  [editor]:
+    "5467a595336551084baa712fd05c65d26e49516c935d04b03a56cc6a511eba0f",
+  [account]:
+    "f25de2c88b2973dc8204001559dcf022fb43b5798e119b59fedbfd2f661e1ee9",
 };
 
-const rule = (file, name, before, after) => ({ file, name, before, after });
+export const hostMemoryControlsInputHashes = {
+  [shared]:
+    "68630464d95429e57524d29704fd16118bb5b15a89d54ef60e865a35c0d4fc17",
+  [editor]:
+    "5467a595336551084baa712fd05c65d26e49516c935d04b03a56cc6a511eba0f",
+  [account]:
+    "f25de2c88b2973dc8204001559dcf022fb43b5798e119b59fedbfd2f661e1ee9",
+};
+
+const rule = (file, role, name, before, after) => ({
+  file,
+  role,
+  name,
+  before,
+  after,
+});
+
 export const hostMemoryControlsRules = [
   rule(
     shared,
+    "shared",
     "keep-editor-reset-lineage",
-    `          let o = r(),
-            s = o ? (o.controls ?? []) : void 0,
-            c;
-          try {`,
-    `          let o = r(),
-            s = o ? (o.controls ?? []) : void 0,
-            c;
-          const lineage = (version) => version?.split(":").slice(0, 3).join(":");
-          if (Object.hasOwn(e, "editedFromVersion") &&
-              lineage(e.editedFromVersion) !== lineage(o?.controls_version))
-            throw Object.assign(new Error("Memory was reset."), { code: "memory_reset_since_read" });
-          try {`,
+    "let o=r(),l=o?o.controls??[]:void 0,u;try{",
+    'let o=r(),l=o?o.controls??[]:void 0,u;const lineage=version=>version?.split(":").slice(0,3).join(":");if(Object.hasOwn(t,"editedFromVersion")&&lineage(t.editedFromVersion)!==lineage(o?.controls_version))throw Object.assign(new Error("Memory was reset."),{code:"memory_reset_since_read"});try{',
   ),
   rule(
     shared,
+    "shared",
     "merge-within-reset-lineage",
-    `          if (!l.controls_version) throw c;
-          let u = l.controls ?? [],`,
-    `          if (!l.controls_version || lineage(l.controls_version) !== lineage(o?.controls_version)) throw c;
-          let u = l.controls ?? [],`,
+    "if(!f.controls_version)throw u;let p=f.controls??[],",
+    "if(!f.controls_version||lineage(f.controls_version)!==lineage(o?.controls_version))throw u;let p=f.controls??[],",
   ),
   rule(
     editor,
+    "editor",
     "preview-editor-version",
-    `function w(e) {
-  let $ = J9(25),`,
-    `function w(e) {
-  let $ = J9(26),`,
+    "function P(e){let $=J9(18),{projectUuid:t,modalView:n,",
+    "function P(e){let $=J9(19),{projectUuid:t,modalView:n,",
   ),
   rule(
     editor,
-    "preview-version-cache-key",
-    "J5($, 16, s, S, g, _, n, o, y, x)",
-    "J5($, 16, s, S, g, _, n, o, y, x, m?.controls_version)",
-  ),
-  rule(
-    editor,
+    "editor",
     "preview-version-cache-slot",
-    `          y,
-          x,
-          n === "synthesis"`,
-    `          y,
-          x,
-          m?.controls_version,
-          n === "synthesis"`,
+    'N5($,9,i,C,g,_,n,r,y,b,0)||($[17]=n==="synthesis"?',
+    'N5($,9,i,C,g,_,n,r,y,b,h?.controls_version,0)||($[18]=n==="synthesis"?',
   ),
   rule(
     editor,
-    "preview-version-cache-result",
-    "      : $[24]\n  );\n}\nfunction T(e)",
-    "      : $[25]\n  );\n}\nfunction T(e)",
-  ),
-  rule(
-    editor,
+    "editor",
     "preview-add-version",
-    "                          memoryControls: _ ?? void 0,",
-    "                          memoryControls: _ ?? void 0,\n                          memoryControlsVersion: m?.controls_version,",
+    "s(I,{memoryControls:_??void 0,updateMemoryControls:y,updateMemoryControlsIsPending:b})",
+    "s(I,{memoryControls:_??void 0,memoryControlsVersion:h?.controls_version,updateMemoryControls:y,updateMemoryControlsIsPending:b})",
   ),
   rule(
     editor,
+    "editor",
     "preview-manage-version",
-    "                  edits: _ ?? void 0,",
-    "                  edits: _ ?? void 0,\n                  memoryControlsVersion: m?.controls_version,",
+    "s(B,{edits:_??void 0,handleBack:()=>r(\"synthesis\"),updateMemoryUserInstructions:y,isUpdating:C})",
+    "s(B,{edits:_??void 0,memoryControlsVersion:h?.controls_version,handleBack:()=>r(\"synthesis\"),updateMemoryUserInstructions:y,isUpdating:C})",
   ),
   rule(
     editor,
+    "editor",
     "add-draft-state",
-    `  let $ = J9(62),
-    { memoryControls: a, updateMemoryControls: s, updateMemoryControlsIsPending: u, inline: p } = e,`,
-    `  let $ = J9(72),
-    { memoryControls: a, memoryControlsVersion, updateMemoryControls: s, updateMemoryControlsIsPending: u, inline: p } = e,`,
+    "function I(e){let $=J9(57),{memoryControls:r,updateMemoryControls:u,updateMemoryControlsIsPending:f,inline:m}=e,",
+    "function I(e){let $=J9(68),{memoryControls:r,memoryControlsVersion,updateMemoryControls:u,updateMemoryControlsIsPending:f,inline:m}=e,",
   ),
   rule(
     editor,
+    "editor",
     "add-draft-text",
-    '    [b, x] = t(""),',
-    '    [draft, x] = t(null),\n    b = draft?.text ?? "",',
+    '{0:S,1:T}=o(""),',
+    '{0:draft,1:T}=o(null),S=draft?.text??"",',
   ),
   rule(
     editor,
+    "editor",
     "add-draft-submit",
-    `    O = J4($, 2, b, h, C, s)
-      ? K4($, 2, b, h, C, s, () => {`,
-    `    O = J4($, 2, draft, h, C, s)
-      ? K4($, 2, draft, h, C, s, () => {`,
+    'I=N4($,2,S,h,A,u,()=>{!S||A()||(u({controls:[...h,S.replace(`\n`," ").trim()],editedFrom:h}),T(""))})',
+    'I=N4($,2,draft,h,A,u,()=>{!S||A()||(u({controls:[...h,S.replace(`\n`," ").trim()],editedFrom:h,editedFromVersion:draft.version}),T(null))})',
   ),
   rule(
     editor,
-    "add-draft-base",
-    `              editedFrom: h,
-            }),
-            x(""));`,
-    `              editedFrom: h,
-              editedFromVersion: draft.version,
-            }),
-            x(null));`,
-  ),
-  rule(
-    editor,
+    "editor",
     "capture-add-version-on-input",
-    `      d,
-      p;
-    $[12] === J8
-      ? ((p = (e) => x(e.target.value)), (d = () => D(!0)), ($[12] = d), ($[13] = p))
-      : ((d = $[12]), (p = $[13]));`,
-    `      d = J0($, 12) ? K0($, 12, () => D(!0)) : $[12],
-      p = J1($, 62, memoryControlsVersion)
-        ? K1($, 62, memoryControlsVersion, (e) => {
-            const text = e.target.value;
-            x((draft) => text ? { text, version: draft ? draft.version : memoryControlsVersion } : null);
-          })
-        : $[63];`,
+    "u,m;$[12]===J8?(m=e=>T(e.target.value),u=()=>F(!0),$[12]=u,$[13]=m):(u=$[12],m=$[13]);",
+    "u=J0($,12)?K0($,12,()=>F(!0)):$[12],m=J1($,57,memoryControlsVersion)?K1($,57,memoryControlsVersion,e=>{const text=e.target.value;T(draft=>text?{text,version:draft?draft.version:memoryControlsVersion}:null)}):$[58];",
   ),
   rule(
     editor,
+    "editor",
     "input-receives-current-baseline-handler",
-    `      C = J5($, 21, b, u, T, m, g, v)
-        ? K5(
-            $,
-            21,
-            b,
-            u,
-            T,
-            m,
-            g,
-            v,`,
-    `      C = J5($, 64, b, u, T, m, g, v, p)
-        ? K5(
-            $,
-            64,
-            b,
-            u,
-            T,
-            m,
-            g,
-            v,
-            p,`,
+    'O=N5($,22,D,S,f,M,h,C,w,0)||($[29]=s("input",{ref:E,dir:D,value:S,onChange:m,onFocus:u,onBlur:h,className:C,maxLength:M,disabled:f,"aria-label":w}))',
+    'O=N5($,59,D,S,f,M,h,C,w,m,0)||($[67]=s("input",{ref:E,dir:D,value:S,onChange:m,onFocus:u,onBlur:h,className:C,maxLength:M,disabled:f,"aria-label":w}))',
   ),
   rule(
     editor,
-    "input-handler-cache-slot",
-    `          )
-        : $[27],
-      w = J2($, 28, y, k)`,
-    `          )
-        : $[71],
-      w = J2($, 28, y, k)`,
-  ),
-  rule(
-    editor,
+    "editor",
     "manage-edits-baseline",
-    "    [g] = t(l),",
-    "    [g] = t({ controls: l, version: e.memoryControlsVersion }),",
+    "{0:x}=o(d),{0:S,1:C}=o(d),",
+    "{0:x}=o({controls:d,version:e.memoryControlsVersion}),{0:S,1:C}=o(d),",
   ),
   rule(
     editor,
+    "editor",
     "manage-edits-submit",
-    "s({ controls: _, editedFrom: g })",
-    "s({ controls: _, editedFrom: g.controls, editedFromVersion: g.version })",
+    "a({controls:S,editedFrom:x})",
+    "a({controls:S,editedFrom:x.controls,editedFromVersion:x.version})",
   ),
   rule(
     account,
+    "account",
     "account-clear-baseline",
-    `      b = J2($, 7, y, u)
-        ? K2($, 7, y, u, () => {
-            y({ controls: [], editedFrom: u ?? [] });`,
-    `      b = J2($, 7, y, s)
-        ? K2($, 7, y, s, () => {
-            y({ controls: [], editedFrom: u ?? [], editedFromVersion: s?.controls_version });`,
+    "A=N2($,8,k,_,()=>{C(!0),k({controls:[],editedFrom:_??[]})})",
+    "A=N2($,8,k,m,()=>{C(!0),k({controls:[],editedFrom:_??[],editedFromVersion:m?.controls_version})})",
   ),
   rule(
     account,
+    "account",
     "account-remove-baseline",
-    `      x = J2($, 10, u, _)
-        ? K2($, 10, u, _, (e) => {
-            let t = u ?? [];
-            _({ controls: t.filter((t, n) => n !== e), editedFrom: t });`,
-    `      x = J2($, 10, s, _)
-        ? K2($, 10, s, _, (e) => {
-            let t = u ?? [];
-            _({ controls: t.filter((t, n) => n !== e), editedFrom: t, editedFromVersion: s?.controls_version });`,
+    "ee=N2($,11,_,T,e=>{let t=_??[];T({controls:t.filter((t,n)=>n!==e),editedFrom:t})})",
+    "ee=N2($,11,m,T,e=>{let t=_??[];T({controls:t.filter((t,n)=>n!==e),editedFrom:t,editedFromVersion:m?.controls_version})})",
   ),
   rule(
     account,
+    "account",
     "account-add-baseline",
-    `      j = J3($, 36, y, A, v)
-        ? K3(
-            $,
-            36,
-            y,
-            A,
-            v,
-            o(at, {
-              inline: !0,
-              memoryControls: A,`,
-    `      j = J3($, 36, y, s, v)
-        ? K3(
-            $,
-            36,
-            y,
-            s,
-            v,
-            o(at, {
-              inline: !0,
-              memoryControls: A,
-              memoryControlsVersion: s?.controls_version,`,
+    "R=G1($,33,s(Yt,{inline:!0,memoryControls:_??void 0,updateMemoryControls:k,updateMemoryControlsIsPending:O}))",
+    "R=G1($,33,s(Yt,{inline:!0,memoryControls:_??void 0,memoryControlsVersion:m?.controls_version,updateMemoryControls:k,updateMemoryControlsIsPending:O}))",
   ),
 ];
 
 const sha = (source) => createHash("sha256").update(source).digest("hex");
 
-export function deriveOfficialUiHostMemoryControlsModule(file, source) {
-  if (!Object.hasOwn(hostMemoryControlsInputHashes, file)) return source;
-  if (sha(source) !== hostMemoryControlsInputHashes[file])
-    throw Error("Pinned memory controls input mismatch: " + file);
-  for (const { name, before, after } of hostMemoryControlsRules.filter(
-    (rule) => rule.file === file,
-  )) {
-    if (source.split(before).length !== 2)
-      throw Error("Pinned memory controls anchor mismatch: " + name);
-    source = source.replace(before, () => after);
-  }
-  return source;
+function isChunkIndex(target) {
+  return (
+    target !== null &&
+    typeof target === "object" &&
+    typeof target.get === "function" &&
+    typeof target.set === "function" &&
+    typeof target.entries === "function"
+  );
 }
 
-export function applyOfficialUiHostMemoryControls(directory) {
-  const modules = Object.entries(hostMemoryControlsInputHashes).map(
-    ([file, inputSha256]) => {
-      const target = path.join(directory, file);
-      const output = deriveOfficialUiHostMemoryControlsModule(
-        file,
-        fs.readFileSync(target, "utf8"),
-      );
-      return {
-        target,
-        output,
-        record: {
-          file,
-          originalSha256: hostMemoryControlsOriginalHashes[file],
-          inputSha256,
-          outputSha256: sha(output),
-          rules: hostMemoryControlsRules
-            .filter((rule) => rule.file === file)
-            .map((rule) => rule.name),
-        },
-      };
-    },
+function loadChunkEntries(dirOrIndex) {
+  if (isChunkIndex(dirOrIndex)) {
+    return [...dirOrIndex.entries()];
+  }
+  const directory = fs.realpathSync(dirOrIndex);
+  if (directory.split(path.sep).includes(".restore")) {
+    throw Error("Recovered sources are immutable");
+  }
+  const files = fs
+    .readdirSync(directory)
+    .filter((file) => file.endsWith(".js"))
+    .sort();
+  return files.map((file) => {
+    const target = path.join(directory, file);
+    if (fs.lstatSync(target).isSymbolicLink()) {
+      throw Error("Symlink output rejected");
+    }
+    return [file, fs.readFileSync(target, "utf8")];
+  });
+}
+
+function resolveUniqueChunk(entries, label, predicate) {
+  const matches = entries.filter(([file, source]) => predicate(source, file));
+  if (matches.length !== 1) {
+    throw Error(
+      `Pinned memory controls chunk resolution mismatch for ${label}: expected 1, got ${matches.length} (${matches.map(([f]) => f).join(", ")})`,
+    );
+  }
+  return matches[0];
+}
+
+function detectRole(file, source) {
+  if (
+    file === shared ||
+    (source.includes("The page moved during the re-read before the save") &&
+      source.includes("if(!f.controls_version)throw u;"))
+  ) {
+    return "shared";
+  }
+  if (
+    file === editor ||
+    (source.includes("EditMemory:()=>I") &&
+      source.includes("MemoryPreviewContent:()=>P"))
+  ) {
+    return "editor";
+  }
+  if (
+    file === account ||
+    source.includes(
+      "A=N2($,8,k,_,()=>{C(!0),k({controls:[],editedFrom:_??[]})})",
+    )
+  ) {
+    return "account";
+  }
+  return null;
+}
+
+function transformRole(role, source) {
+  let output = source;
+  for (const { name, before, after } of hostMemoryControlsRules.filter(
+    (entry) => entry.role === role,
+  )) {
+    const at = output.indexOf(before);
+    if (at < 0 || output.indexOf(before, at + before.length) !== -1) {
+      throw Error("Pinned memory controls anchor mismatch: " + name);
+    }
+    output = output.slice(0, at) + after + output.slice(at + before.length);
+  }
+  return output;
+}
+
+export function deriveOfficialUiHostMemoryControlsModule(file, source) {
+  const role = detectRole(file, source);
+  if (!role) return source;
+  return transformRole(role, source);
+}
+
+export function applyOfficialUiHostMemoryControls(dirOrIndex) {
+  const indexMode = isChunkIndex(dirOrIndex);
+  const directory = indexMode ? null : fs.realpathSync(dirOrIndex);
+  if (!indexMode && directory.split(path.sep).includes(".restore")) {
+    throw Error("Recovered sources are immutable");
+  }
+  const entries = loadChunkEntries(dirOrIndex);
+
+  const [resolvedShared, sharedSource] = resolveUniqueChunk(
+    entries,
+    "memory-controls-mutation",
+    (source) =>
+      source.includes("The page moved during the re-read before the save") &&
+      source.includes("if(!f.controls_version)throw u;"),
   );
-  for (const { target, output } of modules) fs.writeFileSync(target, output);
+  const [resolvedEditor, editorSource] = resolveUniqueChunk(
+    entries,
+    "memory-controls-editor",
+    (source) =>
+      source.includes("EditMemory:()=>I") &&
+      source.includes("MemoryPreviewContent:()=>P"),
+  );
+  const [resolvedAccount, accountSource] = resolveUniqueChunk(
+    entries,
+    "memory-controls-account",
+    (source) =>
+      source.includes(
+        "A=N2($,8,k,_,()=>{C(!0),k({controls:[],editedFrom:_??[]})})",
+      ),
+  );
+
+  const modules = [
+    { role: "shared", file: resolvedShared, input: sharedSource },
+    { role: "editor", file: resolvedEditor, input: editorSource },
+    { role: "account", file: resolvedAccount, input: accountSource },
+  ].map(({ role, file, input }) => {
+    const output = transformRole(role, input);
+    return {
+      file,
+      output,
+      record: {
+        file,
+        originalSha256: hostMemoryControlsOriginalHashes[file] ?? sha(input),
+        inputSha256: sha(input),
+        outputSha256: sha(output),
+        rules: hostMemoryControlsRules
+          .filter((entry) => entry.role === role)
+          .map((entry) => entry.name),
+      },
+    };
+  });
+
+  for (const { file, output } of modules) {
+    if (indexMode) {
+      dirOrIndex.set(file, output);
+    } else {
+      const target = path.join(directory, file);
+      if (fs.lstatSync(target).isSymbolicLink()) {
+        throw Error("Symlink output rejected");
+      }
+      fs.writeFileSync(target, output);
+    }
+  }
+
   return {
     revision: hostMemoryControlsRevision,
     modules: modules.map(({ record }) => record),

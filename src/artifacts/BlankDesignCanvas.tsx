@@ -1,4 +1,9 @@
-import type { BlankArtifact } from "../../shared/blank-artifacts";
+import { useState } from "react";
+import { SlidesEditor } from "./BlankDesignEditors";
+import {
+  blankArtifactEffectiveKind,
+  type BlankArtifact,
+} from "../../shared/blank-artifacts";
 import type { Conversation, Turn } from "../../shared/types";
 import { t } from "../i18n";
 import { ArrowLeft } from "../ui/glyphs";
@@ -29,6 +34,8 @@ export function BlankDesignCanvas({
   isCurrent?: () => boolean;
   onBack?: () => void;
 }) {
+  const kind = blankArtifactEffectiveKind(conversation.blankArtifact);
+  const [insertError, setInsertError] = useState<string>();
   const source = useBlankArtifactDocument({
     accountId,
     owner,
@@ -43,7 +50,7 @@ export function BlankDesignCanvas({
     <main
       className="blank-artifact-panel"
       data-standalone
-      data-blank-kind="design"
+      data-blank-kind={kind}
       aria-label={title}
     >
       <header className="blank-artifact-header">
@@ -57,9 +64,32 @@ export function BlankDesignCanvas({
           </div>
         )}
       </header>
+      {insertError && (
+        <div role="alert" className="blank-editor-error">
+          <span>{insertError}</span>
+          <button onClick={() => setInsertError(undefined)}>
+            {t("Dismiss")}
+          </button>
+        </div>
+      )}
       <BlankArtifactWorkspace
         source={source}
-        renderEditor={(props) => <DesignEditor {...props} />}
+        renderEditor={(props) =>
+          kind === "slides" ? (
+            <SlidesEditor
+              {...props}
+              onError={(error) =>
+                setInsertError(
+                  error instanceof Error
+                    ? error.message
+                    : t("Couldn’t load this."),
+                )
+              }
+            />
+          ) : (
+            <DesignEditor {...props} />
+          )
+        }
       />
     </main>
   );

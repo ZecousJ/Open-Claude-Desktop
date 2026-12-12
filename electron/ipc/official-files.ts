@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { canReadLocalCoworkFiles } from "../../shared/official-workspace-download";
 import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -263,19 +264,7 @@ export function registerOfficialFileHandlers(
     const cowork =
       input.operation === "readCowork" || input.operation === "resolveCowork";
     if (cowork) {
-      if (
-        !owner ||
-        ctx.accountRetiring ||
-        c?.mode !== "cowork" ||
-        c.cloudHosted ||
-        c.cloudEnvironmentId ||
-        (c.environment?.kind ?? "local") !== "local" ||
-        c.linkedToComputer ||
-        c.chatDeviceBinding ||
-        (c.sessionAuthors &&
-          (c.sessionAuthors.ownerAccountUuid !== owner ||
-            c.sessionAuthors.viewerAccountUuid !== owner))
-      )
+      if (!canReadLocalCoworkFiles(c, owner))
         throw Error(
           "LocalFileAccessError: [INVALID_SESSION] Cowork session is unavailable.",
         );

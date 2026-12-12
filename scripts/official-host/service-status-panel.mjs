@@ -1,32 +1,31 @@
 import {
-  Do as useState,
-  Eo as useRef,
-  Ja as jsxs,
-  qa as jsx,
-  vo as useEffect,
-} from "./vendor-frame-iz8L1jC9.js";
-import { p as useIntl } from "./vendor-intl-D9Num-b5.js";
+  Button,
+  Card,
+  Disclosure,
+  Icon,
+  SegmentedControl,
+  Skeleton,
+  StatusBanner,
+  jsx,
+  jsxs,
+  useEffect,
+  useIntl,
+  useRef,
+  useState,
+} from "./claudex-official-exports.js";
 import {
-  BI as SegmentedControl,
-  BO as Icon,
-  Gd as Card,
-  kT as Disclosure,
-  tw as Button,
-  uR as Skeleton,
-} from "./shared-frame-DH1u5uQk.js";
-import { t as ScheduledPage } from "./cd75b47e6-CviZ0ZTQ.js";
-import { t as PageHeader } from "./cf35aed38-DldzGkLV.js";
-import { l as StatusBanner } from "./ca4806d98-B_6RXrL8.js";
-import { m as HealthMetric } from "./ca00fcdfd-B-Qw7-FD.js";
-import {
-  c as Table,
-  f as TableHeader,
-  h as TableRow,
-  l as TableBody,
-  p as TableHeading,
-  u as TableCell,
-} from "./c51c45b79-D677gebW.js";
-import { CellChartContainer, Heatmap } from "./c469ccfa5-CvN4WhxT.js";
+  CellChartContainer,
+  HealthMetric,
+  Heatmap,
+  PageHeader,
+  ScheduledPage,
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeading,
+  TableRow,
+} from "./claudex-official-status-exports.js";
 
 const windowHours = 24;
 const stepMinutes = 10;
@@ -58,7 +57,7 @@ const chartPalette = chartLevels.map((level) => ({
     "forced-colors:fill-[color:Canvas] forced-colors:stroke-[color:CanvasText]",
 }));
 const providers = {
-  anthropic: "Anthropic",
+  anthropic: "Messages API",
   antigravity: "Antigravity",
   gemini: "Google",
   grok: "Grok",

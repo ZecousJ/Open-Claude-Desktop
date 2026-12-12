@@ -115,7 +115,7 @@ export function matchesOfficialRestTextUpload(request:OfficialUiReadRequest,args
     const attachments=nativeCompletionInlineSchema.safeParse(parsed.attachments);
     if(!attachments.success)return false;
     return attachments.data.some(item=>{
-      if(item.kind === "excerpt" ? !validRestExcerpt(item) : item.quote_message_uuid !== undefined || item.file_name === excerptName)return false;
+      if(item.kind === "excerpt" ? !validRestExcerpt(item) : item.quote_message_uuid !== undefined || item.file_name === excerptName || (!item.file_name && item.kind !== "pasted_text"))return false;
       const derived=prepareDerivedTextAttachment({fileName:item.file_name,fileType:item.file_type,extractedContent:item.extracted_content});
       return derived.name===args[0] && Buffer.from(derived.data).equals(Buffer.from(args[1] as Uint8Array));
     });

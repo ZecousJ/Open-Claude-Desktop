@@ -196,3 +196,206 @@ test("Cowork follow-up dispatches once and rejects unrelated or unsupported requ
   assert.equal(calls, 4);
   assert.equal(ctx.selectedAttachments.size, 2);
 });
+
+test("cloud Cowork stop, rename_session, set_permission_mode, and metadata/archive/unarchive work without code mode", async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "cowork-controls-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const owner = "owner";
+  const identity = {};
+  const session: any = {
+    id: "cowork-cloud-1",
+    createdAt: 10,
+    updatedAt: 10,
+    mode: "cowork",
+    title: "Initial",
+    pinned: false,
+    archived: false,
+    threadId: "thr-cloud-1",
+    environment: { kind: "space" },
+    turns: [
+      { id: "turn-1", prompt: "Hi", createdAt: 11, status: "inProgress", attachments: [], items: [] },
+    ],
+    providerId: "fixture",
+    model: "fixture",
+  };
+  const interrupts: unknown[] = [];
+  const pushed: unknown[] = [];
+  const store: any = {
+    root,
+    conversations: [session],
+    settings: {
+      codeEffort: "high",
+      providers: [{ id: "fixture", model: "fixture", models: ["fixture"] }],
+    },
+    hasConfirmedCodeStops: () => true,
+    async commitOfficialCodeMutation(row: any, patch: any, current: () => boolean) {
+      assert.equal(row, session);
+      assert.equal(current(), true);
+      Object.assign(row, patch);
+      if ("keepAwake" in patch) delete row.keepAwake;
+      return true;
+    },
+    async commitCoworkModelPreference(row: any, patch: any, current: () => boolean) {
+      assert.equal(row, session);
+      assert.equal(current(), true);
+      Object.assign(row, patch);
+      return true;
+    },
+  };
+  const ctx: any = {
+    userId: 1,
+    activeAccount: { id: owner },
+    store,
+    policy: () => openPolicy,
+    selectedAttachments: new Map<string, Attachment>(),
+    officialSessionIdentity: () => identity,
+    setAccessToken() {},
+    reclaimCaches() {},
+    push(event: unknown) {
+      pushed.push(event);
+    },
+  };
+  const key = cloudCodeSessionKey(session, owner);
+  const dispatcher: any = {
+    options: { officialUiRoot: root, officialUiActions: true },
+    guard: { modes: ["chat", "cowork"] },
+    context: () => ctx,
+    contextFor: async () => ctx,
+    now: () => 1,
+    async run(frame: any) {
+      if (frame.method === "interrupt") {
+        interrupts.push(frame.args);
+        session.turns[0].status = "interrupted";
+        return { status: "accepted" };
+      }
+      throw Error(`Unexpected method ${frame.method}`);
+    },
+  };
+  const rpc = (method: string, request: object) =>
+    officialUiRead(dispatcher, {
+      method,
+      args: encodeWireValue([request]),
+      user: { id: ctx.userId },
+    } as never) as Promise<any>;
+  const capabilities = await rpc("officialUiRead", { method: "GET", path: officialUiCapabilitiesPath });
+  const { activationLease } = JSON.parse(Buffer.from(capabilities.body).toString());
+  const org = (await import("../../electron/official-ui/api/context")).organizationUuid(owner);
+
+  // 1. Cloud Cowork Stop (no binding) with 18.35363.2 spare_background_tasks: true
+  const stopRes = await rpc("officialUiAction", {
+    method: "POST",
+    path: `/v1/code/sessions/session_${key}/events`,
+    codeOrganizationId: org,
+    contentType: "application/json",
+    capabilityLease: activationLease,
+    body: Buffer.from(JSON.stringify({
+      events: [{
+        payload: {
+          type: "control_request",
+          request_id: "interrupt-1234-abc",
+          request: { subtype: "interrupt", spare_background_tasks: true },
+        },
+      }],
+    })),
+  });
+  assert.equal(stopRes.status, 200, Buffer.from(stopRes.body).toString());
+  assert.deepEqual(interrupts, [[
+    "cowork-cloud-1",
+    { turnId: "turn-1", turnCreatedAt: 11, conversationCreatedAt: 10, threadId: "thr-cloud-1" },
+  ]]);
+
+  // 2. set_permission_mode control request (allowed auto -> 200, disallowed bypass -> 403)
+  const permRes = await rpc("officialUiAction", {
+    method: "POST",
+    path: `/v1/code/sessions/session_${key}/events`,
+    codeOrganizationId: org,
+    contentType: "application/json",
+    capabilityLease: activationLease,
+    body: Buffer.from(JSON.stringify({
+      events: [{
+        payload: {
+          type: "control_request",
+          request_id: "perm-1",
+          request: { subtype: "set_permission_mode", mode: "auto" },
+        },
+      }],
+    })),
+  });
+  assert.equal(permRes.status, 200, Buffer.from(permRes.body).toString());
+  assert.equal(session.coworkPermissionMode, "auto");
+
+  const bypassRes = await rpc("officialUiAction", {
+    method: "POST",
+    path: `/v1/code/sessions/session_${key}/events`,
+    codeOrganizationId: org,
+    contentType: "application/json",
+    capabilityLease: activationLease,
+    body: Buffer.from(JSON.stringify({
+      events: [{
+        payload: {
+          type: "control_request",
+          request_id: "perm-2",
+          request: { subtype: "set_permission_mode", mode: "bypassPermissions" },
+        },
+      }],
+    })),
+  });
+  assert.equal(bypassRes.status, 403);
+
+  // 3. Cowork Rename & Pin via PUT /v1/code/sessions/:id (without "code" mode enabled)
+  const renameRes = await rpc("officialUiAction", {
+    method: "PUT",
+    path: `/v1/code/sessions/session_${key}`,
+    codeOrganizationId: org,
+    contentType: "application/json",
+    capabilityLease: activationLease,
+    body: Buffer.from(JSON.stringify({ title: "Renamed Cowork", add_tags: ["ui:pinned"] })),
+  });
+  assert.equal(renameRes.status, 200, Buffer.from(renameRes.body).toString());
+  assert.equal(session.title, "Renamed Cowork");
+  assert.equal(session.titleSetByUser, true);
+  assert.equal(session.pinned, true);
+
+  // 4. Cowork rename_session control request
+  const renameCtrlRes = await rpc("officialUiAction", {
+    method: "POST",
+    path: `/v1/code/sessions/session_${key}/events`,
+    codeOrganizationId: org,
+    contentType: "application/json",
+    capabilityLease: activationLease,
+    body: Buffer.from(JSON.stringify({
+      events: [{
+        payload: {
+          type: "control_request",
+          request_id: "rename-1",
+          request: { subtype: "rename_session", title: "Renamed via Control" },
+        },
+      }],
+    })),
+  });
+  assert.equal(renameCtrlRes.status, 200, Buffer.from(renameCtrlRes.body).toString());
+  assert.equal(session.title, "Renamed via Control");
+
+  // 5. Cowork Archive & Unarchive
+  const archiveRes = await rpc("officialUiAction", {
+    method: "POST",
+    path: `/v1/code/sessions/session_${key}/archive`,
+    codeOrganizationId: org,
+    contentType: "application/json",
+    capabilityLease: activationLease,
+    body: Buffer.from("{}"),
+  });
+  assert.equal(archiveRes.status, 200, Buffer.from(archiveRes.body).toString());
+  assert.equal(session.archived, true);
+
+  const unarchiveRes = await rpc("officialUiAction", {
+    method: "POST",
+    path: `/v1/code/sessions/session_${key}/unarchive`,
+    codeOrganizationId: org,
+    contentType: "application/json",
+    capabilityLease: activationLease,
+    body: Buffer.from("{}"),
+  });
+  assert.equal(unarchiveRes.status, 200, Buffer.from(unarchiveRes.body).toString());
+  assert.equal(session.archived, false);
+});

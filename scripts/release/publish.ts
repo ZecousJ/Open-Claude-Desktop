@@ -1,6 +1,6 @@
 /**
  * Publishes built Claudex (and ZecousAI bridge) files to Cloudflare R2 and
- * prints what to paste into the admin pages (docs/ota.md).
+ * prints the Claudex beta offer and bridge release details (docs/ota.md).
  *
  *   npx tsx scripts/release/publish.ts --claudex release [--bridge tools/zecous-bridge/out]
  *       [--notes notes.md] [--minimum 0.0.1] [--public-base https://all.zecous.cn]
@@ -8,8 +8,7 @@
  *       [--json out.json] [--upload]
  *
  * Dry run by default: computes SHA-256, prints object keys, public URLs, the
- * Claudex release JSON (PUT /api/v1/admin/claudex/release, or the admin
- * release page) and ZecousAI's desktop_update_releases rows (API bodies and
+ * Claudex beta channel fields and ZecousAI's desktop_update_releases rows (API bodies and
  * SQL). `--upload` also uploads, with credentials only from the environment:
  * R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET.
  */
@@ -19,7 +18,7 @@ import path from "node:path";
 import {
   bridgeArtifacts,
   claudexArtifacts,
-  claudexReleasePayload,
+  claudexBetaOffer,
   defaultPublicBase,
   encodeKeyPath,
   publicUrl,
@@ -112,6 +111,14 @@ if (claudexDir) {
   claudexVersion = found.version;
   artifacts.push(...found.artifacts);
 }
+if (upload) {
+  const { releaseGateRefusal } = await import("./assert-release-gate.mjs");
+  const refusal = releaseGateRefusal(path.join(import.meta.dirname, "..", ".."), claudexVersion);
+  if (refusal) {
+    console.error(refusal);
+    process.exit(1);
+  }
+}
 const bridgeVersion = JSON.parse(
   fs.readFileSync(
     path.join(
@@ -157,7 +164,7 @@ if (claudexVersion) {
         sha256: digests.get(artifact)!,
       };
   const notes = option("notes");
-  output.claudexRelease = claudexReleasePayload({
+  output.claudexBeta = claudexBetaOffer({
     version: claudexVersion,
     downloads,
     minimumVersion: option("minimum"),

@@ -1,11 +1,24 @@
 import { validClaudexVersion, validDeviceId } from "./claudex-contract";
 
+export const releaseChannels = ["stable", "latest"] as const;
+export type ReleaseChannel = (typeof releaseChannels)[number];
+export const defaultReleaseChannel: ReleaseChannel = "stable";
+
+export function parseReleaseChannel(value: unknown): ReleaseChannel | undefined {
+  return value === "stable" || value === "latest" ? value : undefined;
+}
+
+export function normalizeReleaseChannel(value: unknown): ReleaseChannel {
+  return parseReleaseChannel(value) ?? defaultReleaseChannel;
+}
+
 export interface UpdatePolicy {
   disableAutoUpdates?: boolean;
   enforcementHours?: number;
   uncleanExitInstallWindowMinutes: number;
   maxVersion?: string;
   channelUuid?: string;
+  releaseChannel?: ReleaseChannel;
   updatesHost?: string;
   squirrelFeedUrl?: string;
 }
@@ -16,6 +29,7 @@ export interface UpdateDevice {
   osVersion: string;
   maxVersion?: string;
   channelUuid?: string;
+  channel?: ReleaseChannel;
 }
 
 // (live claude.ai bundle, 2026-10-14, index.chunk-BWk6pVUt.js, y2t).
@@ -27,6 +41,8 @@ export function updateDeviceQuery(device: UpdateDevice) {
   });
   if (device.maxVersion) query.set("maxVersion", device.maxVersion);
   if (device.channelUuid) query.set("channelUuid", device.channelUuid);
+  const channel = parseReleaseChannel(device.channel);
+  if (channel) query.set("channel", channel);
   return query;
 }
 
@@ -63,6 +79,10 @@ export function parseUpdatePolicy(value: unknown): UpdatePolicy {
   ] as const)
     if (typeof source[key] === "string" && source[key])
       policy[key] = source[key];
+  const channel = parseReleaseChannel(
+    source.releaseChannel ?? source.ancientJournal,
+  );
+  if (channel) policy.releaseChannel = channel;
   if (!validClaudexVersion(policy.maxVersion)) delete policy.maxVersion;
   if (!validDeviceId(policy.channelUuid)) delete policy.channelUuid;
   for (const key of ["updatesHost", "squirrelFeedUrl"] as const) {

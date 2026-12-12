@@ -47,7 +47,7 @@ export function BootErrorPage({
   /** Signs this browser out; offered while the service is down. */
   onLogOut?: () => void;
 }) {
-  useT();
+  const t = useT();
   const [online, setOnline] = useState(browserOnline);
   useEffect(() => {
     const update = () => setOnline(browserOnline());
@@ -79,15 +79,15 @@ export function BootErrorPage({
       </div>
       <h2>
         {unavailable
-          ? "Claudex is temporarily unavailable"
+          ? t("Claudex is temporarily unavailable")
           : kind === "offline"
-            ? "You’re offline"
-            : "Can’t reach Claudex"}
+            ? t("You’re offline")
+            : t("Can’t reach Claudex")}
       </h2>
       <h3>
         {unavailable
-          ? "We’re working on it — try again in a moment."
-          : "Check your connection."}
+          ? t("We’re working on it — try again in a moment.")
+          : t("Check your connection.")}
       </h3>
       <div className="boot-error-actions">
         <button
@@ -98,11 +98,11 @@ export function BootErrorPage({
         >
           {waiting
             ? formatText("Try again in {seconds}s", { seconds: wait })
-            : "Try again"}
+            : t("Try again")}
         </button>
         {unavailable && onLogOut && (
           <button type="button" className="secondary" onClick={onLogOut}>
-            Log out
+            {t("Log out")}
           </button>
         )}
       </div>

@@ -38,6 +38,7 @@ export class CodeSendStart {
   private current = () => true;
   private cancel: () => void | Promise<void> = () => {};
   private pendingStop?: Promise<InterruptTargetResult>;
+  bound = false;
   dispatchUncertain = false;
 
   get beforeDispatch() {
@@ -57,6 +58,7 @@ export class CodeSendStart {
   }
 
   bind(current: () => boolean, cancel: () => void | Promise<void>) {
+    this.bound = true;
     this.current = current;
     this.cancel = cancel;
   }

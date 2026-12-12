@@ -194,70 +194,67 @@ function fixture(t: any, remoteCowork = false) {
     reopen: () => new Store(root),
   };
 }
-const archive =
-  ".restore/archive-extracted/claude-frontend-4.4212.0/dist/assets/v1/";
-function successConsumer(events: string[]) {
-  const f = archive + "shared-m-1-Nm0kn4Ee.js",
-    s = fs.readFileSync(f, "utf8"),
-    ast = ts.createSourceFile(
-      f,
-      s,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.JS,
-    );
-  let node: any;
-  function visit(n: any) {
-    if (
-      ts.isPropertyAssignment(n) &&
-      n.name.getText(ast) === "onSuccess" &&
-      n.initializer.getText(ast).includes('action: "move_many"')
-    )
-      node = n.initializer;
-    ts.forEachChild(n, visit);
-  }
-  visit(ast);
-  assert.ok(node);
-  return vm.runInNewContext("(" + node.getText(ast) + ")", {
-    i() {
-      events.push("invalidate");
-    },
-    r: {
-      setQueriesData() {},
-      getQueriesData() {
-        return [];
-      },
-      invalidateQueries: async () => {},
-    },
-    a: {},
-    s: () => ({}),
-    pS() {},
-    RV() {},
-    LH: () => false,
-    Sq: async () => {},
-    At() {},
-    uu: "projects",
-    n: "org",
-    e: (v: any) =>
-      events.push("complete:" + v.moved.length + "/" + v.failed.length),
-  });
+function functions(file: string, names: string[]) {
+  const text = fs.readFileSync(path.join("build/official-ui/ui/assets/v1", file), "utf8");
+  const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return names.map(name => {
+    const node = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name);
+    assert.ok(node, `${name} in ${file}`);
+    return node.getText(ast);
+  }).join("\n");
 }
+
+const moveQuery = functions("shared-8-D3Hz4OMv.js", ["qf", "Yf", "Jf", "Bf", "Vf"]);
+const remove = vm.runInNewContext(
+  "(" + functions("shared-18-Bt3NXvw5.js", ["bJ"]) + ")",
+  { AK: () => undefined },
+);
+
+function moveConsumer(ids: string[]) {
+  const events: string[] = [];
+  let list = { data: ids.map(uuid => ({ uuid, project_uuid: "source" })) };
+  const query = {
+    cancelQueries: async () => {},
+    getQueryCache: () => ({ findAll: () => [] }),
+    getQueriesData: ({ queryKey }: any) =>
+      queryKey[0] === "chat_conversation_list" ? [[queryKey, list]] : [],
+    setQueriesData: (_: unknown, update: (data: typeof list) => typeof list) => { list = update(list); },
+    invalidateQueries: async () => {},
+  };
+  const useMove = vm.runInNewContext(moveQuery + "; qf", {
+    J9: () => [], N1: (...args: any[]) => args.at(-1), N5: (...args: any[]) => args.at(-1),
+    J5: () => true, K5() {}, zn: () => organizationUuid("a"), T: (...args: unknown[]) => args,
+    M: () => "a", N: () => false, L: () => query, Ze: { param: "via", value: "bg" },
+    Mc: { batch: (fn: () => void) => fn() }, mi: () => ({ track: () => events.push("invalidate") }),
+    Zf: async () => {}, Qf() {},
+    Ve: (url: string, method: string, options: unknown) => {
+      assert.equal(method, "POST");
+      assert.equal(url, `/api/organizations/${organizationUuid("a")}/chat_conversations/move_many`);
+      return options;
+    },
+  });
+  const mutation = useMove((result: any) => events.push(`complete:${result.moved.length}/${result.failed.length}`));
+  const input = { conversation_uuids: ids, project_uuid: "project" };
+  return {
+    events,
+    memberships: () => list.data.map(row => row.project_uuid),
+    start: () => mutation.onMutate(input),
+    finish: (result: unknown, pending: unknown) => mutation.onSuccess(result, input, pending, {}),
+    fail: (pending: unknown) => mutation.onError(new Error("Unable to save"), input, pending, {}),
+  };
+}
+
 test("strict scoped route moves Chat and Cowork, original success consumer accepts exact arrays, lists and reopen agree", async (t) => {
   const f = fixture(t);
-  const r = await f.run(
-    { conversation_uuids: ["a", "cowork"], project_uuid: "project" },
-    { scoped: true },
-  );
+  const ids = ["a", "cowork"];
+  const consumer = moveConsumer(ids);
+  const pending = await consumer.start();
+  const r = await f.run({ conversation_uuids: ids, project_uuid: "project" }, { scoped: true });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { moved: ["a", "cowork"], failed: [] });
-  const events: string[] = [];
-  await successConsumer(events)(
-    r.data,
-    { project_uuid: "project" },
-    { treesToRefetch: [] },
-    {},
-  );
-  assert.deepEqual(events, ["invalidate", "complete:2/0"]);
+  assert.deepEqual(r.data, { moved: ids, failed: [] });
+  await consumer.finish(r.data, pending);
+  assert.deepEqual(consumer.events, ["invalidate", "complete:2/0"]);
+  assert.deepEqual(consumer.memberships(), ["project", "project"]);
   assert.deepEqual((await f.list()).map((c: any) => c.uuid).sort(), [
     "a",
     "cowork",
@@ -270,20 +267,24 @@ test("strict scoped route moves Chat and Cowork, original success consumer accep
 });
 test("mixed missing/Code rows preserve per-item success and original partial consumer without retry", async (t) => {
   const f = fixture(t);
-  const r = await f.run({
-    conversation_uuids: ["a", "missing", "code", "b"],
-    project_uuid: "project",
-  });
+  const ids = ["a", "missing", "code", "b"];
+  const consumer = moveConsumer(ids);
+  const pending = await consumer.start();
+  assert.deepEqual(consumer.memberships(), ids.map(() => "project"));
+  const r = await f.run({ conversation_uuids: ids, project_uuid: "project" });
   assert.deepEqual(r.data, { moved: ["a", "b"], failed: ["missing", "code"] });
   assert.deepEqual(f.calls, ["a", "b"]);
-  const events: string[] = [];
-  await successConsumer(events)(
-    r.data,
-    { project_uuid: "project" },
-    { treesToRefetch: [], listProjects: new Map(), treeProjects: new Map() },
-    {},
-  );
-  assert.ok(events.includes("complete:2/2"));
+  await consumer.finish(r.data, pending);
+  assert.deepEqual(consumer.events, ["invalidate", "complete:2/2"]);
+  assert.deepEqual(consumer.memberships(), ["project", "source", "source", "project"]);
+});
+test("a rejected project request rolls back its optimistic list selection", async () => {
+  const consumer = moveConsumer(["a", "b"]);
+  const pending = await consumer.start();
+  assert.deepEqual(consumer.memberships(), ["project", "project"]);
+  await consumer.fail(pending);
+  assert.deepEqual(consumer.memberships(), ["source", "source"]);
+  assert.deepEqual(consumer.events, []);
 });
 test("original remove null clears project and list; no new model/context mutation", async (t) => {
   const f = fixture(t);
@@ -350,40 +351,18 @@ test("throw after mutation and mismatched acknowledgment are failed, never repea
 test("original remove consumer consumes null response and clears its pending selection", async (t) => {
   const f = fixture(t);
   await f.run();
-  const file = archive + "shared-m-2-DfdOu-fU.js",
-    source = fs.readFileSync(file, "utf8"),
-    ast = ts.createSourceFile(
-      file,
-      source,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.JS,
-    );
-  const node = ast.statements.find(
-    (n: any) => ts.isFunctionDeclaration(n) && n.name?.text === "Gn",
-  );
-  assert.ok(node);
-  const gn = vm.runInNewContext("(" + node.getText(ast) + ")");
-  let pending = new Set<string>(),
-    success = 0;
-  const result = await gn(
-    ["a"],
-    { showSuccess: true, showError: true },
-    {
-      moveManyConversations: async (body: any) => {
-        assert.equal(body.project_uuid, null);
-        return (await f.run(body)).data;
-      },
-      addSuccess: () => success++,
-      addError: () => assert.fail("unexpected remove error"),
-      intl: { formatMessage: (m: any) => m.defaultMessage },
-      setRemovingConversations: (fn: any) => (pending = fn(pending)),
-    },
-  );
-  assert.deepEqual(Array.from(result.moved), ["a"]);
-  assert.deepEqual(Array.from(result.failed), []);
+  let pending = new Set<string>(), success = 0;
+  const result = await remove(["a"], true, true, undefined, async (body: any) => {
+    assert.equal(body.project_uuid, null);
+    assert.ok(pending.has("a"));
+    return (await f.run(body)).data;
+  }, () => success++, () => assert.fail("unexpected remove error"),
+  { formatMessage: (m: any) => m.defaultMessage },
+  (fn: (ids: Set<string>) => Set<string>) => { pending = fn(pending); });
+  assert.deepEqual(result, { moved: ["a"], failed: [] });
   assert.equal(success, 1);
   assert.equal(pending.size, 0);
+  assert.equal(f.reopen().conversation("a").projectId, undefined);
 });
 test("page alias preserves original UUID, alias collisions and mid-load retarget do not double dispatch", async (t) => {
   const f = fixture(t);
@@ -573,37 +552,19 @@ test("destination replaced while loading must not dispatch old selection", async
   assert.equal(f.calls.length, 0, JSON.stringify({ r, calls: f.calls }));
 });
 
-test("REPRO: original remove consumer resolves all-failed response silently", async () => {
-  const file = archive + "shared-m-2-DfdOu-fU.js";
-  const ast = ts.createSourceFile(
-    file,
-    fs.readFileSync(file, "utf8"),
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JS,
-  );
-  const node = ast.statements.find(
-    (n: any) => ts.isFunctionDeclaration(n) && n.name?.text === "Gn",
-  )!;
-  const gn = vm.runInNewContext("(" + node.getText(ast) + ")");
-  let pending = new Set(),
-    success = 0,
-    errors = 0;
-  const result = await gn(
-    ["a"],
-    { showSuccess: true, showError: true },
-    {
-      moveManyConversations: async () => ({ moved: [], failed: ["a"] }),
-      addSuccess: () => success++,
-      addError: () => errors++,
-      intl: { formatMessage: (m: any) => m.defaultMessage },
-      setRemovingConversations: (fn: any) => (pending = fn(pending)),
-    },
-  );
-  assert.equal(result.failed.length, 1);
+test("a refused remove reports one error and releases the pending selection", async t => {
+  const f = fixture(t);
+  const errors: string[] = [];
+  let pending = new Set<string>();
+  const result = await remove(["code"], true, true, undefined,
+    async (input: unknown) => (await f.run(input)).data,
+    () => assert.fail("a failed move cannot succeed"), (message: string) => errors.push(message),
+    { formatMessage: (m: any) => m.defaultMessage },
+    (fn: (ids: Set<string>) => Set<string>) => { pending = fn(pending); });
+  assert.deepEqual(result, { moved: [], failed: ["code"] });
   assert.equal(pending.size, 0);
-  assert.equal(success, 0);
-  assert.equal(errors, 0);
+  assert.deepEqual(errors, ["Couldn’t remove from project. Try again."]);
+  assert.deepEqual(f.calls, []);
 });
 
 test("destination retirement after acknowledgement preserves earlier write but stops remaining batch without replay", async (t) => {

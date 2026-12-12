@@ -653,6 +653,11 @@ export function createOfficialRemoteCodeHost(host: RemoteCodeHost) {
               ? "This message did not finish starting. Send a new message to retry."
               : "This message may have been sent. Check the session before retrying.");
         }
+        if (conversation.codeNewTask)
+          return error(
+            409,
+            "A message is already waiting to be sent in this session on that computer.",
+          );
         const { active: running, max } = capacity();
         if (
           running + sending.size >= max &&
@@ -699,12 +704,14 @@ export function createOfficialRemoteCodeHost(host: RemoteCodeHost) {
           if (firstWorktree) firstWorktreeSending.delete(conversation.id);
           if (!activeInputs.size) sending.delete(conversation.id);
         }
-        if (conversation.remoteCodeWorktree) {
-          const sent = officialCodeEvent(conversation.turns, entry.uuid);
-          if (!sent) return error(409, "This message did not finish starting.");
-          if (sent.kind === "turn" && sent.turn.id.startsWith("pending-"))
-            return error(409, sent.turn.error || "This message has not finished starting.");
-        }
+        const sent = officialCodeEvent(conversation.turns, entry.uuid);
+        if (!sent) return error(409, "This message did not finish starting.");
+        if (
+          conversation.remoteCodeWorktree &&
+          sent.kind === "turn" &&
+          sent.turn.id.startsWith("pending-")
+        )
+          return error(409, sent.turn.error || "This message has not finished starting.");
         continue;
       }
       const request = entry.request;

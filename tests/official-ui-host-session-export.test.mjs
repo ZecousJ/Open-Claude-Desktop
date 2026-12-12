@@ -4,46 +4,57 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import {
-  desktopSessionExportAsset,
+  applyOfficialUiHostSessionExport,
   deriveOfficialUiHostSessionExportModule,
   deriveOfficialUiSessionTransferPreload,
   hostSessionExportTarget,
 } from "../scripts/official-ui-host-session-export.mjs";
 
-const source = process.env.CLAUDEX_OFFICIAL_UI_SOURCE ?? ".restore/archive-extracted/claude-frontend-4.4212.0";
+const official18Root =
+  process.env.CLAUDEX_OFFICIAL_18_ROOT ??
+  "work/official-18.35363.2";
 
-test("the original desktop export dialog mounts on the original settings action", () => {
-  const desktop = fs.readFileSync(path.join(source, desktopSessionExportAsset), "utf8");
-  const cloud = fs.readFileSync(path.join(source, "src/cloud/assets/v1", hostSessionExportTarget), "utf8");
-  const derived = deriveOfficialUiHostSessionExportModule(hostSessionExportTarget, cloud, desktop);
-  assert.ok(!cloud.includes("T?.previewSessionExport?.(N)"));
-  assert.ok(derived.includes("T?.previewSessionExport?.(N)"));
-  assert.ok(derived.includes("u && s(__claudexSessionExport"));
-  assert.ok(derived.includes('"data-testid": "session-export-run"'));
-  assert.ok(derived.includes('"data-testid": "import-zip-choose-file"'));
+test("18.35363.2/ion-dist natively includes desktop session export and ZIP picker", () => {
+  const v1 = path.join(official18Root, "ion-dist/assets/v1");
+  const chunk = fs.readFileSync(path.join(v1, hostSessionExportTarget), "utf8");
+  assert.ok(chunk.includes("runSessionExport"));
+  assert.ok(chunk.includes("import-zip-choose-file"));
+  assert.equal(deriveOfficialUiHostSessionExportModule(hostSessionExportTarget, chunk), chunk);
+  const res = applyOfficialUiHostSessionExport(v1);
+  assert.equal(res.nativeIn18, true);
+  assert.equal(res.file, hostSessionExportTarget);
 });
 
-test("the localhost transfer bridge preserves the original app bridge and does not expose remote auth", () => {
-  const preload = fs.readFileSync(path.join(source, "electron/official-preload.cjs"), "utf8");
+test("the localhost transfer bridge on 18.35363.2 mainView.js preserves app bridge and never exposes remote auth", () => {
+  const preload = fs.readFileSync(path.join(official18Root, "app/.vite/build/mainView.js"), "utf8");
   const derived = deriveOfficialUiSessionTransferPreload(preload);
-  const body = derived.match(/\(Se = (\(e\) => \{[\s\S]*?\n      \})\),/)[1];
+  const match = derived.match(/Ge=(e=>\{[\s\S]*?\}),Ke=/);
+  assert.ok(match, "Expected transformed Ge=e=>{...} bridge in derived preload");
+  const body = match[1];
   const methods = {
     previewSessionExport() {},
+    previewExportKinds() {},
     confirmImportedSessionResume() {},
     startAuth() {},
+    fetchRemoteExport() {},
   };
   const expose = (hostname, top, originalApp) => {
     const target = {};
     vm.runInNewContext(`(${body})(target)`, {
-      target, xe: methods, window: { location: { hostname } },
-      u: () => top, d: () => originalApp,
+      target,
+      We: methods,
+      window: { location: { hostname } },
+      h: () => top,
+      xe: () => originalApp,
     });
     return target["claude.settings"]?.ClaudeAiImport;
   };
   const local = expose("localhost", true, false);
   assert.equal(local.previewSessionExport, methods.previewSessionExport);
+  assert.equal(local.previewExportKinds, methods.previewExportKinds);
   assert.equal(local.confirmImportedSessionResume, methods.confirmImportedSessionResume);
   assert.equal(local.startAuth, undefined);
+  assert.equal(local.fetchRemoteExport, undefined);
   assert.equal(expose("localhost", false, false), undefined);
   assert.equal(expose("claude.ai", true, false), undefined);
   assert.equal(expose("localhost", true, true), methods);

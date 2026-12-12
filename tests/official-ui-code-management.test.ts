@@ -9,6 +9,7 @@ import { Store } from "../electron/store/store";
 import { CloudStore } from "../runner/src/cloud-store";
 import { Engine } from "../electron/engine/engine";
 import { registerConversationManageHandlers } from "../electron/ipc/conversation-manage-handlers";
+import { registerTaskBacklogHandlers } from "../electron/ipc/task-backlog";
 import { registerConversationHandlers } from "../electron/ipc/conversations";
 import { registerOfficialGitHandlers } from "../electron/ipc/official-git";
 import { registerExperimentalCodeSessions } from "../electron/official-ui/native/code-sessions";
@@ -142,6 +143,82 @@ function fixture(t: any, initial: Record<string, any> = {}, queue = false) {
     reopen: () => new Store(root),
   };
 }
+function taskFixture(t: TestContext, id = "one") {
+  const f = fixture(t, { id });
+  Object.assign(f.main, {
+    allowedFolder: (cwd: string) => assert.equal(cwd, f.root),
+    services: {},
+    onAccountActivated() {},
+    onAccountDeactivating() {},
+  });
+  registerTaskBacklogHandlers((name, handler) => f.ipc.set(name, handler), f.main);
+  f.c.backgroundTaskSuggestions = ["task_01234567", "task_89abcdef"].map((id) => ({
+    id, cwd: f.root, title: id, prompt: "Investigate " + id, createdAt: Date.now(),
+  }));
+  f.store.flush();
+  return {
+    ...f,
+    backlog: () => f.native.get("LocalSessions.getTaskBacklog")(f.root, 20),
+    run: (name: string, ...args: unknown[]) => f.native.get("LocalSessions." + name)("local_" + id, ...args),
+  };
+}
+
+test("Code task chips reopen with the session and dismiss into the selected folder's backlog", async t => {
+  const f = taskFixture(t);
+  assert.deepEqual((await f.run("getSession")).backgroundTaskSuggestions, f.c.backgroundTaskSuggestions);
+  assert.equal(await f.run("popBackgroundTaskSuggestionById", "task_89abcdef", false), true);
+  assert.equal(await f.run("popBackgroundTaskSuggestionById", "task_89abcdef", false), false);
+  assert.equal(f.reopen().conversation(f.c.id).backgroundTaskSuggestions?.length, 1);
+  assert.equal(await f.run("popBackgroundTaskSuggestion", true), true);
+  assert.equal((await f.run("getSession")).backgroundTaskSuggestions, undefined);
+  const items = await f.backlog();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].prompt, "Investigate task_89abcdef");
+  assert.equal(items[0].source, "dismissed");
+  await f.native.get("LocalSessions.dismissTaskBacklogItem")(items[0].id, true);
+  assert.deepEqual(await f.backlog(), []);
+});
+
+test("only a confirmed Code deletion files orphaned task suggestions", async t => {
+  const f = taskFixture(t);
+  await assert.rejects(f.ctx.localCall("deleteConversation", f.c.id, () => false));
+  assert.deepEqual(await f.backlog(), []);
+  await f.run("delete");
+  const items = await f.backlog();
+  assert.deepEqual(items.map((item: any) => item.source), ["orphaned", "orphaned"]);
+  assert.equal(f.reopen().conversations.some(c => c.id === f.c.id), false);
+});
+
+test("native pending-pop starts use the recorded Codex task and consume it only on success", async t => {
+  const f = taskFixture(t, "77ef3764-aedb-4d99-9808-b4ddb20a7743");
+  const child = "c0d67451-11b4-41b2-af28-e876f03bac91";
+  const start = () => f.native.get("LocalSessions.start")({
+    sessionId: "local_" + child,
+    messageUuid: "user-message",
+    spawnedFrom: { sessionId: "local_" + f.c.id, taskId: "task_89abcdef", pendingPop: true },
+    cwd: "/different", message: "substituted", useWorktree: true,
+  });
+  f.main.engine.send = async () => { throw Error("Unavailable"); };
+  await assert.rejects(start(), /Unavailable/);
+  assert.equal((await f.run("getSession")).backgroundTaskSuggestions.length, 2);
+  let count = 0;
+  f.main.engine.send = async (input: any) => {
+    count++;
+    assert.equal(input.newConversationId, child);
+    assert.equal(input.parentSessionId, f.c.id);
+    assert.equal(input.text, "Investigate task_89abcdef");
+    assert.equal(input.cwd, f.root);
+    assert.equal(input.worktree, true);
+    assert.equal(input.officialCodeEventId, "user-message");
+    return { id: child };
+  };
+  assert.deepEqual(await start(), { sessionId: "local_" + child });
+  assert.equal(f.reopen().conversation(f.c.id).backgroundTaskSuggestions?.length, 1);
+  await assert.rejects(start());
+  assert.equal(count, 1);
+  assert.deepEqual(await f.backlog(), []);
+});
+
 for (const options of [
   undefined,
   {},
@@ -192,10 +269,22 @@ for (const kind of ["archive", "delete"])
       assert.deepEqual(f.effects, []);
       assert.equal(JSON.stringify(f.state.read()), before);
     });
+test("an empty sidebar acknowledges star sync without reading or updating a Code session", async (t) => {
+  const f = fixture(t);
+  const update = f.native.get("LocalSessions.updateSession");
+  assert.deepEqual(await update("local_star-sync-notice", { isStarred: false }), { titleUpdated: false });
+  assert.equal(f.reads(), 0);
+  assert.deepEqual(f.calls, []);
+  await assert.rejects(update("local_unknown", { isStarred: false }), /Code session not found/);
+  await assert.rejects(update("local_star-sync-notice", { isStarred: false, title: "Edit" }), /Code session not found/);
+  assert.deepEqual(f.calls, []);
+});
+
 test("rename, pin, archive, restore preserve title/history and exact persisted menu state", async (t) => {
   const f = fixture(t, { keepAwake: true });
-  await f.run("updateSession", { title: "  Renamed  " });
-  await f.run("updateSession", { isStarred: true });
+  assert.deepEqual(await f.run("updateSession", { title: "  Renamed  " }), { titleUpdated: true });
+  assert.deepEqual(await f.run("updateSession", { title: "Automatic", titleSource: "auto" }), { titleUpdated: false });
+  assert.deepEqual(await f.run("updateSession", { isStarred: true }), { titleUpdated: false });
   assert.equal(f.reopen().conversation("one").title, "Renamed");
   assert.equal(f.reopen().conversation("one").pinned, true);
   await f.run("archive", {
@@ -1030,6 +1119,7 @@ test("primary worktree startup distinguishes a missing source branch from an unu
     }).finally(() => f.store.flush());
     if (!hasCommit) {
       await assert.rejects(started, /no commits/);
+      assert.equal(f.calls.filter(([method]) => method === "send").length, 1);
       assert.deepEqual(f.wire, []);
       continue;
     }

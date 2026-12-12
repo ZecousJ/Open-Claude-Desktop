@@ -9,7 +9,7 @@ import {
   inAdapterScope,
   currentAdapterScope,
 } from "../electron/official-ui/api/scope";
-import { readState, writeState } from "../electron/official-ui/api/state";
+import { flushPendingUiState, readState, writeState } from "../electron/official-ui/api/state";
 import {
   conversationAliases,
   loadConversationState,
@@ -20,6 +20,21 @@ function fixture(t: any) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return { root, scope: (owner = "a") => newAdapterScope(owner, root, {}) };
 }
+test("quitting before the debounce saves the latest work for each account", (t) => {
+  const f = fixture(t);
+  for (const owner of ["one", "two"]) {
+    inAdapterScope(f.scope(owner), () => {
+      writeState("draft", () => "stale");
+      writeState("draft", () => currentAdapterScope().owner);
+    });
+  }
+  flushPendingUiState();
+  const accounts = path.join(f.root, "official-ui", "accounts");
+  const saved = fs.readdirSync(accounts).map(folder =>
+    JSON.parse(fs.readFileSync(path.join(accounts, folder, "draft.json"), "utf8")),
+  );
+  assert.deepEqual(saved.sort(), ["one", "two"]);
+});
 test("actual aliases survive A1 to B to A2 before the 500 ms save, without crossing accounts", async (t) => {
   const f = fixture(t),
     a1 = f.scope(),

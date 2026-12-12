@@ -140,12 +140,20 @@ if (downloadOnly) {
   const destination = path.join(project, "build", "runtime");
   fs.rmSync(destination, { recursive: true, force: true });
   fs.cpSync(vendor, destination, { recursive: true });
-  if (platform === "win32")
-    for (const linuxArch of ["amd64", "arm64"])
+  // Omit unused codex-code-mode-host binary (Claudex does not invoke it).
+  for (const subdir of ["bin", "codex-resources", "."]) {
+    for (const unused of ["codex-code-mode-host", "codex-code-mode-host.exe"]) {
+      fs.rmSync(path.join(destination, subdir, unused), { force: true });
+    }
+  }
+  if (platform === "win32") {
+    const wslArches = arch === "arm64" ? ["arm64"] : ["amd64"];
+    for (const linuxArch of wslArches)
       run("go", [
         "build", "-trimpath", "-ldflags=-s -w", "-o",
         path.join(destination, `wsl-gateway-linux-${linuxArch}`),
         "electron/wsl/gateway-relay.go",
       ], { ...process.env, CGO_ENABLED: "0", GOOS: "linux", GOARCH: linuxArch });
+  }
   console.log(`Bundled Codex ${version} for ${target}`);
 }

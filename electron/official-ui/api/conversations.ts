@@ -17,14 +17,21 @@ import { bulkDeleteRoute } from "./bulk-delete";
 import { projectMoveRoute } from "./project-move";
 import { historyListRoute } from "./history-list";
 import type { Conversation, Turn } from "../../../shared/types";
+import { chatLeafTurn, isChatMessageTurn } from "../../../shared/branches";
 import { empty, organizationUuid, readJson, reply, type AdapterContext } from "./context";
 import { learnAttachment, uploadAnswer } from "./files";
 import { completionBlocks } from "./completion-content";
 import { projectInlineAttachmentDisplays, inlineDisplayHistory, type InlineDisplayProjection } from "./inline-attachment-displays";
 import { readState, writeState } from "./state";
 import { ScopedMap, ScopedSet, scopedValue } from "./scope";
+import { hasPendingRestCompletionStart } from "./rest-completion";
+import { latestAssistantOutputSummary } from "./generated-output-files";
 
-const iso = (ms: number | undefined) => new Date(ms ?? 0).toISOString();
+const iso = (ms: number | undefined) => {
+  const value = typeof ms === "number" && Number.isFinite(ms) ? ms : 0;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? new Date(0).toISOString() : date.toISOString();
+};
 
 /** A conversation's creation and last activity, from its turns. */
 export function conversationTimes(c: Conversation) {
@@ -38,10 +45,10 @@ export function isChat(c: Pick<Conversation, "mode">) {
   return c.mode === "chat" || c.mode === "cowork";
 }
 
-/** The list row (chat_conversations_v2 `data[]`). */
 export function conversationRow(c: Conversation, ctx?: AdapterContext) {
   const { created, updated } = conversationTimes(c);
   const enabledMcpTools = ctx && c.mode === "chat" ? chatConnectorPreferences(ctx, c) : undefined;
+  const output = latestAssistantOutputSummary(c);
   return {
     uuid: conversationPageId(c.id),
     name: c.title ?? "",
@@ -52,6 +59,12 @@ export function conversationRow(c: Conversation, ctx?: AdapterContext) {
     is_starred: !!c.pinned,
     is_archived: !!(c as any).archived,
     is_temporary: !!c.incognito,
+    ...(output ? {
+      has_assistant_outputs: true,
+      latest_assistant_output_kind: output.kind,
+      latest_assistant_output_at: iso(output.at),
+      claudex_latest_output: output.file,
+    } : {}),
     ...(c.mode === "chat" && {
       unread: c.unread === true,
       revision_ns: String(BigInt(c.readStateRevision ?? 0) * 1_000_000n),
@@ -67,7 +80,7 @@ export function conversationRow(c: Conversation, ctx?: AdapterContext) {
       enabled_web_search: !!c.webSearch,
       ...(enabledMcpTools ? { enabled_mcp_tools: enabledMcpTools } : {}),
       ...(c.research ? { compass_mode: "advanced" } : {}),
-      thinking_mode: "auto",
+      thinking_mode: c.thinkingMode === "standard" ? "standard" : "auto",
       effort_level: c.effort ?? null,
       paprika_mode: null,
       ...(c.memoryDisabled ? { chat_memory_mode: "disabled" } : {}),
@@ -181,8 +194,8 @@ export function messageRef(conversationId: string, messageId: string): MessageRe
 }
 
 export function leafMessageId(c: Conversation) {
-  const last = (c.turns ?? [])[c.turns.length - 1];
-  return last ? assistantMessageId(last) : null;
+  const leaf = chatLeafTurn(c.turns ?? []);
+  return leaf ? assistantMessageId(leaf) : null;
 }
 
 class RestHistoryError extends Error {
@@ -193,11 +206,18 @@ class RestHistoryError extends Error {
  * branches or manufacture empty history. Text and reasoning retain their order;
  * unsupported rich content is explicit rather than silently discarded.
  */
-export function conversationRestMessages(c: Conversation, organization?: string, inlineDisplays: InlineDisplayProjection = new Map(), ratings?: ReturnType<NonNullable<AdapterContext["ratings"]>>) {
+function projectConversationRestMessages(
+  c: Conversation,
+  organization?: string,
+  inlineDisplays: InlineDisplayProjection = new Map(),
+  ratings?: ReturnType<NonNullable<AdapterContext["ratings"]>>,
+  maxToolOutputBytes?: number,
+) {
   const messages = new Map<string, any>();
   const refs = new Map<string, MessageRef>();
   let bytes = 0, count = 0;
   const output = organization ? { organization, conversationId: c.id, conversation: c } : undefined;
+  const blockOptions = maxToolOutputBytes !== undefined ? { maxToolOutputBytes } : undefined;
   const branches = [
     ...(c.savedBranches ?? []).map(b => ({ id: b.id, turns: b.turns, active: false })),
     { id: c.activeBranchId ?? "original", turns: c.turns ?? [], active: true },
@@ -238,19 +258,20 @@ export function conversationRestMessages(c: Conversation, organization?: string,
     const reports = new Map(organization ? researchReportVersions(organization, c, branch.turns).map(report => [report.turn, report]) : []);
     let parent = "00000000-0000-4000-8000-000000000000";
     for (const turn of branch.turns) {
-      if (turn.compaction)
-        throw new RestHistoryError(501, "This conversation contains rich history that requires the timeline transport.");
+      if (!isChatMessageTurn(turn)) continue;
       if (typeof turn.prompt !== "string" || !Array.isArray(turn.items)) throw new RestHistoryError(500, "The conversation history is invalid.");
       if (turn.items.length > 10000 || Buffer.byteLength(turn.prompt, "utf8") > 3 * 1024 * 1024) throw new RestHistoryError(413, "The conversation history is too large.");
       let content: any[];
       try {
-        content = completionBlocks(turn, false, output && { ...output, researchArtifact: reports.get(turn) }).map(block => ({ ...block.start,
-          ...(block.start.type === "text" ? { text: block.text ?? block.start.text ?? "" } : {}),
+        content = completionBlocks(turn, output && { ...output, researchArtifact: reports.get(turn) }, blockOptions).map(block => ({ ...block.start,
+          ...(block.start.type === "text" ? { text: block.text ?? block.start.text ?? "", ...(turn.status === "inProgress" && block.complete ? { stopped: true } : {}) } : {}),
           ...(block.start.type === "tool_use" && block.text !== undefined ? { input: JSON.parse(block.text || "{}"), partial_json: block.text } : {}),
           ...(block.authRequired ? { mcp_auth_required: block.authRequired } : {}),
           ...(block.start.type === "thinking" ? { thinking: block.text ?? "", summaries: (block.summaries ?? []).map(summary => ({ summary })) } : {}),
         }));
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.message === "Content limit exceeded")
+          throw new RestHistoryError(413, "The conversation history is too large.");
         throw new RestHistoryError(501, "This conversation contains content that requires the timeline transport.");
       }
       const parts = content.filter(block => block.type === "text").map(block => block.text);
@@ -266,6 +287,19 @@ export function conversationRestMessages(c: Conversation, organization?: string,
     }
   }
   return { messages: [...messages.values()], refs };
+}
+const SLIM_TOOL_OUTPUT_TIERS: readonly (number | undefined)[] = [undefined, 4096, 512];
+export function conversationRestMessages(c: Conversation, organization?: string, inlineDisplays: InlineDisplayProjection = new Map(), ratings?: ReturnType<NonNullable<AdapterContext["ratings"]>>) {
+  let lastError: unknown;
+  for (const maxToolOutputBytes of SLIM_TOOL_OUTPUT_TIERS) {
+    try {
+      return projectConversationRestMessages(c, organization, inlineDisplays, ratings, maxToolOutputBytes);
+    } catch (error) {
+      if (!(error instanceof RestHistoryError) || error.status !== 413) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 export async function conversationsRoute(
@@ -297,6 +331,35 @@ export async function conversationsRoute(
   // Which transport serves the conversation: none to report (404 is the page's default).
   if (/\/chat_conversations\/[^/]+\/serving$/.test(p))
     return reply(res, { type: "error", error: { type: "not_found_error", message: "Not found" } }, 404);
+  const completionStatus = /^\/api\/organizations\/([^/]+)\/chat_conversations\/([^/]+)\/completion_status$/.exec(p);
+  if (completionStatus && method === "GET") {
+    if (url.search && url.search !== "?poll=false" && url.search !== "?poll=true")
+      return reply(res, { error: { type: "invalid_request_error", message: "Invalid completion status query." } }, 400);
+    const owner = ctx.account()?.id, activation = ctx.sessionIdentity?.(), stateDirectory = ctx.stateDirectory?.();
+    if (!owner || completionStatus[1] !== organizationUuid(owner))
+      return reply(res, { error: { type: "not_found_error", message: "Conversation not found" } }, 404);
+    const id = resolveConversationId(completionStatus[2]);
+    const c = await ctx.loadConversation(id);
+    if (ctx.account()?.id !== owner || ctx.sessionIdentity?.() !== activation ||
+        ctx.stateDirectory?.() !== stateDirectory || ctx.isCurrent?.() === false)
+      return reply(res, { error: { type: "api_error", message: "The account changed during this request." } }, 409);
+    if (!c) {
+      if (hasPendingRestCompletionStart(id, undefined, owner, activation))
+        return reply(res, { is_pending: true, is_error: false, error_code: null, error_detail: null });
+      return reply(res, { error: { type: "not_found_error", message: "Conversation not found" } }, 404);
+    }
+    if (!isChat(c))
+      return reply(res, { error: { type: "not_found_error", message: "Conversation not found" } }, 404);
+    const pending = c.turns.some(turn => turn.status === "inProgress") || hasPendingRestCompletionStart(c.id, c, owner, activation);
+    const last = chatLeafTurn(c.turns);
+    const isError = !pending && (last?.status === "failed" || (!!last?.error && last?.status !== "interrupted"));
+    return reply(res, {
+      is_pending: pending,
+      is_error: isError,
+      error_code: null,
+      error_detail: null,
+    });
+  }
   const readState = /\/chat_conversations\/([^/]+)\/read_state$/.exec(p);
   if (readState) {
     if (method !== "POST" && method !== "PUT") return reply(res, { unread: false });
@@ -343,8 +406,9 @@ export async function conversationsRoute(
       }
       return saveConversationSearchSettings(res, p, body, one[1], resolveConversationId, ctx, (row) => conversationRow(row, ctx));
     }
+    const autoTitle = url.searchParams.get("via") === "auto";
     const update: Record<string, unknown> = {};
-    if (typeof body.name === "string" && body.name.trim()) update.title = body.name;
+    if (!autoTitle && typeof body.name === "string" && body.name.trim()) update.title = body.name;
     if (typeof body.is_starred === "boolean") update.pinned = body.is_starred;
     if (typeof body.is_archived === "boolean") update.archived = body.is_archived;
     if ("project_uuid" in body) update.projectId = body.project_uuid || null;
@@ -364,7 +428,10 @@ export async function conversationsRoute(
       }
     }
     const c = await ctx.loadConversation(id);
-    return c ? reply(res, conversationRow(c)) : empty(res);
+    if (ctx.account()?.id !== settingsOwner || ctx.sessionIdentity?.() !== settingsIdentity ||
+        ctx.stateDirectory?.() !== settingsDirectory || ctx.isCurrent?.() === false)
+      return reply(res, { error: { type: "api_error", message: "The account changed during this request." } }, 409);
+    return c ? reply(res, conversationRow(c, ctx)) : empty(res);
   }
   if (await historyListRoute(req, res, p, url, ctx)) return true;
   if (p.endsWith("/chat_conversations")) return reply(res, []);
@@ -394,7 +461,8 @@ export async function conversationsRoute(
         return reply(res, value);
       }
       const ratings = ctx.ratings?.();
-      const baseHistory = conversationRestMessages(c, org, Object.assign(new Map(), { fileNames: inlineDisplays.fileNames }), ratings);
+      const baseDisplays = Object.assign(new Map(), { fileNames: inlineDisplays.fileNames });
+      const baseHistory = conversationRestMessages(c, org, baseDisplays, ratings);
       let history=baseHistory;
       try { history=conversationRestMessages(c,org,inlineDisplays,ratings); }
       catch(error) { if(!(error instanceof RestHistoryError) || error.status!==413) throw error; }
@@ -406,6 +474,21 @@ export async function conversationsRoute(
       if(Buffer.byteLength(JSON.stringify(value),"utf8")>4*1024*1024 && history!==baseHistory) {
         history=baseHistory;
         value={...row,chat_messages:history.messages,claudex_inline_attachment_displays:[]};
+      }
+      if (Buffer.byteLength(JSON.stringify(value), "utf8") > 4 * 1024 * 1024) {
+        for (const slim of SLIM_TOOL_OUTPUT_TIERS.slice(1)) {
+          try {
+            const candidate = projectConversationRestMessages(c, org, baseDisplays, ratings, slim);
+            const nextValue = { ...row, chat_messages: candidate.messages, claudex_inline_attachment_displays: [] };
+            if (Buffer.byteLength(JSON.stringify(nextValue), "utf8") <= 4 * 1024 * 1024) {
+              history = candidate;
+              value = nextValue;
+              break;
+            }
+          } catch (error) {
+            if (!(error instanceof RestHistoryError) || error.status !== 413) throw error;
+          }
+        }
       }
       if (Buffer.byteLength(JSON.stringify(value), "utf8") > 4 * 1024 * 1024) throw new RestHistoryError(413, "The conversation history is too large.");
       current();

@@ -1,6 +1,6 @@
 import os from "node:os";
 import { createHash } from "node:crypto";
-import { app } from "electron";
+import { app, shell } from "electron";
 import { deviceDirectory } from "../api/device-registry";
 import { organizationUuid } from "../api/context";
 import { DeviceKeyUnavailable, runDeviceKey } from "./device-key";
@@ -66,6 +66,9 @@ export function registerDevice(host: NativeHost) {
   }
 
   host
+    .on("DesktopInfo.showLogsInFileManager", async () => {
+      await shell.openPath(app.getPath("logs"));
+    })
     .on("DeviceRegistry.getAvailability", async (account: unknown) => {
       try {
         const slot = lease(account);

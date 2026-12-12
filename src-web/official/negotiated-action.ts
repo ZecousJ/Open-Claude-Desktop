@@ -1,10 +1,11 @@
-import { officialDesignArtifactKind } from "../../shared/official-design-artifacts";
+import { officialDesignArtifactKind, officialFrameMetadata } from "../../shared/official-design-artifacts";
 import { parseOfficialCapabilityPreferenceRequest } from "../../shared/official-capability-preferences";
 import { officialDirectorySubmissionTarget } from "../../shared/official-directory-submissions";
 import { officialConnectorAuthTarget } from "../../shared/official-ui-web";
 import { parseOfficialConnectorPreference } from "../../shared/official-connector-preferences";
 import { parseOfficialModelFallbackRequest } from "../../shared/official-model-fallback";
 import { parseOfficialCodeSettingsRequest } from "../../shared/official-code-settings";
+import { parseOfficialUiAccountPrefsRequest } from "../../shared/official-ui-account-prefs";
 import { officialCodeUserSettingsOrganization } from "../../shared/official-code-user-settings";
 /** A descriptor identifies the server mode and account activation for this request. */
 import {
@@ -163,8 +164,8 @@ export function negotiatedOfficialAction(input: {
     if (input.mode === "read-only") return officialWebReadOnlyAction(request);
     if (!input.isCurrent())
       return refusal(409, "The account activation changed.");
-    if (officialDesignArtifactKind(request.method, request.path) === "create") {
-      if (input.mode !== "engine-chat") return refusal(501, "Design creation is unavailable on the Web.");
+    if (officialDesignArtifactKind(request.method, request.path) === "create" || officialFrameMetadata(request.method, request.path)) {
+      if (input.mode !== "engine-chat") return refusal(501, "Artifact changes are unavailable on the Web.");
       return perform(request, false, false, transfer);
     }
     const device = officialCoworkDeviceManagement(request.method, request.path);
@@ -178,12 +179,13 @@ export function negotiatedOfficialAction(input: {
       const answer = await input.action(request);
       return input.isCurrent() ? answer : refusal(409, "The account activation changed.");
     }
-    let connector, codeSettings, modelFallback, capabilityPreference;
+    let connector, codeSettings, modelFallback, capabilityPreference, uiAccountPrefs;
     try {
       connector = parseOfficialConnectorPreference(request);
       codeSettings = !connector && parseOfficialCodeSettingsRequest(request);
       modelFallback = !connector && !codeSettings && parseOfficialModelFallbackRequest(request);
       capabilityPreference = !connector && !codeSettings && !modelFallback && parseOfficialCapabilityPreferenceRequest(request);
+      uiAccountPrefs = !connector && !codeSettings && !modelFallback && !capabilityPreference && parseOfficialUiAccountPrefsRequest(request);
     } catch (error) {
       return refusal(400, error instanceof Error ? error.message : "Invalid settings request.");
     }
@@ -195,7 +197,7 @@ export function negotiatedOfficialAction(input: {
         officialUiConversationMutation(request.method, request.path) === "stop";
     const strict = input.mode === "strict-text";
     const codeCreation = officialCodeSessionCreation(request.method, request.path);
-    const codeAction = modelFallback || capabilityPreference || codeSettings || codeCreation ||
+    const codeAction = modelFallback || capabilityPreference || codeSettings || uiAccountPrefs || codeCreation ||
       (request.method === "PUT" && officialCodeUserSettingsOrganization(request.path)) ||
       officialCoworkCreation(request.method, request.path) ||
       officialMcpAppToolboxTarget(request.method, request.path) ||

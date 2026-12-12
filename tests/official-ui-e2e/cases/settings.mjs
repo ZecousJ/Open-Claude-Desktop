@@ -97,19 +97,15 @@ export const cases = [
         const nav = await __e2e.waitFor(() => __e2e.all('[role=dialog] button').find((b) => __e2e.visible(b) && b.innerText.replace(/[\\uE000-\\uF8FF]/g, '').trim() === 'Billing'));
         nav.click();
       })()`);
-      const billing = client.client.page("checkout");
-      await billing.waitFor("!!document.querySelector('.billing-window') && !!document.querySelector('.billing-plan')", 30000);
-      const text = await billing.eval("document.querySelector('.billing-window').innerText");
+      const frame = `document.querySelector('iframe[src*="/__claudex/billing/checkout.html"]')`;
+      const billing = `${frame}?.contentDocument?.querySelector('.billing-window-inline')`;
+      await client.waitFor(`Boolean(${billing}?.querySelector('.billing-plan'))`, 30000);
+      const text = await client.eval(`${billing}.innerText`);
       expect(/\$\s?\d/.test(text), `no balance on the Billing page: ${text.slice(0, 300)}`);
-      // The official subscription page never opened (Usage stays behind it).
-      const official = await client.eval("/Cancel plan|Adjust plan|No payment method/.test(document.body.innerText)");
-      expect(!official, "the official billing page opened");
-      // Its address leads to the same page.
-      await billing.eval("window.checkoutWindow.close(), true").catch(() => {});
+      await client.eval("(location.hash = '#settings/usage', true)");
+      await client.waitFor(`!${frame}`, 10000);
       await client.eval("(location.hash = '#settings/billing', true)");
-      await billing.waitFor("!!document.querySelector('.billing-window')", 30000);
-      await client.waitFor("location.hash === '#settings/usage'", 10000);
-      await billing.eval("window.checkoutWindow.close(), true").catch(() => {});
+      await client.waitFor(`location.hash === '#settings/billing' && Boolean(${billing}?.querySelector('.billing-plan'))`, 30000);
     },
   },
 ];

@@ -29,13 +29,14 @@ export async function migrate(
   const source = portableChatDeviceConversation(conversation);
   let nextBinding: ChatDeviceBinding | undefined;
   if (input.deviceId !== null) {
-    await this.elected(input.deviceId, source.mode, input.taskPermission);
+    const permission = input.taskPermission === "default" ? "default" : "auto";
+    await this.elected(input.deviceId, source.mode, permission);
     const opened = (await this.call(
       { deviceId: input.deviceId },
       "chatDeviceImport",
       {
         source,
-        taskPermission: input.taskPermission,
+        taskPermission: permission,
         providerId: source.providerId,
         model: source.model,
       },
@@ -52,7 +53,7 @@ export async function migrate(
       deviceId: input.deviceId,
       remoteConversationId: opened.conversation.id,
       revision: (conversation.chatDeviceRevision ?? binding?.revision ?? 0) + 1,
-      permission: input.taskPermission,
+      permission,
     };
   }
   try {
@@ -125,7 +126,17 @@ export function route(
       : undefined;
   const binding = conversation?.chatDeviceBinding;
   if (!conversation || !binding) return fallback();
-  if (name === "send")
+  if (name === "send") {
+    const rawPermission =
+      args[0]?.taskPermission ?? preference(this.host.settings(), "taskPermission");
+    const taskPermission =
+      rawPermission === "default"
+        ? "default"
+        : rawPermission === "auto"
+          ? "auto"
+          : binding.permission === "default"
+            ? "default"
+            : "auto";
     return this.send({
       ...scopeOf(this.host.accountScope),
       requestId: randomUUID(),
@@ -136,7 +147,7 @@ export function route(
       text: args[0].text,
       providerId: args[0].providerId,
       model: args[0].model,
-      taskPermission: preference(this.host.settings(), "taskPermission"),
+      taskPermission,
       attachments: args[0].attachments ?? [],
       options: {
         effort: args[0].effort,
@@ -148,6 +159,7 @@ export function route(
         knowledgeBases: args[0].knowledgeBases,
       },
     });
+  }
   if (name === "interrupt") {
     if (args[1] !== undefined) {
       const parsed = interruptTargetSchema.safeParse(args[1]);

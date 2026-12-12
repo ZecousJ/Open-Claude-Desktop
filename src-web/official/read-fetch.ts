@@ -317,10 +317,15 @@ export function createOfficialReadFetch(origin: string, read: Read, nativeFetch:
           "Something went wrong. Please try again.");
       }
     }
-    const accountRequest = officialAccountRequest(request, url, account, boundedBody);
+    const accountRequest = officialAccountRequest(request, url, account, boundedBody, read, action);
     if (accountRequest) return accountRequest;
     // The self-hosted client intentionally does not forward vendor telemetry.
-    if (request.method === "POST" && (url.pathname === "/api/v2/rum" || url.pathname.startsWith("/api/event_logging/")))
+    if (
+      request.method === "POST" &&
+      (url.pathname === "/api/v2/rum" ||
+        url.pathname.startsWith("/api/event_logging/") ||
+        /^\/(?:api|edge-api)\/(?:.*\/)?(?:events|log|telemetry)(?:\/|$)/.test(url.pathname))
+    )
       return new Response(null, { status: 204 });
     const officialApi = /^\/(?:api|edge-api|claudeai-rpc|v1)(?:\/|$)/.test(url.pathname);
     if (!officialApi) return nativeFetch(request);

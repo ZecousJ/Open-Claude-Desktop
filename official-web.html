@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="color-scheme" content="light dark" />
     <title>Claudex</title>
@@ -85,7 +85,6 @@
         font-size: 20px;
         font-weight: 500;
         line-height: 1;
-        margin-left: -0.1em;
         font-optical-sizing: auto;
         font-variation-settings: "wght" 500;
         font-feature-settings:
@@ -104,9 +103,9 @@
         background: color-mix(in srgb, var(--boot-text) 9%, transparent);
       }
       #official-boot-navigation {
-        margin-top: 38px;
+        margin-top: 28px;
         display: grid;
-        gap: 24px;
+        gap: 22px;
       }
       #official-boot-navigation span:nth-child(2n) {
         width: 72%;
@@ -120,21 +119,30 @@
       }
       #official-home-boot-composer {
         position: absolute;
-        --boot-home-headroom: max(28vh + 0.56875rem, 12rem);
         inset-block-start: calc(
-          45px + var(--boot-home-headroom) + 0.75rem + 1.2 *
-            clamp(1.5rem, 1.15rem + 1vw, 2rem) + 1.5rem
+          117px + 25vh + 1.25 * clamp(1.875rem, 1.2rem + 2vw, 2.375rem)
         );
         inset-inline: max(1rem, calc((100% - 41rem) / 2));
         box-sizing: border-box;
         height: 6.4375rem;
         border: 1px solid var(--composer-border);
-        border-radius: 1rem;
+        border-radius: 0.875rem;
         background: var(--composer-bg);
       }
-      @media (min-height: 900px) {
+      @media (max-width: 767px) and (min-width: 640px) {
         #official-home-boot-composer {
-          --boot-home-headroom: calc(32vh + 0.56875rem);
+          inset-block-start: calc(
+            133px + 10vh + 1.25 * clamp(1.875rem, 1.2rem + 2vw, 2.375rem)
+          );
+          inset-inline: 28px;
+        }
+      }
+      @media (max-width: 639px) {
+        #official-home-boot-composer {
+          inset-block-start: auto;
+          inset-block-end: calc(40px + env(safe-area-inset-bottom, 0px));
+          inset-inline: 16px;
+          height: 80px;
         }
       }
       html[data-official-boot-route="chat"] #official-home-boot-composer {
@@ -228,7 +236,10 @@
           root.dataset.officialWorkspace = "";
           const mode = new URLSearchParams(location.search).get("mode");
           const home = /^\/(?:new\/?)?$/.test(location.pathname);
-          const chat = /^\/chat\/[a-zA-Z0-9_-]+\/?$/.test(location.pathname);
+          const chat =
+            /^\/(?:chat\/[a-zA-Z0-9_-]+|cowork\/(?:cse|session)_[a-zA-Z0-9_-]+)\/?$/.test(
+              location.pathname,
+            );
           if ((home || chat) && (!mode || mode === "chat")) {
             root.dataset.officialHomeBoot = "";
             root.dataset.officialBootRoute = chat ? "chat" : "new";
@@ -260,9 +271,13 @@
               ]),
             );
             const bodies = Object.fromEntries(
-              urls.map((url) => {
+              urls.map((url, index) => {
                 const body = responses[url].then((response) =>
-                  response.ok ? response.clone().json() : undefined,
+                  response.ok
+                    ? index === 0
+                      ? response.clone().arrayBuffer().then((buffer) => [buffer])
+                      : response.clone().json()
+                    : undefined,
                 );
                 void body.catch(() => {});
                 return [url, body];

@@ -10,11 +10,16 @@ const label = z
   .string()
   .max(500)
   .refine((value) => !/[\x00-\x1f\x7f]/.test(value));
+const nonEmptyLabel = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine((value) => !/[\x00-\x1f\x7f]/.test(value));
 const displayFields = z
   .object({
     version: z.literal(1),
     attachmentId: identity,
-    fileName: label.min(1),
+    fileName: nonEmptyLabel,
     fileType: label,
     kind: z
       .enum([
@@ -38,6 +43,13 @@ export const inlineAttachmentDisplaySchema = z.union([
     .extend({
       kind: z.literal("excerpt"),
       quoteSource: inlineQuoteSourceSchema,
+    })
+    .strict(),
+  displayFields
+    .extend({
+      fileName: label,
+      kind: z.literal("pasted_text"),
+      quoteSource: z.undefined().optional(),
     })
     .strict(),
   displayFields.extend({ quoteSource: z.undefined().optional() }).strict(),

@@ -267,7 +267,7 @@ export async function activateAccount(
       activationStore.settings.remoteControlStayReachable = stayReachable;
       activationStore.settings.remoteControlSpawnMode = remoteControlSpawnMode;
       activationStore.settings.legacyQuickEntryEnabled = legacyQuickEntryEnabled;
-      activationStore.flush();
+      activationStore.flushSettings();
     }
   }
   if (!hasSettings) {
@@ -302,7 +302,7 @@ export async function activateAccount(
     );
     activationStore.settings.activeProviderId =
       mainState.operatorConfig.activeProviderId;
-    activationStore.flush();
+    activationStore.flushSettings();
   }
   mainState.artifactLibrary = new ArtifactLibrary(activationStore.root);
   mainState.backgroundHistory = new BackgroundHistory(activationStore.root);

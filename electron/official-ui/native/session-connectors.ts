@@ -27,6 +27,7 @@ type ToolOverrides = NonNullable<Conversation["connectorToolOverrides"]>;
 type Call = (name: string, ...args: unknown[]) => Promise<unknown>;
 const remoteConnector = (server: McpServerState) =>
   !!server.url && !server.command;
+const knowledgeConnectorId = connectorUuid(HIWONDER_KNOWLEDGE_SERVER);
 
 /** Validate the homepage's connector snapshot before sending the first turn.
  * Reuse the same host-owned catalog checks as an existing session; no config
@@ -511,6 +512,9 @@ export function sessionConnectors(
         if (!row || typeof row !== "object" || typeof row.uuid !== "string")
           throw Error("Invalid session connector.");
         const server = known.get(row.uuid);
+        // The account catalog can still display the managed knowledge base when
+        // its service is unavailable. Its cached row is not a session grant.
+        if (!server && row.uuid === knowledgeConnectorId) continue;
         if (
           !server ||
           selected.has(server.name) ||
@@ -604,7 +608,8 @@ export function sessionConnectors(
       for (const [key, value] of Object.entries(tools)) {
         // Official snapshots may contain obsolete fingerprints. They cannot
         // add an unknown grant; removal of one is harmless.
-        if (!known.has(key) && value !== null && value !== false)
+        if (!known.has(key) && value !== null && value !== false &&
+            !key.startsWith(`${knowledgeConnectorId}:`))
           throw Error("A selected connector tool is no longer available.");
         if (
           known.has(key) &&

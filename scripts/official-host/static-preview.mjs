@@ -1,6 +1,5 @@
 /** Host-owned static preview affordance. Does not replace interactive artifact rendering. */
-import {Do as useState,vo as useEffect,Eo as useRef,qa as jsx,Ja as jsxs} from './vendor-frame-iz8L1jC9.js';
-import {p as useIntl} from './vendor-intl-D9Num-b5.js';
+import {useState,useEffect,useRef,jsx,jsxs,useIntl} from './claudex-official-exports.js';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 export const staticPreviewTypes=new Set(['text/html','text/plain','text/markdown']);
 export function staticPreviewSelection(props){

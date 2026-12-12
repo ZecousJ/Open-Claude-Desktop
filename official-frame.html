@@ -9,13 +9,16 @@
       }
       html[data-mode="dark"] { --frame-bg: #191919; }
       body { margin: 0; }
+      .dframe-root[data-collapsed]:not([data-collapsed="false"]) .dframe-pane-primary [data-route-outlet] [data-testid="page-header"]:not([data-drawer-pane] *) > div.flex {
+        padding-inline-start: max(1rem, var(--cds-page-header-start-clearance, calc(var(--df-trigger-right-closed, 40px) + 8px)));
+      }
     </style>
     <script nonce="__CSP_NONCE_VALUE__">
       const hostTheme = window.frameElement?.ownerDocument.documentElement.dataset.theme;
       document.documentElement.dataset.mode = hostTheme
         ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
-      const sidebarSelector = '[data-claudex-sidebar-ready="true"]';
+      const sidebarSelector = '[data-testid="sidebar"]';
       const sidebarRows = [
         "[data-nav-item]", "[data-row-key]", 'a[href="/new"]',
         "button[data-row-nav][aria-keyshortcuts]", ".df-bottom-tray",

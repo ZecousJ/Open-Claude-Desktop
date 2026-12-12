@@ -11,6 +11,7 @@ import {
   type ClientPolicy,
 } from "../../shared/client-policy";
 import { attachmentRefusal } from "../../shared/client-policy-rules";
+import { loadClaudexNative } from "../native/claudex-native";
 
 /**
  * Files behind the composer (package WP4a): pasted or dropped attachments
@@ -57,13 +58,19 @@ export function mentionQueryAllowed(query: string) {
  * only when they resolve inside `root`, and never followed into folders.
  */
 export function listFolder(root: string): MentionFile[] {
+  const native = loadClaudexNative();
+  if (native) {
+    try {
+      return native.listFolderNative(root, maxEntries, maxDepth, true);
+    } catch {}
+  }
   const real = fs.realpathSync(root);
   const inside = (target: string) =>
     target === real || target.startsWith(real + path.sep);
   const found: MentionFile[] = [];
   const queue: [string, number][] = [["", 0]];
-  while (queue.length && found.length < maxEntries) {
-    const [relative, depth] = queue.shift()!;
+  for (let qi = 0; qi < queue.length && found.length < maxEntries; qi++) {
+    const [relative, depth] = queue[qi];
     let entries: fs.Dirent[];
     try {
       // A folder swapped for a link after it was listed (the agent writes
@@ -105,6 +112,17 @@ export function listFolder(root: string): MentionFile[] {
  * in order; shorter paths first within a rank.
  */
 export function rankMentions(files: MentionFile[], query: string) {
+  if (files.length >= 256) {
+    const native = loadClaudexNative();
+    if (native) {
+      const indices = native.rankMentionIndicesNative(
+        files.map((file) => file.path),
+        query,
+        maxResults,
+      );
+      return indices.map((index) => files[index]);
+    }
+  }
   const search = query.toLowerCase().replace(/\\/g, "/");
   const rank = (file: MentionFile) => {
     if (!search) return file.path.includes("/") ? 1 : 0;
@@ -137,12 +155,21 @@ function dropExpired(now: number) {
     if (now - value.at > 5_000) listings.delete(key);
 }
 /** The folder's listing, reused for a few seconds while the person types. */
-export function mentionFiles(root: string, query: string, now = Date.now()) {
+export function mentionFiles(root: string, query: string, now?: number) {
   if (!mentionQueryAllowed(query)) return [];
+  if (now === undefined) {
+    const native = loadClaudexNative();
+    if (native) {
+      try {
+        return native.mentionFilesNative(root, query, maxResults, true);
+      } catch {}
+    }
+  }
+  const clock = now ?? Date.now();
   let cached = listings.get(root);
-  if (!cached || now - cached.at > 5_000) {
-    dropExpired(now);
-    cached = { at: now, files: listFolder(root) };
+  if (!cached || clock - cached.at > 5_000) {
+    dropExpired(clock);
+    cached = { at: clock, files: listFolder(root) };
     listings.set(root, cached);
   }
   return rankMentions(cached.files, query);

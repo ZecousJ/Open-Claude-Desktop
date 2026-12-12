@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { coworkWorkingPath } from "../native/cowork-output-links";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   officialCodeHistoryRequest,
@@ -435,10 +436,8 @@ export function eventPage(
     return { ...turn, items: turn.items.map((item) => {
       if (item.type !== "outputFiles" || !item.generatedFiles) return item;
       return { ...item, generatedFiles: item.generatedFiles.flatMap((file) => {
-        const relative = path.relative(cwd, path.resolve(cwd, file.path));
-        return relative && relative !== ".." && !relative.startsWith("../") && !path.isAbsolute(relative)
-          ? [{ ...file, path: "/mnt/user-data/working/" + relative }]
-          : [];
+        const guest = coworkWorkingPath(cwd, file.path);
+        return guest ? [{ ...file, path: guest }] : [];
       }) };
     }) };
   });
@@ -449,7 +448,7 @@ export function eventPage(
   const { rows } = convertCodeTranscript(
     { ...conversation, turns: history },
     undefined,
-    { mcpServers, onTurnEnd(turn, count) {
+    { mcpServers, coworkOutput: cwd ? { workspace: cwd } : undefined, onTurnEnd(turn, count) {
       if ((!turn.compaction || turn.compactionRequestId) && turn.status !== "inProgress") {
         const completed = ends.get(count) ?? [];
         completed.push(turn);

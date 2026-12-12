@@ -52,6 +52,9 @@ export async function historyListRoute(
       "searchQuery",
       "project_uuid",
       "consistency",
+      "light_settings",
+      "short_summaries",
+      "umber_sparrow_rows",
     ];
     if (
       [...params.keys()].some((k) => !allowed.includes(k)) ||
@@ -72,7 +75,7 @@ export async function historyListRoute(
     };
     const limit = number("limit", 30, 200),
       offset = number("offset", 0, 100000);
-    for (const key of ["starred", "archived"])
+    for (const key of ["starred", "archived", "light_settings", "short_summaries", "umber_sparrow_rows"])
       if (params.has(key) && !["true", "false"].includes(params.get(key)!))
         fail(400, "Invalid history filter.");
     if (
@@ -112,8 +115,7 @@ export async function historyListRoute(
     const eligible = source
       .filter(isChat)
       .filter(c => !(c.mode === "cowork" && ctx.localListConversations && ctx.localLoadConversation &&
-        (!c.environment || c.environment.kind === "local") && !c.cloudHosted &&
-        !c.linkedToComputer && !c.chatDeviceBinding && !ctx.isCloudConversation?.(c.id)))
+        !ctx.officialCoworkHistory && !c.linkedToComputer && !c.chatDeviceBinding))
       .filter((c) => !c.incognito)
       .filter((c) => !!c.archived === archived)
       .filter((c) => !starred || c.pinned)
@@ -162,7 +164,7 @@ export async function historyListRoute(
       page.push(...await Promise.all(selected.slice(start, start + 8).map(({ conversation }) => load(conversation))));
     }
     const data = page.map((conversation) => ({
-      ...conversationRow(conversation),
+      ...conversationRow(conversation, ctx),
       ...(ctx.officialCoworkHistory && isOwnedCloudCoworkSession(conversation, owner!)
         ? { claudex_cowork_session: "session_" + cloudCodeSessionKey(conversation, owner!) }
         : {}),

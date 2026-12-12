@@ -86,15 +86,17 @@ export function registerCodeTerminals(host: NativeHost) {
     ) => {
       if (!dimensions(cols, rows))
         return { ok: false, error: "Invalid terminal dimensions." };
-      if (
-        options?.shell &&
-        !localShells(process.platform).some((s) => s.id === options.shell)
-      )
-        return { ok: false, error: "That terminal shell is unavailable." };
+      const invalidLocalShell = () =>
+        Boolean(
+          options?.shell &&
+            !localShells(process.platform).some((s) => s.id === options.shell),
+        );
       const target = slot(key),
         window = host.caller ?? host.window,
         startedEpoch = epoch;
       if (landing(key)) {
+        if (invalidLocalShell())
+          return { ok: false, error: "That terminal shell is unavailable." };
         const existing = terminals.get(target);
         if (existing) {
           const list = (await call(
@@ -191,13 +193,17 @@ export function registerCodeTerminals(host: NativeHost) {
         c.mode !== "code" ||
         (c.sessionAuthors?.ownerAccountUuid &&
           c.sessionAuthors.ownerAccountUuid !== ctx.account()?.id) ||
-        (environment !== "local" && environment !== "ssh") ||
+        (environment !== "local" &&
+          environment !== "ssh" &&
+          environment !== "wsl") ||
         (cwd && cwd !== c.cwd)
       )
         return {
           ok: false,
           error: "Open a saved Code session before starting its terminal.",
         };
+      if (environment === "local" && invalidLocalShell())
+        return { ok: false, error: "That terminal shell is unavailable." };
       const existing = terminals.get(key);
       const terminal = existing
         ? ((await call("terminalList", c.id)) as TerminalSessionInfo[]).find(

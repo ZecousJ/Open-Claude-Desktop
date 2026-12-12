@@ -48,7 +48,7 @@ if [ "$V" != "$VERSION" ]; then fail "The update isn't the expected version."; f
 TEAM="$(/usr/bin/codesign -dv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 if [ -n "$TEAM" ] && [ "$TEAM" != "not set" ]; then
   /usr/bin/codesign --verify --deep --strict "$NEW" || fail "The update's code signature is invalid."
-  /usr/bin/codesign --verify -R "anchor apple generic and identifier \\"$BUNDLE_ID\\" and certificate leaf[subject.OU] = \\"$TEAM\\"" "$NEW" || fail "The update's signing identity doesn't match Claudex."
+  /usr/bin/codesign --verify -R="anchor apple generic and identifier \\"$BUNDLE_ID\\" and certificate leaf[subject.OU] = \\"$TEAM\\"" "$NEW" || fail "The update's signing identity doesn't match Claudex."
 fi
 /usr/bin/xattr -dr com.apple.quarantine "$NEW" 2>/dev/null
 if ! mv "$APP" "$WORK/previous.app"; then fail "The installed app couldn't be moved."; fi
@@ -62,45 +62,6 @@ rm -f "$ZIP" "$STAGED"
 result true ""
 reopen
 exit 0
-`;
-
-export const windowsApplyScript = `param(
-  [int]$ProcessId,
-  [string]$Installer,
-  [string]$InstallDir,
-  [string]$Relaunch,
-  [string]$Result,
-  [string]$Version,
-  [string]$Staged,
-  [string]$ExeName,
-  [string]$TaskName
-)
-# Installs a staged Claudex update after Claudex quits (written by Claudex).
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-function Write-Result([bool]$ok, [string]$err) {
-  $json = @{ ok = $ok; version = $Version; error = $err } | ConvertTo-Json -Compress
-  [System.IO.File]::WriteAllText($Result, $json)
-}
-$exe = Join-Path $InstallDir $ExeName
-try { Wait-Process -Id $ProcessId -Timeout 120 -ErrorAction SilentlyContinue } catch {}
-if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) {
-  Write-Result $false 'Claudex did not quit.'
-  Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-  if ($TaskName) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue }
-  exit 1
-}
-try {
-  $p = Start-Process -FilePath $Installer -ArgumentList "/S /currentuser /D=$InstallDir" -RedirectStandardError "$Result.stderr.log" -Wait -PassThru
-  if ($p.ExitCode -ne 0) { throw "The installer stopped with code $($p.ExitCode)." }
-  Write-Result $true ''
-  Remove-Item -LiteralPath $Installer, $Staged -Force -ErrorAction SilentlyContinue
-} catch {
-  Write-Result $false "$($_.Exception.Message)"
-}
-if ($Relaunch -eq '1' -and (Test-Path -LiteralPath $exe)) { Start-Process -FilePath $exe }
-Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-if ($TaskName) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue }
 `;
 
 export const windowsAsarVersionReader = `function Read-PackVersion([string]$folder) {
@@ -118,6 +79,79 @@ export const windowsAsarVersionReader = `function Read-PackVersion([string]$fold
     ([System.Text.Encoding]::UTF8.GetString($reader.ReadBytes($metadata.size)) | ConvertFrom-Json).version
   } finally { $reader.Dispose() }
 }`;
+
+export const windowsApplyScript = `param(
+  [int]$ProcessId,
+  [string]$Installer,
+  [string]$InstallDir,
+  [string]$Relaunch,
+  [string]$Result,
+  [string]$Version,
+  [string]$Staged,
+  [string]$ExeName,
+  [string]$TaskName,
+  [string]$Ready
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+${windowsAsarVersionReader}
+function Write-Result([bool]$ok, [string]$err) {
+  $json = @{ ok = $ok; version = $Version; error = $err } | ConvertTo-Json -Compress
+  [System.IO.File]::WriteAllText($Result, $json)
+}
+function Test-FolderWritable([string]$folder) {
+  if (-not (Test-Path -LiteralPath $folder -PathType Container)) { return $false }
+  $probe = Join-Path $folder (".claudex-write-" + [Guid]::NewGuid().ToString('N'))
+  try {
+    [System.IO.File]::WriteAllText($probe, '')
+    Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    return $true
+  } catch {
+    Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    return $false
+  }
+}
+if ($Ready) { [System.IO.File]::WriteAllText($Ready, 'ready') }
+$exe = Join-Path $InstallDir $ExeName
+$wait = [Diagnostics.Stopwatch]::StartNew()
+while ($wait.Elapsed.TotalSeconds -lt 120 -and (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) {
+  Start-Sleep -Milliseconds 100
+}
+if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) {
+  Write-Result $false 'Claudex did not quit.'
+  Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+  if ($TaskName) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue }
+  exit 1
+}
+try {
+  if (Test-Path -LiteralPath $exe) {
+    $currentSig = Get-AuthenticodeSignature -LiteralPath $exe -ErrorAction SilentlyContinue
+    if ($currentSig -and $currentSig.Status -eq 'Valid') {
+      $installerSig = Get-AuthenticodeSignature -LiteralPath $Installer
+      if (-not $installerSig -or $installerSig.Status -ne 'Valid') {
+        throw "The update's Authenticode signature is invalid."
+      }
+    }
+  }
+  if (Test-FolderWritable $InstallDir) {
+    $p = Start-Process -FilePath $Installer -ArgumentList "/S /currentuser /D=$InstallDir" -RedirectStandardError "$Result.stderr.log" -Wait -PassThru
+  } else {
+    $p = Start-Process -FilePath $Installer -ArgumentList "/S /D=$InstallDir" -Wait -PassThru
+  }
+  if ($p.ExitCode -ne 0) { throw "The installer stopped with code $($p.ExitCode)." }
+  $installedVersion = Read-PackVersion (Join-Path $InstallDir 'resources')
+  if ($installedVersion -ne $Version) {
+    throw "Installed app version ($installedVersion) does not match expected version ($Version)."
+  }
+  Write-Result $true ''
+  Remove-Item -LiteralPath $Installer, $Staged -Force -ErrorAction SilentlyContinue
+} catch {
+  Write-Result $false "$($_.Exception.Message)"
+}
+if ($Relaunch -eq '1' -and (Test-Path -LiteralPath $exe)) { Start-Process -FilePath $exe }
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+if ($TaskName) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue }
+`;
 
 /** Swaps in an app pack prepared next to the installed resources. */
 export const windowsAppPackScript = `param(

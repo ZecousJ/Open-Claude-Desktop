@@ -272,7 +272,7 @@ export function BranchPrefixField({
         aria-label="Branch prefix"
         dir="ltr"
         value={value}
-        placeholder="claude"
+        placeholder="claudex"
         aria-invalid={problem !== null}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
@@ -280,7 +280,7 @@ export function BranchPrefixField({
           const next = draft.trim();
           if (branchPrefixProblem(next) !== null) return;
           setDraft(undefined);
-          save({ codeBranchPrefix: next || "claude" });
+          save({ codeBranchPrefix: next || "claudex" });
         }}
       />
       <div

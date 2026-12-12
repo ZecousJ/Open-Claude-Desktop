@@ -4,7 +4,10 @@ import {
   codeEffortInput,
   codeModelChoice,
 } from "../../electron/ipc/code-model-preferences";
+import { interruptTargetSchema } from "../../shared/interrupt-target";
 import type { ModelCatalog } from "../../shared/model-catalog-api";
+import { officialCodeSessionTitle } from "../../shared/official-code-history";
+import { preference } from "../../shared/settings-extras";
 import { parseSkillReferences, skillReferencesSchema } from "../../shared/skill-references";
 import {
   cloudCodeEventId,
@@ -30,6 +33,13 @@ import type { WebAppContext } from "./web-app-context";
 
 const modelSetting = z.strictObject({ subtype: z.literal("set_model"), model: z.string().trim().min(1).max(200) });
 const effortSetting = z.strictObject({ subtype: z.literal("apply_flag_settings"), settings: z.strictObject({ effortLevel: codeEffortInput }) });
+const permissionSetting = z.strictObject({ subtype: z.literal("set_permission_mode"), mode: z.enum(["default", "auto", "bypassPermissions"]) });
+const renameSetting = z.strictObject({ subtype: z.literal("rename_session"), title: officialCodeSessionTitle });
+const eventEnvelopeExtra = {
+  user_declared_urls: z.array(z.string()).max(50).optional(),
+  mentioned_account_ids: z.array(z.string()).max(100).optional(),
+  device_attestation: z.unknown().optional(),
+};
 const user = z
   .object({
     type: z.literal("user"),
@@ -54,6 +64,8 @@ const control = z
     request: z.discriminatedUnion("subtype", [
       effortSetting,
       modelSetting,
+      permissionSetting,
+      renameSetting,
       z
         .object({
           subtype: z.literal("set_max_thinking_tokens"),
@@ -63,7 +75,9 @@ const control = z
       z
         .object({
           subtype: z.literal("initialize"),
-          rendersChromeSetupOffer: z.literal(true),
+          rendersChromeSetupOffer: z.boolean().optional(),
+          sdkMcpServers: z.unknown().optional(),
+          sdkMcpServerManifests: z.unknown().optional(),
         })
         .strict(),
     ]),
@@ -77,12 +91,12 @@ const send = z
         z
           .object({
             payload: z.union([user, control]),
-            user_declared_urls: z.array(z.string()).max(50).optional(),
+            ...eventEnvelopeExtra,
           })
           .strict(),
       )
       .min(1)
-      .max(5),
+      .max(6),
   })
   .strict();
 const json = (status: number, value: unknown): OfficialUiReadResponse => ({
@@ -93,12 +107,15 @@ const json = (status: number, value: unknown): OfficialUiReadResponse => ({
 const inFlight = new WeakSet<object>();
 const preferences = z.strictObject({
   session_id: z.string().optional(),
-  events: z.tuple([z.strictObject({ payload: z.strictObject({
-    type: z.literal("control_request"),
-    uuid: z.string().uuid().optional(),
-    request_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-    request: z.discriminatedUnion("subtype", [modelSetting, effortSetting]),
-  }) })]),
+  events: z.tuple([z.strictObject({
+    payload: z.strictObject({
+      type: z.literal("control_request"),
+      uuid: z.string().uuid().optional(),
+      request_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+      request: z.discriminatedUnion("subtype", [modelSetting, effortSetting, permissionSetting, renameSetting]),
+    }),
+    ...eventEnvelopeExtra,
+  })]),
 });
 const interrupt = z.strictObject({
   session_id: z.string().optional(),
@@ -106,9 +123,17 @@ const interrupt = z.strictObject({
     payload: z.strictObject({
       type: z.literal("control_request"),
       uuid: z.string().uuid().optional(),
-      request_id: z.string().regex(/^interrupt-\d+-[a-z0-9]{1,32}$/),
-      request: z.strictObject({ subtype: z.literal("interrupt") }),
+      request_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+      request: z.strictObject({
+        subtype: z.literal("interrupt"),
+        spare_background_tasks: z.boolean().optional(),
+        cancel_queued: z.boolean().optional(),
+        queued_message_uuid: z.string().uuid().optional(),
+        turn_target: interruptTargetSchema.optional(),
+        starting_input_uuid: z.string().uuid().optional(),
+      }),
     }),
+    ...eventEnvelopeExtra,
   })]),
 });
 
@@ -133,7 +158,6 @@ export async function submitOfficialCoworkFollowup(
     identity = ctx.officialSessionIdentity();
   const matches = store.conversations.filter(
     (c) =>
-      !c.archived &&
       isOwnedCloudCoworkSession(c, account.id) &&
       cloudCodeSessionKey(c, account.id) === key,
   );
@@ -143,9 +167,14 @@ export async function submitOfficialCoworkFollowup(
   const activation = () => activationCurrent() && ctx.store === store &&
     ctx.officialSessionIdentity() === identity;
   const binding = conversation.chatDeviceBinding;
-  const current = () => activation() && store.conversations.includes(conversation) &&
-    !conversation.archived && isOwnedCloudCoworkSession(conversation, account.id);
+  const ownedCurrent = () => activation() && store.conversations.includes(conversation) &&
+    isOwnedCloudCoworkSession(conversation, account.id);
+  const current = () => ownedCurrent() && !conversation.archived;
   const belongs = (id: string | undefined) => id === undefined || id === `session_${key}` || id === `cse_${key}`;
+  const permissionAllowed = (mode: "default" | "auto" | "bypass") =>
+    mode === "bypass"
+      ? !binding && ctx.runtime?.sandboxDriver === "runsc" && preference(store.settings, "allowBypassPermissions")
+      : ctx.policy().permissionModes.includes(mode === "auto" ? "auto" : "manual");
   const modelChoice = async (model: string, effort?: z.infer<typeof codeEffortInput>) => {
     const catalog = await dispatcher.run({ ...frame, method: "modelCatalog", args: [] }, { context: ctx, identity }) as ModelCatalog | null;
     const provider = store.settings.providers.find(item => item.id === conversation.providerId);
@@ -168,8 +197,54 @@ export async function submitOfficialCoworkFollowup(
     const preference = preferences.safeParse(body);
     if (preference.success) {
       if (!belongs(preference.data.session_id)) return json(400, { error: "Invalid Cowork session." });
-      if (binding || inFlight.has(conversation)) return json(409, { error: "This Cowork session can't change its model settings right now." });
       const { request: choice, request_id } = preference.data.events[0].payload;
+      if (choice.subtype === "rename_session") {
+        if (conversation.titleSetByUser && conversation.title === choice.title)
+          return json(200, { events: [] });
+        if (inFlight.has(conversation)) return json(409, { error: "The Cowork session is busy." });
+        inFlight.add(conversation);
+        try {
+          const changed = await store.commitOfficialCodeMutation(
+            conversation,
+            { title: choice.title, titleSetByUser: true },
+            ownedCurrent,
+          );
+          if (!ownedCurrent()) return json(409, { error: "The Cowork session changed." });
+          if (changed) {
+            ctx.push({ type: "conversation", conversation: structuredClone(conversation) });
+            ctx.push({ type: "resync" });
+          }
+          return json(200, { events: [] });
+        } catch {
+          return json(409, { error: "The Cowork session title could not be saved." });
+        } finally {
+          inFlight.delete(conversation);
+        }
+      }
+      if (conversation.archived)
+        return json(404, { error: "Cowork session not found." });
+      if (choice.subtype === "set_permission_mode") {
+        const mode = choice.mode === "bypassPermissions" ? "bypass" : choice.mode;
+        if (!permissionAllowed(mode))
+          return json(403, { error: "This Cowork permission mode is not allowed." });
+        if (inFlight.has(conversation))
+          return json(409, { error: "This Cowork session can't change its permission mode right now." });
+        inFlight.add(conversation);
+        try {
+          const commit = store.commitOfficialCodeMutation
+            ? () => store.commitOfficialCodeMutation(conversation, { coworkPermissionMode: mode }, current)
+            : () => store.commitCoworkModelPreference(conversation, { coworkPermissionMode: mode }, current);
+          const changed = await commit();
+          if (!current()) return json(409, { error: "The Cowork session changed." });
+          if (changed) ctx.push({ type: "conversation", conversation: structuredClone(conversation) });
+          return { ...json(200, { requestId: request_id, response: {}, persisted: true }), contentType: officialCodeControlContentType };
+        } catch {
+          return json(409, { error: "The Cowork permission mode could not be saved." });
+        } finally {
+          inFlight.delete(conversation);
+        }
+      }
+      if (binding || inFlight.has(conversation)) return json(409, { error: "This Cowork session can't change its model settings right now." });
       const previous = { model: conversation.model, effort: conversation.effort };
       inFlight.add(conversation);
       try {
@@ -186,19 +261,25 @@ export async function submitOfficialCoworkFollowup(
         inFlight.delete(conversation);
       }
     }
+    if (conversation.archived)
+      return json(404, { error: "Cowork session not found." });
     const stop = interrupt.safeParse(body);
-    if (stop.success && binding) {
-      if (stop.data.session_id && ![`session_${key}`, `cse_${key}`].includes(stop.data.session_id))
+    if (stop.success) {
+      if (!belongs(stop.data.session_id))
         return json(400, { error: "Invalid Cowork session." });
       const turn = conversation.turns.at(-1);
       if (turn?.status === "inProgress") {
         if (turn.id.startsWith("pending-") || !current())
           return json(409, { error: "The Cowork stop target is not available yet." });
+        const target = stop.data.events[0].payload.request.turn_target ?? {
+          turnId: turn.id,
+          turnCreatedAt: turn.createdAt,
+          conversationCreatedAt: conversation.createdAt,
+          ...(conversation.threadId ? { threadId: conversation.threadId } : {}),
+        };
         try {
           const result = await dispatcher.run({
-            ...frame, method: "interrupt", args: [conversation.id, {
-              turnId: turn.id, turnCreatedAt: turn.createdAt, conversationCreatedAt: conversation.createdAt,
-            }],
+            ...frame, method: "interrupt", args: [conversation.id, target],
           }, { context: ctx, identity });
           if (!activation() || (result as { status?: string } | undefined)?.status === "mismatch")
             return json(409, { error: "The Cowork turn changed before Stop." });
@@ -232,9 +313,20 @@ export async function submitOfficialCoworkFollowup(
     (e) => e.request.subtype === "apply_flag_settings",
   )?.request;
   const modelControl = controls.find(e => e.request.subtype === "set_model")?.request;
+  const permissionControl = controls.find(
+    (e) => e.request.subtype === "set_permission_mode",
+  )?.request;
   const thinkingControl = controls.find(
     (e) => e.request.subtype === "set_max_thinking_tokens",
   )?.request;
+  const permissionMode =
+    permissionControl?.subtype === "set_permission_mode"
+      ? permissionControl.mode === "bypassPermissions"
+        ? ("bypass" as const)
+        : permissionControl.mode
+      : undefined;
+  if (permissionMode && !permissionAllowed(permissionMode))
+    return json(403, { error: "This Cowork permission mode is not allowed." });
   let effort: z.infer<typeof codeEffortInput> | undefined;
   const model = modelControl?.subtype === "set_model" ? modelControl.model : conversation.model;
   if (binding && model !== conversation.model) return json(409, { error: "This computer cannot change the Cowork model." });
@@ -288,6 +380,7 @@ export async function submitOfficialCoworkFollowup(
   const hash = createHash("sha256")
     .update(JSON.stringify([message, effort ?? null, thinkingMode ?? null,
       ...(modelControl ? [{ model }] : []),
+      ...(permissionMode ? [{ permissionMode }] : []),
       ...(skillReferences.length ? [skillReferences] : []),
       ...(hasAttachments ? [{ images, files: referencedFiles.map(file => file.file_uuid.toLowerCase()) }] : [])]))
     .digest("hex");
@@ -374,6 +467,7 @@ export async function submitOfficialCoworkFollowup(
             attachments,
             ...(effort === undefined ? {} : { effort }),
             ...(thinkingMode === undefined ? {} : { thinkingMode }),
+            ...(permissionMode === undefined ? {} : { coworkPermissionMode: permissionMode }),
           },
         ]) as unknown[],
       },

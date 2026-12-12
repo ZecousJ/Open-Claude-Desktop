@@ -70,7 +70,7 @@ export function inlineDisplayHistory(
   ].flatMap((turn) =>
     "inlineAttachmentDisplays" in turn
       ? []
-      : turn.attachments.flatMap((attachment) => {
+      : (turn.attachments ?? []).flatMap((attachment) => {
           const key = inlineDisplayKey(turn.id, attachment.id);
           const value = projection.get(key);
           if (!value || seen.has(key)) return [];
@@ -196,7 +196,7 @@ export async function projectInlineAttachmentDisplays(
   const turns = [
     ...(conversation.savedBranches ?? []).flatMap((branch) => branch.turns),
     ...conversation.turns,
-  ];
+  ].map(turn => turn.attachments == null ? { ...turn, attachments: [] } : turn);
   if (
     turns.length > 5000 ||
     turns.some(
@@ -314,7 +314,7 @@ export async function projectInlineAttachmentDisplays(
         if (!data) {
           if (bytes + display.bytes > 3 * 1024 * 1024) {
             if ("inlineAttachmentDisplays" in turn && !display.quoteSource && display.kind !== "excerpt" &&
-                attachment.kind === "text" && attachment.size === display.bytes &&
+                display.fileName && attachment.kind === "text" && attachment.size === display.bytes &&
                 prepareDerivedTextAttachment({ ...display, extractedContent: "" }).name === attachment.name)
               fileNames.set(key, display.fileName);
             continue;
@@ -389,7 +389,7 @@ export async function projectInlineAttachmentDisplays(
               }
             : {}),
         });
-        if (!display.quoteSource && display.kind !== "excerpt") fileNames.set(key, display.fileName);
+        if (display.fileName && !display.quoteSource && display.kind !== "excerpt") fileNames.set(key, display.fileName);
       } catch {
         check();
       }

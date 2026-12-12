@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   artifactsRoute,
   conversationSnippets,
+  maxArtifactCatalogConversations,
 } from "../electron/official-ui/api/artifacts";
 import {
   organizationUuid,
@@ -256,8 +257,12 @@ test("strict bounded queries reject unsupported semantics and replayed changed c
     "q=" + "x".repeat(201),
     "unknown=true",
     "type=design-system",
-    "kind=page,document",
-    "rel=shared",
+    "kind=page,unknown",
+    "with_folder=false",
+    "through_folders=true&through_folders=true",
+    "audience=other",
+    "owner=not-an-id",
+    "last_viewed_after=not-a-date",
   ]) {
     assert.ok(
       [400, 501].includes((await f.run(`${list}&${query}`)).status),
@@ -274,6 +279,26 @@ test("strict bounded queries reject unsupported semantics and replayed changed c
     ).status,
     409,
   );
+});
+
+test("the official gallery filters owner-only snippets by access and the half-open date range", async () => {
+  const f = fixture();
+  const gallery = list + "&with_folder=true&through_folders=true&empty=exclude&limit=48&sort=last_viewed";
+  const first = await f.run(gallery);
+  assert.equal(first.status, 200);
+  assert.equal(first.data.artifacts.length, 2);
+  for (const query of ["rel=shared", "rel=template", "kind=page,document", "audience=users,org,public", "owner=22222222-2222-4222-8222-222222222222"]) {
+    const { status, data } = await f.run(gallery + "&" + query);
+    assert.equal(status, 200, query);
+    assert.deepEqual(data.artifacts, [], query);
+  }
+  const after = new Date(2).toISOString(), before = new Date(3).toISOString();
+  const match = await f.run(gallery + "&audience=owner&last_viewed_after=" + after + "&last_viewed_before=" + before);
+  assert.equal(match.data.artifacts.length, 2);
+  assert.deepEqual(match.data.audience_filter, ["owner"]);
+  assert.deepEqual(match.data.last_viewed_range, { after, before, snippets: "updated_at" });
+  assert.deepEqual((await f.run(gallery + "&last_viewed_before=" + after)).data.artifacts, []);
+  assert.deepEqual((await f.run(gallery + "&last_viewed_after=" + before)).data.artifacts, []);
 });
 
 test("incognito, native and other-owner sources are not relabeled as own chat snippets", async () => {
@@ -306,7 +331,9 @@ test("source, count and response limits report failures rather than silently tru
   assert.equal(
     (
       await fixture(
-        Array.from({ length: 201 }, (_, i) => conversation(String(i))),
+        Array.from({ length: maxArtifactCatalogConversations + 1 }, (_, i) =>
+          conversation(String(i)),
+        ),
       ).run(list)
     ).status,
     413,

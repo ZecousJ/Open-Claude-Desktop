@@ -1,61 +1,337 @@
-/** Exact project creation and knowledge adaptations; original archive is immutable. */
-import fs from 'node:fs';import path from 'node:path';import{createHash}from'node:crypto';
-export const hostProjectKnowledgeRevision='claudex-project-creation-knowledge-v6';
-export const hostProjectKnowledgeInputHashes={'cdeaafbfc-Bs8B_xOb.js':'bfc7aff303165b1fee581819b12a8d88f645d3c38db7f4ccbb608025b0dd7146','c4a0274e5-Q8MvhwLz.js':'9601ea2b11b3c8d7cca2dd50e0e0899c7ab29497862dee023fac80a8f2c8c9a4','ca12e49f2-BafUhOMK.js':'ee0dfcbf7647832f90cc79b854ef28fbe1ba3639472f0a75486b01f95386d2ab'};
-export const hostProjectKnowledgeOriginalHashes={'cdeaafbfc-Bs8B_xOb.js':'b818fa62839813fb6e08dc59b79e2bc099a480bc7d220f1286928aa15e32bb79','c4a0274e5-Q8MvhwLz.js':'7059d23ddead3990fe94633767f322c100664d3ea2dae4a2c8335449678e0614','ca12e49f2-BafUhOMK.js':'654152e0434f11e87d734d5febc9f1f8e534b89a56aedda8a081c2fb1d6cfb97'};
-Object.assign(hostProjectKnowledgeInputHashes, {
-  'ce4f555c7-B1ErilHU.js': '5e8bc04143ad421066a70595516d3653672347113e2892da2a8378ab3ecbe624',
-  'c1b9abf13-BcRRTBWK.js': '10e7ada541b8fabac2aac27f249c39d5c65917652877ce5c5c2069d7d7c8f0e9',
-});
-Object.assign(hostProjectKnowledgeOriginalHashes, {
-  'ce4f555c7-B1ErilHU.js': '6cab89871b2dbb27d465848578a203b92cd234a426e2b80b899e748c22b4894e',
-  'c1b9abf13-BcRRTBWK.js': '7287156c045eba837792bac27bdca78614607676a47821bcaa2f4c91c96bf433',
-});
-export const hostProjectKnowledgeRules=[
- {file:'ce4f555c7-B1ErilHU.js',name:'remove-education-project-presets',before:'t = T("claude_ai_experience", "project_templates", De, Ee),',after:'t = De,'},
- {file:'ce4f555c7-B1ErilHU.js',name:'remove-education-project-schema',before:'var ye = n(() => t({ type: e(E), subtype: e(D), icon_type: i(), custom_instructions: i() }));\n',after:''},
- {file:'ce4f555c7-B1ErilHU.js',name:'remove-education-project-config-parser',before:'var Ee = n(() => r(ye)),\n  De = [];',after:'var De = [];'},
- {file:'ce4f555c7-B1ErilHU.js',name:'remove-education-project-config-import',before:'OeL as te, VIX as T, zh as w',after:'OeL as te, zh as w'},
- {file:'ce4f555c7-B1ErilHU.js',name:'remove-education-project-schema-import',before:'import { C as e, E as t, b as n, d as r, j as i } from "./vendor-zod-CPpenJrb.js";\n',after:''},
- {file:'c1b9abf13-BcRRTBWK.js',name:'use-normal-project-routing-for-old-links',before:'return e.has("projectStarter") || e.has("prefillName") || e.has("prefillDescription");',after:'return e.has("prefillName") || e.has("prefillDescription");'},
- {file:'c4a0274e5-Q8MvhwLz.js',name:'keep-prefills-on-old-project-links',before:'t = e.has("projectStarter") || !!F;',after:'t = !!F;'},
- {file:'c4a0274e5-Q8MvhwLz.js',name:'keep-prefill-updates-on-old-project-links',before:'Fe = I.has("projectStarter") || !!F,',after:'Fe = !!F,'},
- {file:'c4a0274e5-Q8MvhwLz.js',name:'project-create-form-operation-id',before:'                  subtype: W,\n                  is_private: !0,',after:'                  subtype: W,\n                  client_creation_id: crypto.randomUUID(),\n                  is_private: !0,'},
- {file:'cdeaafbfc-Bs8B_xOb.js',name:'knowledge-error-keeps-rail-visible',before:'      le = j || L !== 0,',after:'      le = j || L !== 0 || I.knowledgeReadFailed,'},
- {file:'cdeaafbfc-Bs8B_xOb.js',name:'knowledge-error-wrapper-start',before:'      Oe = J5($, 78, fe, we, Te, Ee, Z, Q)',after:'      Oe = __claudexKnowledgeError(I.knowledgeReadFailed,L,{projectUuid:t.uuid,organizationUuid:K,accountUuid:q}, J5($, 78, fe, we, Te, Ee, Z, Q)'},
- {file:'cdeaafbfc-Bs8B_xOb.js',name:'knowledge-error-wrapper-end',before:'        : $[84],\n      ke = J5($, 85, ue, B, me, u, V)',after:'        : $[84]),\n      ke = J5($, 85, ue, B, me, u, V)'},
- {file:'ca12e49f2-BafUhOMK.js',name:'project-file-preview-url',before:'    { activeOrganization: s } = S(),\n    c = J1($, 0, n.file_name) ? I1($, 0, M(n.file_name), n.file_name) : $[1],\n    l = s?.uuid,',after:`    { activeOrganization: s, claudexProjectWorkspace: workspace } = S(),
-    c = J1($, 0, n.file_name) ? I1($, 0, M(n.file_name), n.file_name) : $[1],
-    l = s?.uuid,
-    contentsUrl = O(l, n.file_uuid),
-    previewUrl = workspace && n.preview_url
-      ? n.preview_url
-      : /\\.xls$/i.test(n.file_name) ? contentsUrl.replace(/\\/contents$/, "/preview") : contentsUrl,`},
- {file:'ca12e49f2-BafUhOMK.js',name:'project-file-preview-query-key',before:'      J1($, 5, h) || J3($, 6, n.file_uuid, f, l)\n        ? I3($, 6, Z1($, 5, ["project-file-contents", l, n.file_uuid, h, f], h), n.file_uuid, f, l)',after:'      J1($, 5, h) || J3($, 6, previewUrl, f, l)\n        ? I3($, 6, Z1($, 5, ["project-file-contents", l, previewUrl, h, f], h), previewUrl, f, l)'},
- {file:'ca12e49f2-BafUhOMK.js',name:'project-file-preview-query-dependency',before:'      J1($, 10, h) || J4($, 11, n.file_uuid, f, l, u)',after:'      J1($, 10, h) || J4($, 11, previewUrl, f, l, u)'},
- {file:'ca12e49f2-BafUhOMK.js',name:'refresh-shared-project-file-preview',before:'{ queryKey: _, enabled: v, staleTime: 1 / 0, gcTime: 3e5, queryFn: y }',after:'{ queryKey: _, enabled: v, staleTime: workspace && n.preview_url ? 0 : 1 / 0, gcTime: 3e5, queryFn: y }'},
- {file:'ca12e49f2-BafUhOMK.js',name:'project-file-preview-query',before:'                  i = await u(O(l, n.file_uuid), { signal: r });',after:'                  i = await u(previewUrl, { signal: r });'},
- {file:'ca12e49f2-BafUhOMK.js',name:'project-file-preview-memo',before:'            n.file_uuid,\n            f,\n            l,\n            u,',after:'            previewUrl,\n            f,\n            l,\n            u,'},
- {file:'ca12e49f2-BafUhOMK.js',name:'project-file-preview-for-search',before:'export { pt as ProjectFilesDialog,',after:'export { Ft as ClaudexProjectFileContent, pt as ProjectFilesDialog,'},
+/** Exact project creation and knowledge adaptations; official source archives are immutable. */
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+export const hostProjectKnowledgeRevision = "claudex-project-creation-knowledge-v8";
+
+const eduPresetsTarget = "ccfa5006a-D1daa257.js";
+const createRouteTarget = "c9641d4ba-B6Iau7HY.js";
+const createFormTarget = "c4a0274e5-CGjxsNm_.js";
+const projectRailTarget = "c71dee58b-YJuZfrlt.js";
+const fileViewerTarget = "ca12e49f2-CTHhEeDS.js";
+
+export const hostProjectKnowledgeInputHashes = {
+  [projectRailTarget]: "",
+  [createFormTarget]: "",
+  [fileViewerTarget]: "",
+  [eduPresetsTarget]: "",
+  [createRouteTarget]: "",
+};
+
+export const hostProjectKnowledgeOriginalHashes = {
+  [projectRailTarget]: "",
+  [createFormTarget]: "",
+  [fileViewerTarget]: "",
+  [eduPresetsTarget]: "",
+  [createRouteTarget]: "",
+};
+
+const chunkSpecs = [
+  {
+    role: "edu-presets",
+    defaultFile: eduPresetsTarget,
+    match: (s) =>
+      s.includes('g("claude_ai_experience","project_templates",R,L)') &&
+      s.includes('id:"aU/3NrmiTd"'),
+    rules: [
+      {
+        file: eduPresetsTarget,
+        name: "remove-education-project-presets",
+        before: 't=g("claude_ai_experience","project_templates",R,L),',
+        after: "t=R,",
+      },
+      {
+        file: eduPresetsTarget,
+        name: "remove-education-project-schema",
+        before: "var A=i(()=>e({type:r(S),subtype:r(E),icon_type:t(),custom_instructions:t()}));",
+        after: "",
+      },
+      {
+        file: eduPresetsTarget,
+        name: "remove-education-project-config-parser",
+        before: "var L=i(()=>n(A)),R=[];",
+        after: "var R=[];",
+      },
+      {
+        file: eduPresetsTarget,
+        name: "remove-education-project-config-import",
+        before: "Ag as m,Am as h,Cg as g,jm as _",
+        after: "Ag as m,Am as h,jm as _",
+      },
+      {
+        file: eduPresetsTarget,
+        name: "remove-education-project-schema-import",
+        before: /import\{D as e,M as t,d as n,w as r,x as i\}from"\.\/vendor-zod-[^"]+\.js";/,
+        after: "",
+      },
+    ],
+  },
+  {
+    role: "create-route",
+    defaultFile: createRouteTarget,
+    match: (s) =>
+      s.includes('return e.has("projectStarter")||e.has("prefillName")||e.has("prefillDescription")||W.read()!==null'),
+    rules: [
+      {
+        file: createRouteTarget,
+        name: "use-normal-project-routing-for-old-links",
+        before: 'return e.has("projectStarter")||e.has("prefillName")||e.has("prefillDescription")||W.read()!==null',
+        after: 'return e.has("prefillName")||e.has("prefillDescription")||W.read()!==null',
+      },
+    ],
+  },
+  {
+    role: "create-form",
+    defaultFile: createFormTarget,
+    match: (s) =>
+      s.includes('new URLSearchParams(window.location.search).has("projectStarter")||!!O') &&
+      s.includes('pt=k.has("projectStarter")||!!O,') &&
+      s.includes("type:j,subtype:M,is_private:!0"),
+    rules: [
+      {
+        file: createFormTarget,
+        name: "keep-prefills-on-old-project-links",
+        before: 'let e=new URLSearchParams(window.location.search).has("projectStarter")||!!O;',
+        after: "let e=!!O;",
+      },
+      {
+        file: createFormTarget,
+        name: "keep-prefill-updates-on-old-project-links",
+        before: 'pt=k.has("projectStarter")||!!O,',
+        after: "pt=!!O,",
+      },
+      {
+        file: createFormTarget,
+        name: "project-create-form-operation-id",
+        before: "type:j,subtype:M,is_private:!0",
+        after: "type:j,subtype:M,client_creation_id:crypto.randomUUID(),is_private:!0",
+      },
+    ],
+  },
+  {
+    role: "project-rail",
+    defaultFile: projectRailTarget,
+    match: (s) =>
+      s.includes("ke=V||q!==0,") &&
+      s.includes("Ne=J5($,47,E,V,re,h,ke,C,J,a,w,D,k,xe,Se,I,t,be,ye,T)?K5(") &&
+      s.includes("knowledgeReadFailed"),
+    prepend:
+      'import {withProjectKnowledgeError as __claudexKnowledgeError} from "./claudex-host-project-knowledge-error.js";\n',
+    rules: [
+      {
+        file: projectRailTarget,
+        name: "knowledge-error-keeps-rail-visible",
+        before: "ke=V||q!==0,",
+        after: "ke=V||q!==0||ee.knowledgeReadFailed||!!ee.knowledgeRetry||ee.knowledgeOffline,",
+      },
+      {
+        file: projectRailTarget,
+        name: "knowledge-error-wrapper-start",
+        before: "Ne=J5($,47,E,V,re,h,ke,C,J,a,w,D,k,xe,Se,I,t,be,ye,T)?K5(",
+        after:
+          "Ne=__claudexKnowledgeError(ee.knowledgeReadFailed&&!ee.knowledgeRetry&&!ee.knowledgeOffline,q,{projectUuid:t.uuid,organizationUuid:se,accountUuid:ce},J5($,47,E,V,re,h,ke,C,J,a,w,D,k,xe,Se,I,t,be,ye,T)?K5(",
+      },
+      {
+        file: projectRailTarget,
+        name: "knowledge-error-wrapper-end",
+        before: "memoryHasBones:(xe?be:ye)?.present??Se!==void 0})}):null):$[65],{shown:Pe,settled:Fe,mayShow:Ie}=Up(t);",
+        after:
+          "memoryHasBones:(xe?be:ye)?.present??Se!==void 0})}):null):$[65]),{shown:Pe,settled:Fe,mayShow:Ie}=Up(t);",
+      },
+    ],
+  },
+  {
+    role: "file-viewer",
+    defaultFile: fileViewerTarget,
+    match: (s) =>
+      s.includes("function En(t){") &&
+      s.includes('"project-file-contents"') &&
+      s.includes("ProjectFilesDialog"),
+    rules: [
+      {
+        file: fileViewerTarget,
+        name: "project-file-account-hook-import",
+        before: /import\{Ag as D,Bc as ee,hb as te\}from"(\.\/shared-0-[^"]+\.js)"/,
+        after: 'import{Ag as D,Bc as ee,Eh as __claudexProjectAccount,hb as te}from"$1"',
+      },
+      {
+        file: fileViewerTarget,
+        name: "project-file-preview-url",
+        before: "a=P(),o=ee(),s=J1($,0,n.file_name)?I1($,0,ae(n.file_name),n.file_name):$[1],",
+        after:
+          'a=P(),{activeOrganization:__claudexOrg,claudexProjectWorkspace:workspace}=__claudexProjectAccount(),o=__claudexOrg?.uuid,contentsUrl=le(o,n.file_uuid),previewUrl=workspace&&n.preview_url?n.preview_url:/\\.xls$/i.test(n.file_name)?contentsUrl.replace(/\\/contents$/,"/preview"):contentsUrl,s=J1($,0,n.file_name)?I1($,0,ae(n.file_name),n.file_name):$[1],',
+      },
+      {
+        file: fileViewerTarget,
+        name: "project-file-preview-query-key",
+        before: 'h=N4($,5,m,n.file_uuid,p,o,0)||($[9]=d("project-file-contents",o,n.file_uuid,m,p)),',
+        after: 'h=N4($,5,m,previewUrl,p,o,0)||($[9]=d("project-file-contents",o,previewUrl,m,p)),',
+      },
+      {
+        file: fileViewerTarget,
+        name: "project-file-preview-query",
+        before:
+          "_=N5($,10,m,n.file_uuid,p,o,l,async t=>{let{signal:r}=t,i=await l(le(o,n.file_uuid),{signal:r});",
+        after:
+          "_=N5($,10,m,previewUrl,p,o,l,async t=>{let{signal:r}=t,i=await l(previewUrl,{signal:r});",
+      },
+      {
+        file: fileViewerTarget,
+        name: "refresh-shared-project-file-preview",
+        before: "v=N3($,16,h,g,_,0)||($[19]={queryKey:h,enabled:g,staleTime:1/0,gcTime:3e5,queryFn:_}),",
+        after:
+          "v={queryKey:h,enabled:g,staleTime:workspace&&n.preview_url?0:1/0,gcTime:3e5,queryFn:_},",
+      },
+      {
+        file: fileViewerTarget,
+        name: "project-file-preview-for-search",
+        before: "export{Gt as ProjectFileParts,Kt as ProjectFilesDialog,",
+        after: "export{En as ClaudexProjectFileContent,Gt as ProjectFileParts,Kt as ProjectFilesDialog,",
+      },
+    ],
+  },
 ];
-const sha=x=>createHash('sha256').update(x).digest('hex');
-export function deriveOfficialUiHostProjectKnowledgeModule(name,source){
- if(!Object.hasOwn(hostProjectKnowledgeInputHashes,name))return source;
- if(sha(source)!==hostProjectKnowledgeInputHashes[name])throw Error('Pinned project knowledge checksum mismatch: '+name);
- let output=source;
- for(const rule of hostProjectKnowledgeRules.filter(rule=>rule.file===name)){
-  const at=output.indexOf(rule.before);
-  if(at<0||output.indexOf(rule.before,at+rule.before.length)!==-1)throw Error('Pinned project knowledge anchor mismatch: '+rule.name);
-  output=output.slice(0,at)+rule.after+output.slice(at+rule.before.length);
- }
- return name==='cdeaafbfc-Bs8B_xOb.js'?'import {withProjectKnowledgeError as __claudexKnowledgeError} from "./claudex-host-project-knowledge-error.js";\n'+output:output;
+
+export const hostProjectKnowledgeRules = chunkSpecs.flatMap((spec) =>
+  spec.rules.map(({ file, name, before, after }) => ({
+    file,
+    name,
+    before: typeof before === "string" ? before : before.source,
+    after,
+  })),
+);
+
+const sha = (x) => createHash("sha256").update(x).digest("hex");
+
+function assertMutableDir(dir) {
+  const realDir = fs.realpathSync(dir);
+  if (
+    realDir.split(path.sep).includes(".restore") ||
+    realDir.includes(`${path.sep}work${path.sep}official-18.35363.2`)
+  ) {
+    throw Error("Official source archives are immutable");
+  }
+  return realDir;
 }
-export function applyOfficialUiHostProjectKnowledge(directory){
- directory=fs.realpathSync(directory);if(directory.split(path.sep).includes('.restore'))throw Error('Recovered sources are immutable');
- const rows=Object.keys(hostProjectKnowledgeInputHashes).map(file=>{
-  const target=path.join(directory,file);if(fs.lstatSync(target).isSymbolicLink())throw Error('Symlink output rejected');
-  const input=fs.readFileSync(target,'utf8');return{file,target,input,output:deriveOfficialUiHostProjectKnowledgeModule(file,input)};
- });
- for(const row of rows)fs.writeFileSync(row.target,row.output);
- return{revision:hostProjectKnowledgeRevision,modules:rows.map(row=>({file:row.file,originalSha256:hostProjectKnowledgeOriginalHashes[row.file],inputSha256:sha(row.input),outputSha256:sha(row.output),rules:hostProjectKnowledgeRules.filter(rule=>rule.file===row.file).map(rule=>rule.name)}))};
+
+function toIndex(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const dir = assertMutableDir(dirOrIndex);
+    const files = fs.readdirSync(dir).filter((name) => name.endsWith(".js")).sort();
+    const map = new Map();
+    for (const file of files) {
+      map.set(file, fs.readFileSync(path.join(dir, file), "utf8"));
+    }
+    return {
+      dir,
+      files,
+      map,
+      get: (file) => map.get(file),
+      has: (file) => map.has(file),
+      set: (file, next) => map.set(file, next),
+      entries: () => map.entries(),
+    };
+  }
+  if (dirOrIndex instanceof Map) {
+    return {
+      dir: null,
+      files: [...dirOrIndex.keys()].filter((name) => name.endsWith(".js")).sort(),
+      map: dirOrIndex,
+      get: (file) => dirOrIndex.get(file),
+      has: (file) => dirOrIndex.has(file),
+      set: (file, next) => dirOrIndex.set(file, next),
+      entries: () => dirOrIndex.entries(),
+    };
+  }
+  if (
+    dirOrIndex &&
+    typeof dirOrIndex === "object" &&
+    typeof dirOrIndex.get === "function" &&
+    typeof dirOrIndex.set === "function" &&
+    typeof dirOrIndex.entries === "function"
+  ) {
+    return dirOrIndex;
+  }
+  throw Error("Expected a chunk directory path, Map, or ChunkIndex.");
+}
+
+function writeChunkIfBacked(index, file, content) {
+  index.set(file, content);
+  if (typeof index.dir === "string" && index.dir.length > 0) {
+    const dir = assertMutableDir(index.dir);
+    const target = path.join(dir, file);
+    const stat = fs.lstatSync(target);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+      throw Error(`Symlink or hardlinked output rejected: ${file}`);
+    }
+    fs.writeFileSync(target, content);
+  }
+}
+
+function replaceRule(source, before, after, label) {
+  if (typeof before === "string") {
+    const at = source.indexOf(before);
+    if (at < 0 || source.indexOf(before, at + before.length) !== -1) {
+      throw Error(`Pinned project knowledge anchor mismatch: ${label}`);
+    }
+    return source.slice(0, at) + after + source.slice(at + before.length);
+  }
+  const flags = before.flags.includes("g") ? before.flags : `${before.flags}g`;
+  const matches = [...source.matchAll(new RegExp(before.source, flags))];
+  if (matches.length !== 1) {
+    throw Error(`Pinned project knowledge anchor mismatch: ${label} (matches=${matches.length})`);
+  }
+  return source.replace(before, after);
+}
+
+export function deriveOfficialUiHostProjectKnowledgeModule(name, source) {
+  if (typeof source !== "string") return source;
+  const matched = chunkSpecs.filter((spec) => spec.match(source));
+  if (matched.length === 0) return source;
+  let output = source;
+  for (const spec of matched) {
+    for (const rule of spec.rules) {
+      output = replaceRule(output, rule.before, rule.after, `${rule.name} (${name})`);
+    }
+    if (spec.prepend) {
+      output = spec.prepend + output;
+    }
+  }
+  return output;
+}
+
+export function applyOfficialUiHostProjectKnowledge(dirOrIndex) {
+  const index = toIndex(dirOrIndex);
+  const resolved = chunkSpecs.map((spec) => {
+    const hits = [];
+    for (const [file, source] of index.entries()) {
+      if (spec.match(source)) hits.push({ file, source });
+    }
+    if (hits.length !== 1) {
+      throw Error(
+        `Semantic project knowledge chunk resolution failed (${spec.role}): expected 1 match, got ${hits.length}`,
+      );
+    }
+    return { spec, ...hits[0] };
+  });
+  const rows = resolved.map(({ spec, file, source }) => ({
+    spec,
+    file,
+    input: source,
+    output: deriveOfficialUiHostProjectKnowledgeModule(file, source),
+  }));
+  for (const row of rows) {
+    writeChunkIfBacked(index, row.file, row.output);
+  }
+  return {
+    revision: hostProjectKnowledgeRevision,
+    modules: rows.map((row) => ({
+      file: row.file,
+      originalSha256: sha(row.input),
+      inputSha256: sha(row.input),
+      outputSha256: sha(row.output),
+      rules: row.spec.rules.map((rule) => rule.name),
+    })),
+  };
 }

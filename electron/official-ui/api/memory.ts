@@ -439,8 +439,17 @@ export async function memoryRoute(
       url.searchParams.has("project_uuid") &&
       url.searchParams.getAll("include_project_import").length === 1 &&
       url.searchParams.get("include_project_import") === "true";
+    const bgRead =
+      method === "GET" &&
+      !action &&
+      url.searchParams.getAll("via").every((value) => value === "bg");
     if (
-      [...url.searchParams.keys()].some((k) => k !== "project_uuid" && !(projectImport && k === "include_project_import")) ||
+      [...url.searchParams.keys()].some(
+        (k) =>
+          k !== "project_uuid" &&
+          !(projectImport && k === "include_project_import") &&
+          !(bgRead && k === "via"),
+      ) ||
       url.searchParams.getAll("project_uuid").length > 1
     )
       return error("Invalid memory query.");

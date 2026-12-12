@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { BrowserWindow } from "electron";
+import { heldMessage } from "../../engine/code-limit-held";
+import { organizationUuid } from "../api/context";
 import type { NativeHost } from "./host";
 
 const publicId = z.string().regex(/^local_[0-9a-f-]{36}$/i);
@@ -18,6 +20,7 @@ export function registerCodeLimitAutoResumeNative(host: NativeHost) {
   };
   const track = (window: BrowserWindow) => {
     if (windows.has(window)) return;
+    quota.attend(window);
     const release = () => {
       quota.release(window);
       if (!window.isDestroyed())
@@ -36,10 +39,7 @@ export function registerCodeLimitAutoResumeNative(host: NativeHost) {
       const account = z.string().max(256).optional().parse(optOutAccount);
       if (account && account !== host.ctx.account()?.id)
         throw Error("This Code limit preference belongs to another account.");
-      if (host.caller) {
-        track(host.caller);
-        quota.attend(host.caller);
-      }
+      if (host.caller) track(host.caller);
       return quota.state(account);
     },
   );
@@ -56,6 +56,38 @@ export function registerCodeLimitAutoResumeNative(host: NativeHost) {
     if (!window) return;
     track(window);
     quota.hold(window, z.array(publicId).max(256).parse(ids));
+  });
+  host.on(
+    "LimitAutoResume.setLimitHeldMaySave",
+    (org: unknown, may: unknown) => {
+      check();
+      if (org !== organizationUuid(host.ctx.account()!.id))
+        throw Error(
+          "This Code draft preference belongs to another organization.",
+        );
+      quota.setHeldMaySave(z.boolean().parse(may));
+    },
+  );
+  host.on(
+    "LimitAutoResume.setLimitHeldMessages",
+    (session: unknown, messages: unknown) => {
+      check();
+      const window = host.caller;
+      if (!window) return;
+      track(window);
+      quota.setHeldMessages(
+        window,
+        publicId.parse(session),
+        z.array(heldMessage).parse(messages),
+      );
+    },
+  );
+  host.on("LimitAutoResume.takeLimitHeldMessages", () => {
+    check();
+    const window = host.caller;
+    if (!window) return [];
+    track(window);
+    return quota.takeHeldMessages(window);
   });
   const stop = quota.subscribe((state) =>
     host.emit("LimitAutoResume", "limitAutoResumeChanged", state),

@@ -30,6 +30,8 @@ import { lazyPiece } from "../ui/lazy-piece";
 import { Toaster } from "../ui/Toaster";
 
 const web = surface === "web";
+const officialDesktopSignIn = surface === "desktop" && typeof location !== "undefined" &&
+  new URLSearchParams(location.search).get("official-sign-in") === "1";
 
 /**
  * The signed-out pages and their stylesheet load on demand (package LOGIN):

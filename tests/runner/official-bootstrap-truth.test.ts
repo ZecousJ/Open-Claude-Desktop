@@ -69,6 +69,8 @@ test("the recovered network secrets gate is off on the browser host", async (t) 
   const desktop = await bootstrapOf({ ...ctx, readOnly: false });
   assert.equal(web.org_growthbook.features["1282688181"].defaultValue, false);
   assert.equal(desktop.org_growthbook.features["1282688181"].defaultValue, true);
+  assert.equal(web.org_growthbook.features["2974407705"].defaultValue, true);
+  assert.equal(desktop.org_growthbook.features["2974407705"].defaultValue, true);
 });
 
 test("recorded and missing bootstrap never confer vendor paid tiers, merchant or subscription", (t) => {

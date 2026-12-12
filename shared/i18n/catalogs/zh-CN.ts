@@ -1381,7 +1381,7 @@ const catalog: Record<string, string> = {
     "根据近期工作生成每周状态报告。在被要求提供更新或进度摘要时使用。",
   "Discard this draft?": "放弃这份草稿？",
   Categories: "类别",
-  "From Anthropic": "来自 Anthropic",
+  "From Anthropic": "来自 Claudex",
   "Upload a skill": "上传技能",
   "Add a skill to your workspace.": "向你的工作区添加技能。",
   "Skill file": "技能文件",
@@ -1906,7 +1906,7 @@ const catalog: Record<string, string> = {
     "当安全防护措施标记某条消息时，自动切换到其他模型以继续对话。关闭后，您的会话将暂停。适用于云端会话。",
   Ultracode: "Ultracode",
   "e.g. JetBrains Mono": "例如：JetBrains Mono",
-  "Anthropic Sans": "Anthropic Sans",
+  "Anthropic Sans": "Claudex Sans",
   "Prevent your computer from sleeping while a Code session is running, so long tasks can finish. Your display can still turn off. Closing the laptop lid will still put it to sleep.":
     "在 Code 会话运行期间阻止您的电脑进入睡眠，以便长时间任务能够完成。您的显示器仍可关闭。合上笔记本电脑盖子仍会使其进入睡眠。",
   "Automatically archive local sessions after a period of no activity. Sessions that are running or have background work are never archived, and a worktree with uncommitted changes is kept on disk.":
@@ -1941,7 +1941,7 @@ const catalog: Record<string, string> = {
   "Not available in cloud Code sessions, which don’t run on this computer.":
     "不适用于云端 Code 会话，这些会话不在此电脑上运行。",
   "An independent desktop client. Not affiliated with Anthropic or OpenAI.":
-    "独立的桌面客户端。与 Anthropic 或 OpenAI 无关联。",
+    "独立的桌面客户端。独立桌面客户端。",
   "Menu bar": "菜单栏",
   "System tray": "系统托盘",
   "Show Claudex in the menu bar.": "在菜单栏中显示 Claudex。",
@@ -2053,7 +2053,7 @@ const catalog: Record<string, string> = {
   "Guide users through a structured workflow for co-authoring documentation, proposals and technical specs.":
     "引导用户通过结构化的工作流程共同撰写文档、提案和技术规范。",
   "Suite of tools for creating elaborate, multi-component claude.ai HTML artifacts using modern frontend tooling.":
-    "一套用于借助现代前端工具创建复杂的多组件 claude.ai HTML 作品的工具。",
+    "一套用于借助现代前端工具创建复杂的多组件 Claudex HTML 作品的工具。",
   Render: "Render",
   "Deploy and manage services on Render: create web services, check deploy logs and roll back from Claudex.":
     "在 Render 上部署和管理服务：从 Claudex 中创建 Web 服务、查看部署日志并回滚。",
@@ -2334,7 +2334,7 @@ const catalog: Record<string, string> = {
   Stay: "留下",
   Leave: "离开",
   "Saved to .claude/launch.json in this folder. The server runs on this computer, outside the sandbox.":
-    "已保存到此文件夹中的 .claude/launch.json。服务器在此电脑上运行，位于沙盒之外。",
+    "已保存到此文件夹中的 .claudex/launch.json。服务器在此电脑上运行，位于沙盒之外。",
   "Save and start": "保存并启动",
   "Your administrator doesn't allow Claudex to use the browser on other websites.":
     "您的管理员不允许 Claudex 在其他网站上使用浏览器。",
@@ -2701,7 +2701,7 @@ const catalog: Record<string, string> = {
   "Added. It also uses {services}, which need signing in before Claudex can use them.":
     "已添加。它还使用 {services}，需要先登录，Claudex 才能使用。",
   "Make sure you trust a plugin before installing, updating, or using it. Plugins installed from marketplaces are not controlled by Anthropic, and Anthropic cannot verify that they will work as intended or that they won't change. See each plugin's homepage for more information.":
-    "安装、更新或使用插件前，请确保你信任它。从市场安装的插件不受 Anthropic 控制，Anthropic 无法验证它们是否会按预期工作或保持不变。更多信息请参阅各插件的主页。",
+    "安装、更新或使用插件前，请确保你信任它。从市场安装的插件不受 Claudex 控制，Claudex 无法验证它们是否会按预期工作或保持不变。更多信息请参阅各插件的主页。",
   "Updated tasks · {done} of {total} done":
     "已更新任务 · 已完成 {done}/{total}",
   "Bypass all permission checks and let Claudex work uninterrupted in folders you confirm. This works well for workflows like fixing lint errors or generating boilerplate code. Letting Claudex run arbitrary commands is risky and can result in data loss, system corruption, or data exfiltration (e.g., via prompt injection attacks).":
@@ -2856,9 +2856,9 @@ const catalog: Record<string, string> = {
   "Total cost": "累计费用",
   "Request URL": "请求地址",
   "OpenAI-compatible URL": "OpenAI 兼容地址",
-  "Anthropic-compatible URL": "Anthropic 兼容地址",
+  "Anthropic-compatible URL": "Messages API 地址",
   "OpenAI-compatible clients use this address; Anthropic clients use it without /v1.":
-    "OpenAI 兼容客户端使用此地址；Anthropic 客户端使用去掉 /v1 的地址。",
+    "OpenAI 兼容客户端使用此地址；Messages API 客户端使用去掉 /v1 的地址。",
   Rate: "倍率",
   "Click a model to copy its ID": "点击模型可复制其 ID",
   "ZecousAI users have all moved to the new Claudex":
@@ -5636,7 +5636,7 @@ const catalog: Record<string, string> = {
   "Start with worktree needs a Git repository.":
     "使用 worktree 启动需要 Git 仓库。",
   "Git is required to use a worktree.": "使用 worktree 需要 Git。",
-  "Inside project (.claude/worktrees)": "项目内（.claude/worktrees）",
+  "Inside project (.claude/worktrees)": "项目内（.claudex/worktrees）",
   "This prefix is reserved for protected branches": "此前缀保留给受保护的分支",
   "Use 1-40 letters, numbers, or . _ -": "请使用 1-40 个字母、数字或 . _ -",
   "This session runs in an isolated worktree, so its folder can't be changed.":
@@ -5707,7 +5707,7 @@ const catalog: Record<string, string> = {
     "这个差异太大，无法一次全部展开。请选择一个文件来展开。",
   "Files are collapsed for large diffs. Select a file to expand it.":
     "差异较大时文件会折叠。请选择一个文件来展开。",
-  "Anthropic Serif": "Anthropic Serif",
+  "Anthropic Serif": "Claudex Serif",
   OpenDyslexic: "OpenDyslexic",
   "Couldn’t save your change. Try again.": "无法保存你的更改。请重试。",
   "Push notifications to your phone aren’t available in Claudex yet.":
@@ -6688,27 +6688,27 @@ const catalog: Record<string, string> = {
     "使用此提示需要启用“{skillName}”技能。现在启用吗？",
   "Enable skill": "启用技能",
   "Create a reusable skill from our firm's template using anthropic-ppt-template-creator. Extract layouts, placeholders, and formatting standards. [attach firm_brand_template.pptx]":
-    "使用 anthropic-ppt-template-creator 从公司模板创建可复用的技能。提取布局、占位符和格式标准。[附加 firm_brand_template.pptx]",
+    "使用 claudex-ppt-template-creator 从公司模板创建可复用的技能。提取布局、占位符和格式标准。[附加 firm_brand_template.pptx]",
   "QC the attached management presentation using anthropic-fsi-deck-checker. Check for number consistency, data-narrative alignment, and formatting issues. [attach ProjectBravo_Mgmt_Presentation.pptx]":
-    "使用 anthropic-fsi-deck-checker 对附加的管理层演示文稿进行质量检查。检查数字一致性、数据与叙述的吻合度以及格式问题。[附加 ProjectBravo_Mgmt_Presentation.pptx]",
+    "使用 claudex-fsi-deck-checker 对附加的管理层演示文稿进行质量检查。检查数字一致性、数据与叙述的吻合度以及格式问题。[附加 ProjectBravo_Mgmt_Presentation.pptx]",
   "Create a DCF model for [ServiceNow] using anthropic-fsi-dcf-model-builder. Include 5-year projections, WACC calculation, terminal value via exit multiple, and sensitivity on discount rate and growth.":
-    "使用 anthropic-fsi-dcf-model-builder 为 [ServiceNow] 创建 DCF 模型。包含五年预测、WACC 计算、基于退出倍数的终值以及折现率和增长率的敏感性分析。",
+    "使用 claudex-fsi-dcf-model-builder 为 [ServiceNow] 创建 DCF 模型。包含五年预测、WACC 计算、基于退出倍数的终值以及折现率和增长率的敏感性分析。",
   "Create an earnings update for [CrowdStrike]'s Q3 FY2025 results using anthropic-fsi-earnings-analysis. Cover beat/miss vs. consensus, key drivers, guidance changes, and updated thesis.":
-    "使用 anthropic-fsi-earnings-analysis 为 [CrowdStrike] 的 2025 财年第三季度业绩创建财报更新。涵盖相对市场预期的超出或不及、关键驱动因素、指引变化和更新后的投资逻辑。",
+    "使用 claudex-fsi-earnings-analysis 为 [CrowdStrike] 的 2025 财年第三季度业绩创建财报更新。涵盖相对市场预期的超出或不及、关键驱动因素、指引变化和更新后的投资逻辑。",
   "Create a single-slide strip profile for [Snowflake] using anthropic-fsi-strip-profile. Include business overview, key metrics, valuation multiples, stock chart, and top shareholders.":
-    "使用 anthropic-fsi-strip-profile 为 [Snowflake] 创建单页条带式公司简介。包含业务概况、关键指标、估值倍数、股价走势图和主要股东。",
+    "使用 claudex-fsi-strip-profile 为 [Snowflake] 创建单页条带式公司简介。包含业务概况、关键指标、估值倍数、股价走势图和主要股东。",
   "Populate the attached pitch deck template with data from the Excel file using anthropic-fsi-pitch-deck. Map financials to appropriate slides and maintain formatting. [attach template.pptx and financials.xlsx]":
-    "使用 anthropic-fsi-pitch-deck 将 Excel 文件中的数据填入附加的路演演示文稿模板。将财务数据映射到相应幻灯片并保持格式。[附加 template.pptx 和 financials.xlsx]",
+    "使用 claudex-fsi-pitch-deck 将 Excel 文件中的数据填入附加的路演演示文稿模板。将财务数据映射到相应幻灯片并保持格式。[附加 template.pptx 和 financials.xlsx]",
   "Creating company research on [MongoDB] using anthropic-fsi-initiating-coverage. Start with Task 1 covering business model, competitive positioning, and key investment thesis points.":
-    "使用 anthropic-fsi-initiating-coverage 开展 [MongoDB] 公司研究。从任务 1 开始，涵盖商业模式、竞争定位和关键投资论点。",
+    "使用 claudex-fsi-initiating-coverage 开展 [MongoDB] 公司研究。从任务 1 开始，涵盖商业模式、竞争定位和关键投资论点。",
   "Create a competitive landscape analysis for [Datadog] using anthropic-fsi-competitive-analysis. Include a 2x2 positioning matrix against Splunk, Dynatrace, New Relic, and Elastic, with competitive moats and strategic implications.":
-    "使用 anthropic-fsi-competitive-analysis 为 [Datadog] 创建竞争格局分析。包含与 Splunk、Dynatrace、New Relic 和 Elastic 对比的 2x2 定位矩阵，以及竞争护城河和战略影响。",
+    "使用 claudex-fsi-competitive-analysis 为 [Datadog] 创建竞争格局分析。包含与 Splunk、Dynatrace、New Relic 和 Elastic 对比的 2x2 定位矩阵，以及竞争护城河和战略影响。",
   "Build an integrated 3-statement model using anthropic-fsi-3-statements. Populate the attached template with [Salesforce]'s FY2022-2024 historicals from their 10-K and project through FY2027. [attach template.xlsx and CRM 10-K.pdf]":
-    "使用 anthropic-fsi-3-statements 构建一体化三表模型。将 [Salesforce] 10-K 中 2022–2024 财年的历史数据填入附加模板，并预测至 2027 财年。[附加 template.xlsx 和 CRM 10-K.pdf]",
+    "使用 claudex-fsi-3-statements 构建一体化三表模型。将 [Salesforce] 10-K 中 2022–2024 财年的历史数据填入附加模板，并预测至 2027 财年。[附加 template.xlsx 和 CRM 10-K.pdf]",
   "Build a comps analysis for [Shopify] using anthropic-fsi-comps-analysis. Include 10 peers with EV/Revenue, EV/EBITDA, and P/E on LTM and NTM basis, plus implied valuation ranges.":
-    "使用 anthropic-fsi-comps-analysis 为 [Shopify] 创建可比公司分析。包含 10 家同行在 LTM 和 NTM 基础上的 EV/收入、EV/EBITDA 和市盈率，以及隐含估值区间。",
+    "使用 claudex-fsi-comps-analysis 为 [Shopify] 创建可比公司分析。包含 10 家同行在 LTM 和 NTM 基础上的 EV/收入、EV/EBITDA 和市盈率，以及隐含估值区间。",
   "Build a data pack for our IC using anthropic-fsi-datapack-builder. Standardize financials from the attached CIM including ARR growth, net retention, and rule of 40 metrics. [attach ProjectAlpha_CIM.pdf]":
-    "使用 anthropic-fsi-datapack-builder 为我们的投资委员会构建数据包。将附加 CIM 中的财务数据标准化，包括 ARR 增长、净留存率和 40 法则指标。[附加 ProjectAlpha_CIM.pdf]",
+    "使用 claudex-fsi-datapack-builder 为我们的投资委员会构建数据包。将附加 CIM 中的财务数据标准化，包括 ARR 增长、净留存率和 40 法则指标。[附加 ProjectAlpha_CIM.pdf]",
   "Get this as a document you can edit and share.":
     "将此内容制作成可编辑和分享的文档。",
   "Create a document": "创建文档",
@@ -7098,10 +7098,10 @@ const catalog: Record<string, string> = {
     "继续输入以搜索可添加的所有内容。",
   "Showing the top matches — refine your search to see more.":
     "显示最匹配的结果——优化搜索以查看更多。",
-  "This is a copy of a chat between Claudex and {sharedBy}. Content may include unverified or unsafe content that does not represent the views of Claudex. Shared snapshot may contain attachments and data not displayed here.":
-    "这是 Claudex 与 {sharedBy} 之间对话的副本。内容可能未经验证或不安全，不代表 Claudex 的观点。共享快照可能包含此处未显示的附件和数据。",
-  "This is a copy of a chat between Claudex and a user. Content may include unverified or unsafe content that does not represent the views of Claudex. Shared snapshot may contain attachments and data not displayed here.":
-    "这是 Claudex 与用户之间对话的副本。内容可能未经验证或不安全，不代表 Claudex 的观点。共享快照可能包含此处未显示的附件和数据。",
+  "This is a copy of a chat between Claudex and {sharedBy}. Content may include unverified or unsafe content that does not represent the views of Claudex.":
+    "这是 Claudex 与 {sharedBy} 之间对话的副本。内容可能未经验证或不安全，不代表 Claudex 的观点。",
+  "This is a copy of a chat between Claudex and a user. Content may include unverified or unsafe content that does not represent the views of Claudex.":
+    "这是 Claudex 与用户之间对话的副本。内容可能未经验证或不安全，不代表 Claudex 的观点。",
   "Thank you for helping keep Claudex safe and reliable. We’ll review your report as soon as possible.":
     "感谢你帮助 Claudex 保持安全可靠。我们会尽快审核你的举报。",
   "What will you build with artifacts?": "你想用作品构建什么？",
@@ -7807,7 +7807,7 @@ const catalog: Record<string, string> = {
   "Crop photo": "裁剪照片",
   Position: "位置",
   "{row} in {section}": "{section}中的{row}",
-  "Anthropic’s guidelines": "Anthropic 的准则",
+  "Anthropic’s guidelines": "Claudex 的准则",
   "Claudex will keep these in mind for this and any of your associated accounts across chats and Cowork within {guidelines}. {learnMore}.":
     "Claudex 会在{guidelines}范围内，在对话和 Cowork 中为此账户及所有关联账户记住这些指令。{learnMore}。",
   "Claudex will keep these in mind for this and any of your associated accounts across chats and Cowork within {guidelines}. {learnMore}":
@@ -8160,9 +8160,9 @@ const catalog: Record<string, string> = {
   "Review status": "审核状态",
   "Added to directory": "已添加到目录",
   "Made by": "开发者",
-  "Verified by Anthropic": "经 Anthropic 验证",
-  "Not verified by Anthropic": "未经 Anthropic 验证",
-  "Not reviewed by Anthropic": "未经 Anthropic 审核",
+  "Verified by Anthropic": "经 Claudex 验证",
+  "Not verified by Anthropic": "未经 Claudex 验证",
+  "Not reviewed by Anthropic": "未经 Claudex 审核",
   Support: "支持",
   Documentation: "文档",
   "Connected by default": "默认已连接",
@@ -8323,7 +8323,7 @@ const catalog: Record<string, string> = {
   carousel: "轮播",
   slide: "幻灯片",
   "Curated by {publisher}": "由{publisher}精选",
-  "Curated by Anthropic": "由 Anthropic 精选",
+  "Curated by Anthropic": "由 Claudex 精选",
   Explore: "探索",
   "Your custom connectors": "你的自定义连接器",
   "Custom connectors": "自定义连接器",
@@ -8348,24 +8348,24 @@ const catalog: Record<string, string> = {
   "Try a different search or clear your filters.":
     "请尝试其他搜索词或清除筛选条件。",
   "Verified — Anthropic has reviewed this connector for quality and security.":
-    "已验证 — Anthropic 已审核此连接器的质量和安全性。",
+    "已验证 — Claudex 已审核此连接器的质量和安全性。",
   "Verified — Anthropic has reviewed this plugin for quality and security.":
-    "已验证 — Anthropic 已审核此插件的质量和安全性。",
+    "已验证 — Claudex 已审核此插件的质量和安全性。",
   "This connector passed our automated checks but hasn’t been reviewed in depth by Anthropic.":
-    "此连接器通过了我们的自动检查，但未经 Anthropic 深入审核。",
+    "此连接器通过了我们的自动检查，但未经 Claudex 深入审核。",
   "This desktop extension hasn’t been reviewed in depth by Anthropic.":
-    "此桌面扩展未经 Anthropic 深入审核。",
+    "此桌面扩展未经 Claudex 深入审核。",
   "This plugin hasn’t been reviewed in depth by Anthropic.":
-    "此插件未经 Anthropic 深入审核。",
+    "此插件未经 Claudex 深入审核。",
   "You added this connector. Anthropic hasn’t reviewed it.":
-    "此连接器由你添加，未经 Anthropic 审核。",
+    "此连接器由你添加，未经 Claudex 审核。",
   "This extension was uploaded by your organization.": "此扩展由你的组织上传。",
   "Community connectors have undergone automated reviews but aren’t verified by Anthropic. We don’t control the tools they make available and can’t guarantee they’ll work as intended or won’t change, so only connect developers you trust.":
-    "社区连接器经过了自动审核，但未经 Anthropic 验证。我们无法控制它们提供的工具，也无法保证这些工具能按预期工作或不会发生变化，因此请仅连接你信任的开发者提供的连接器。",
+    "社区连接器经过了自动审核，但未经 Claudex 验证。我们无法控制它们提供的工具，也无法保证这些工具能按预期工作或不会发生变化，因此请仅连接你信任的开发者提供的连接器。",
   "Community desktop extensions aren’t verified by Anthropic. We don’t control the tools they make available and can’t guarantee they’ll work as intended or won’t change, so only install desktop extensions from developers you trust.":
-    "社区桌面扩展未经 Anthropic 验证。我们无法控制它们提供的工具，也无法保证这些工具能按预期工作或不会发生变化，因此请仅安装你信任的开发者提供的桌面扩展。",
+    "社区桌面扩展未经 Claudex 验证。我们无法控制它们提供的工具，也无法保证这些工具能按预期工作或不会发生变化，因此请仅安装你信任的开发者提供的桌面扩展。",
   "Community plugins aren’t verified by Anthropic. We don’t control the tools they make available and can’t guarantee they’ll work as intended or won’t change, so only add plugins from developers you trust.":
-    "社区插件未经 Anthropic 验证。我们无法控制它们提供的工具，也无法保证这些工具能按预期工作或不会发生变化，因此请仅添加你信任的开发者提供的插件。",
+    "社区插件未经 Claudex 验证。我们无法控制它们提供的工具，也无法保证这些工具能按预期工作或不会发生变化，因此请仅添加你信任的开发者提供的插件。",
   "Connectors let Claudex work with your team’s tools and data. Add them from the directory, or add a custom one.":
     "连接器让 Claudex 能使用团队的工具和数据。从目录中添加连接器，或添加自定义连接器。",
   "Connectors let Claudex work with your team’s tools and data. Add them from the directory.":
@@ -8457,7 +8457,7 @@ const catalog: Record<string, string> = {
   "This connector will use SSE transport, which is being deprecated. If you maintain this server, consider switching to streamable HTTP. You can change transport under Advanced on the next step.":
     "此连接器将使用即将弃用的 SSE 传输。如果您维护此服务器，请考虑改用流式 HTTP。您可以在下一步的高级设置中更改传输方式。",
   "Only use connectors from developers you trust. Anthropic does not control which tools developers make available and cannot verify that they will work as intended or that they won’t change.":
-    "仅使用您信任的开发者提供的连接器。Anthropic 无法控制开发者提供哪些工具，也无法验证这些工具是否按预期工作或会否发生变化。",
+    "仅使用您信任的开发者提供的连接器。Claudex 无法控制开发者提供哪些工具，也无法验证这些工具是否按预期工作或会否发生变化。",
   "Building an MCP server?": "正在构建 MCP 服务器？",
   "Report issues and subscribe to updates here": "在此报告问题并订阅更新",
   "Enter a valid OAuth client ID and secret.":
@@ -8664,7 +8664,7 @@ const catalog: Record<string, string> = {
   "Only .zip or .plugin files under 200 MB can be uploaded.":
     "只能上传 200 MB 以下的 .zip 或 .plugin 文件。",
   "The archive must contain a .claude-plugin/plugin.json manifest, or a top-level SKILL.md that declares the plugin’s components":
-    "压缩包必须包含 .claude-plugin/plugin.json 清单，或在顶层包含声明插件组件的 SKILL.md",
+    "压缩包必须包含 .claudex-plugin/plugin.json 清单，或在顶层包含声明插件组件的 SKILL.md",
   "You can upload up to 20 plugin files at a time.":
     "一次最多可上传 20 个插件文件。",
   "Plugin file": "插件文件",
@@ -8750,6 +8750,11 @@ const catalog: Record<string, string> = {
   "Claudex is working in 1 session. Quitting now will interrupt that work.":
     "Claudex 正在 1 个会话中工作。现在退出将中断该工作。",
   "Quit anyway": "仍然退出",
+  "Quit with unsaved work?": "有未保存的内容，仍要退出吗？",
+  "Reload with unsaved work?": "有未保存的内容，仍要重新加载吗？",
+  "Reload anyway": "仍然重新加载",
+  "Some of your work isn’t saved yet. Reloading now will lose it.": "部分内容尚未保存。现在重新加载会丢失这些内容。",
+  "Some of your work isn’t saved yet. Quitting now will lose it.": "部分内容尚未保存。现在退出会丢失这些内容。",
   "Failed to check for updates: {error}": "检查更新失败：{error}",
   "Claudex is working in {count} sessions. Quitting now will interrupt that work.":
     "Claudex 正在 {count} 个会话中工作。现在退出将中断该工作。",
@@ -9122,8 +9127,8 @@ const catalog: Record<string, string> = {
   "Couldn’t import sessions": "无法导入会话",
   "Find it in your session list.": "请在会话列表中查看。",
   "Find them in your session list.": "请在会话列表中查看。",
-  "Your claude.ai export didn’t import": "未能导入你的 claude.ai 导出文件",
-  "Claude.ai export": "Claude.ai 导出文件",
+  "Your claude.ai export didn’t import": "未能导入你的 Claudex 导出文件",
+  "Claude.ai export": "Claudex 导出文件",
   "Suggested tasks": "建议任务",
   "Put “{title}” in the message box": "将“{title}”放入消息框",
   "Delete “{title}”": "删除“{title}”",
@@ -9240,9 +9245,9 @@ const catalog: Record<string, string> = {
   "Your organization requires approval each time Claudex runs a workflow.":
     "你的组织要求 Claudex 每次运行工作流前都需批准。",
   "Claudex will no longer automatically verify code changes using the preview. You can still ask Claudex to verify manually. This setting is saved in .claude/launch.json for this project.":
-    "Claudex 将不再使用预览自动验证代码改动。你仍可以让 Claudex 手动验证。此设置保存在本项目的 .claude/launch.json 中。",
+    "Claudex 将不再使用预览自动验证代码改动。你仍可以让 Claudex 手动验证。此设置保存在本项目的 .claudex/launch.json 中。",
   "After editing code, Claudex will automatically start the preview server, verify changes, and share proof before completing its response. This setting is saved in .claude/launch.json for this project.":
-    "编辑代码后，Claudex 会自动启动预览服务器、验证改动，并在完成回复前给出证明。此设置保存在本项目的 .claude/launch.json 中。",
+    "编辑代码后，Claudex 会自动启动预览服务器、验证改动，并在完成回复前给出证明。此设置保存在本项目的 .claudex/launch.json 中。",
   "They let Claudex start your dev server and open pages here. Once they’re on, Claudex can use them in new sessions on your computer.":
     "有了它们，Claudex 可以启动你的开发服务器并在这里打开页面。开启后，Claudex 会在这台电脑上的新会话中使用它们。",
   "These lines changed after the review. Send the comment to Claudex instead.":
@@ -9518,11 +9523,11 @@ const catalog: Record<string, string> = {
   "Couldn’t load file.": "无法加载文件。",
   "No files to show.": "没有可显示的文件。",
   current: "当前",
-  "Import 1 Claude Code CLI session": "导入 1 个 Claude Code CLI 会话",
+  "Import 1 Claude Code CLI session": "导入 1 个 Claudex Code CLI 会话",
   "Import {count} Claude Code CLI sessions":
-    "导入 {count} 个 Claude Code CLI 会话",
+    "导入 {count} 个 Claudex Code CLI 会话",
   "found on this computer": "在此电脑上找到",
-  "Dismiss the Claude Code CLI import": "隐藏 Claude Code CLI 导入提示",
+  "Dismiss the Claude Code CLI import": "隐藏 Claudex Code CLI 导入提示",
   "New session in {project}": "在 {project} 中开启新会话",
   "Enter a name for the scheduled task.": "请输入定时任务名称。",
   "Schedule preview isn’t available on this service.":
@@ -9908,7 +9913,7 @@ const catalog: Record<string, string> = {
   "Imported {count} servers. They are disabled. Review and enable them in Developer → Edit config when you trust their commands.":
     "已导入 {count} 个服务器，均为停用状态。确认信任其命令后，可在“开发者 → 编辑配置”中查看并启用。",
   "Review servers from Claude Desktop, Claude Code user settings and Cursor user settings on this computer. Only supported local stdio configurations are offered. Environment credentials are preserved during import and hidden in this preview.":
-    "查看此电脑上的 Claude Desktop、Claude Code 用户设置和 Cursor 用户设置中的服务器。仅列出支持的本地 stdio 配置。导入时会保留环境变量中的凭据，且不会在此预览中显示。",
+    "查看此电脑上的 Claudex Desktop、Claudex Code 用户设置和 Cursor 用户设置中的服务器。仅列出支持的本地 stdio 配置。导入时会保留环境变量中的凭据，且不会在此预览中显示。",
   "MCP commands can access local files and services with your account’s permissions when enabled. Selected servers will be added disabled. Existing servers and their credentials are preserved.":
     "MCP 命令启用后可使用你的账户权限访问本地文件和服务。所选服务器将以停用状态添加。现有服务器及其凭据会保留。",
   "Checking local configurations…": "正在检查本地配置…",
@@ -11041,7 +11046,7 @@ const catalog: Record<string, string> = {
   "Fires on every matching event, which can use up your run limits quickly. Add a filter to narrow it down.":
     "每个匹配的事件都会触发，可能很快用完运行次数上限。添加筛选条件来缩小范围。",
   "Sessions fire with your Claudex settings, CLAUDE.md, and skills.":
-    "会话将使用你的 Claudex 设置、CLAUDE.md 和技能启动。",
+    "会话将使用你的 Claudex 设置、CLAUDEX.md 和技能启动。",
   "webhook|Event": "事件",
   Behavior: "行为",
   "Watch CI and review comments on PRs this scheduled task opens, and let Claudex push fixes.":
@@ -11115,4 +11120,50 @@ catalog["Response font saved."] = "回复字体已保存。";
 catalog["The response font save could not be confirmed. Reload settings to check its value; the frontend did not resend the change."] = "无法确认回复字体是否保存。请重新加载设置核对当前值；前端未重复发送修改。";
 catalog["The appearance save outcome could not be confirmed. Reload settings before retrying."] = "无法确认外观设置的保存结果。请重新加载并核对后再重试。";
 catalog["Experimental frontend — response font changes require current server appearance permission. Other changes remain independently restricted."] = "实验性前端：修改回复字体需要服务端当前外观设置权限，其他修改仍受各自限制。";
+catalog["Adding funds is not available right now."] = "当前暂时无法充值。";
+catalog["Loading account usage"] = "正在加载账户用量";
+catalog["No usage limits are listed."] = "暂无用量限额。";
+catalog["Resets"] = "重置时间";
+catalog["Back to artifacts"] = "返回作品";
+catalog["Something went wrong. Please try again."] = "出了点问题，请重试。";
+catalog["Refresh"] = "刷新";
+catalog["Balance"] = "余额";
+catalog["Usage could not be loaded."] = "无法加载使用情况。";
+catalog["Usage could not be loaded. Check the connection and retry."] = "无法加载使用情况，请检查网络连接后重试。";
+catalog["Inactive"] = "未激活";
+catalog["Loading"] = "加载中";
+catalog["Input"] = "输入";
+catalog["Output"] = "输出";
+catalog["Cache"] = "缓存";
+catalog["Model"] = "模型";
+catalog["Time"] = "时间";
+catalog["Group"] = "分组";
+catalog["Endpoint"] = "端点";
+catalog["Type"] = "类型";
+catalog["Effort"] = "思考强度";
+catalog["Images"] = "图片";
+catalog["Charged"] = "计费";
+catalog["Multiplier"] = "倍率";
+catalog["Total"] = "总计";
+catalog["IP"] = "IP";
+catalog["Client"] = "客户端";
+catalog["Tokens"] = "Token 数";
+catalog["Cost"] = "费用";
+catalog["Activity"] = "使用记录";
+catalog["Speed"] = "速度";
+catalog["Range"] = "时间范围";
+catalog["From"] = "开始";
+catalog["To"] = "结束";
+catalog["Request details"] = "请求详情";
+catalog["Requests"] = "请求数";
+catalog["Back"] = "返回";
+catalog["Actual Size"] = "实际大小";
+catalog["Clear Cache and Restart"] = "清除缓存并重启";
+catalog["Find"] = "查找";
+catalog["Go"] = "前往";
+catalog["Show Main Window"] = "显示主窗口";
+catalog["Split View"] = "分屏视图";
+catalog["Zoom In"] = "放大";
+catalog["Zoom In (alternate)"] = "放大";
+catalog["Zoom Out"] = "缩小";
 export default catalog;

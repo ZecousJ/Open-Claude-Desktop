@@ -19,8 +19,12 @@ import {
 import { compareVersions } from "../../shared/client-policy-rules";
 import { validClaudexVersion } from "../../shared/claudex-contract";
 import {
+  defaultReleaseChannel,
+  normalizeReleaseChannel,
+  parseReleaseChannel,
   updaterIntervals,
   type DesktopUpdaterConfig,
+  type ReleaseChannel,
 } from "../../shared/update-policy";
 import { ChecksumMismatch, downloadVerified, fileSha256 } from "./download";
 import {
@@ -46,6 +50,105 @@ export const firstCheckDelayMs = 90_000;
 /** While an update is staged, the feed is peeked for a newer release. */
 export const stagedPeekIntervalMs = 120 * 60 * 1000;
 
+const releaseChannelFileName = "release-channel.json";
+
+export function readStoredReleaseChannel(
+  userData: string,
+): ReleaseChannel | undefined {
+  try {
+    const raw = JSON.parse(
+      fs.readFileSync(path.join(userData, releaseChannelFileName), "utf8"),
+    ) as unknown;
+    if (typeof raw === "string") return parseReleaseChannel(raw);
+    if (raw && typeof raw === "object") {
+      const record = raw as Record<string, unknown>;
+      return parseReleaseChannel(record.releaseChannel ?? record.ancientJournal);
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeStoredReleaseChannel(
+  userData: string,
+  channel: ReleaseChannel,
+): void {
+  const normalized = normalizeReleaseChannel(channel);
+  fs.mkdirSync(userData, { recursive: true });
+  const file = path.join(userData, releaseChannelFileName);
+  const tmp = `${file}.tmp.${process.pid}`;
+  fs.writeFileSync(
+    tmp,
+    JSON.stringify({ releaseChannel: normalized, updatedAt: Date.now() }),
+    { mode: 0o600 },
+  );
+  fs.renameSync(tmp, file);
+}
+
+let activeReleaseChannel: ReleaseChannel = defaultReleaseChannel;
+let activeVoiceCallLive = false;
+const releaseChannelListeners = new Set<(channel: ReleaseChannel) => void>();
+
+export function getActiveReleaseChannel(): ReleaseChannel {
+  return activeReleaseChannel;
+}
+
+export function setActiveReleaseChannel(channel: ReleaseChannel): boolean {
+  const normalized = normalizeReleaseChannel(channel);
+  if (normalized === activeReleaseChannel) return false;
+  activeReleaseChannel = normalized;
+  releaseChannelListeners.forEach((listener) => listener(normalized));
+  return true;
+}
+
+export function onActiveReleaseChannelChanged(
+  listener: (channel: ReleaseChannel) => void,
+) {
+  releaseChannelListeners.add(listener);
+  return () => void releaseChannelListeners.delete(listener);
+}
+
+export function isActiveVoiceCallLive(): boolean {
+  return activeVoiceCallLive;
+}
+
+export function setActiveVoiceCallLive(live: boolean): void {
+  activeVoiceCallLive = live === true;
+}
+
+export interface UpdaterRuntimeBridge {
+  appUpdater: () =>
+    | {
+        status(): AppUpdateStatus;
+        check(options?: { manual?: boolean }): Promise<unknown>;
+      }
+    | undefined;
+  onAppUpdateStatus: (listener: () => void) => () => void;
+  relaunchToUpdate: (options?: { interrupt?: boolean }) => void;
+  getReleaseChannel: () => ReleaseChannel;
+  setReleaseChannel: (
+    next: ReleaseChannel,
+    options?: { applyNow?: boolean; userData?: string },
+  ) => boolean;
+  applyReleaseChannelToUpdater: (channel?: ReleaseChannel) => void;
+  isReleaseChannelAvailable: () => boolean;
+  releaseChannelUnsupportedCode: () => "msix_required" | undefined;
+  setVoiceCallLive: (live: boolean) => void;
+}
+
+let runtimeBridge: UpdaterRuntimeBridge | undefined;
+
+export function registerUpdaterRuntimeBridge(
+  bridge: UpdaterRuntimeBridge | undefined,
+) {
+  runtimeBridge = bridge;
+}
+
+export function getUpdaterRuntimeBridge(): UpdaterRuntimeBridge | undefined {
+  return runtimeBridge;
+}
+
 export interface UpdaterOptions {
   userData: string;
   currentVersion: string;
@@ -57,6 +160,7 @@ export interface UpdaterOptions {
   packaged: boolean;
   disableAutoUpdates?: boolean;
   maxVersion?: string;
+  channel?: ReleaseChannel;
   /** GET /api/v1/claudex/release for this build. */
   fetchRelease: () => Promise<UpdateRelease>;
   /** Windows: this install, read only when a release offers an app pack. */
@@ -74,6 +178,38 @@ export interface UpdaterOptions {
 
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+
+function canWriteWindowsInstallDir(installDir: string | undefined): boolean {
+  if (!installDir) return false;
+  let probe: string | undefined;
+  try {
+    if (!fs.statSync(installDir).isDirectory()) return false;
+    probe = path.join(
+      installDir,
+      `.claudex-write-probe-${process.pid}-${Math.random().toString(36).slice(2)}`,
+    );
+    const fd = fs.openSync(
+      probe,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+      0o600,
+    );
+    fs.closeSync(fd);
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    if (probe) {
+      try {
+        fs.unlinkSync(probe);
+      } catch {}
+    }
+    return false;
+  }
+}
+
+function isWindowsPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM";
+}
 
 const networkFailure = (error: unknown) =>
   /ERR_(EMPTY_RESPONSE|CONNECTION_(REFUSED|RESET)|CERT_|TUNNEL_CONNECTION_FAILED|BLOCKED_BY_)/i.test(
@@ -101,10 +237,12 @@ export class AppUpdater {
   private lastProgressEmit = 0;
   private config?: DesktopUpdaterConfig;
   private started = false;
+  private channel: ReleaseChannel;
   readonly dir: string;
 
   constructor(private readonly options: UpdaterOptions) {
     this.dir = updatesDir(options.userData);
+    this.channel = normalizeReleaseChannel(options.channel);
     this.current = {
       phase: "idle",
       supported: this.supported(),
@@ -135,6 +273,24 @@ export class AppUpdater {
     return this.menuVisible();
   }
 
+  getChannel(): ReleaseChannel {
+    return this.channel;
+  }
+
+  /**
+   * Switches the release channel (`stable` or `latest`). Unstages any build
+   * downloaded for the previous channel and returns true when the channel changed.
+   */
+  setChannel(next: ReleaseChannel): boolean {
+    const channel = normalizeReleaseChannel(next);
+    if (channel === this.channel) return false;
+    this.channel = channel;
+    this.clearStaged();
+    if (this.current.phase === "ready" || this.current.phase === "up-to-date")
+      this.set({ phase: "idle" });
+    return true;
+  }
+
   status(): AppUpdateStatus {
     const status = { ...this.current, supported: this.supported() };
     // A staged update that was already tried and is still here did not install.
@@ -156,7 +312,6 @@ export class AppUpdater {
     const staged = readStaged(this.dir);
     if (
       !staged ||
-      staged.kind === "win-nsis" ||
       (this.options.maxVersion &&
         compareVersions(staged.version, this.options.maxVersion) > 0) ||
       compareVersions(staged.version, this.options.currentVersion) <= 0
@@ -313,7 +468,11 @@ export class AppUpdater {
       this.set({ phase: "up-to-date", checkedAt });
       return { status: this.status() };
     }
-    const installed = release.appPack
+    const canUseAppPack =
+      Boolean(release.appPack) &&
+      (this.options.platform !== "win32" ||
+        canWriteWindowsInstallDir(this.options.windowsInstallDir));
+    const installed = canUseAppPack
       ? await this.options.installed?.().catch(() => undefined)
       : undefined;
     if (this.stopped) return { status: this.status() };
@@ -358,15 +517,6 @@ export class AppUpdater {
         });
       return { status: this.status(), plan };
     }
-    if (plan.kind === "win-nsis") {
-      this.set({
-        phase: "error",
-        version: plan.version,
-        checkedAt,
-        error: `Claudex ${plan.version} requires the Windows installer. Download it from claudex.zecous.cn/downloads.`,
-      });
-      return { status: this.status(), plan };
-    }
     const ready = this.staged();
     if (ready && ready.version === plan.version && ready.kind === plan.kind) {
       this.set({ phase: "ready", version: ready.version, checkedAt });
@@ -384,12 +534,13 @@ export class AppUpdater {
       }
       clearFailed(this.dir);
     }
-    return this.fetch(plan, checkedAt);
+    return this.fetch(plan, checkedAt, release);
   }
 
   private async fetch(
     plan: Extract<UpdatePlan, { action: "download" }>,
     checkedAt: number,
+    release?: UpdateRelease,
   ): Promise<CheckResult> {
     if (this.stopped) return { status: this.status(), plan };
     const file = path.join(this.dir, plan.fileName);
@@ -434,11 +585,30 @@ export class AppUpdater {
           throw new Error("Claudex's install folder isn't available.");
         const prepare =
           this.options.prepareWindowsAppPack ?? prepareWindowsAppPack;
-        const prepared = await prepare({
-          file,
-          version: plan.version,
-          installDir,
-        });
+        let prepared: string;
+        try {
+          prepared = await prepare({
+            file,
+            version: plan.version,
+            installDir,
+          });
+        } catch (error) {
+          if (release && isWindowsPermissionError(error)) {
+            const fallback = planUpdate(
+              release,
+              this.options.currentVersion,
+              this.options.platform,
+              this.options.arch,
+              this.options.linuxPackage,
+              undefined,
+            );
+            if (fallback.action === "download" && fallback.kind === "win-nsis") {
+              fs.rmSync(file, { force: true });
+              return this.fetch(fallback, checkedAt);
+            }
+          }
+          throw error;
+        }
         try {
           if (this.stopped) {
             discardWindowsAppPack(installDir, prepared);

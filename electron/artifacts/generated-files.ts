@@ -418,6 +418,7 @@ export function captureOutputFiles(
   blobs?: GeneratedBlobs,
   id = "outputs",
   types: ReadonlySet<string> = outputTypes,
+  skipPaths?: ReadonlySet<string>,
 ): GeneratedFile[] {
   const found: { filename: string; mtime: number }[] = [];
   let visited = 0;
@@ -433,7 +434,11 @@ export function captureOutputFiles(
       if (entry.name.startsWith(".")) continue;
       const filename = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (depth < 4 && !skippedFolders.has(entry.name))
+        if (
+          depth < 4 &&
+          !skippedFolders.has(entry.name) &&
+          !skipPaths?.has(path.resolve(filename))
+        )
           walk(filename, depth + 1);
       } else if (
         entry.isFile() &&

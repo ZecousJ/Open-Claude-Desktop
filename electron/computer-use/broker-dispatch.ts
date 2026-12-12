@@ -3,6 +3,7 @@ import type {
   ControlCall,
 } from "../../shared/computer-use";
 import { appKey, neverGranted, onDeniedList } from "./app-tiers";
+import { isNestedMacHelperApp } from "./drivers/cua-driver";
 import type { DriverApp, DriverMode } from "./driver-host";
 import {
   defaultMaxActionsPerTurn,
@@ -213,13 +214,15 @@ export async function resolve(
     () => [] as DriverApp[],
   );
   const installed = await this.deps.installedApps().catch(() => []);
+  const primaryRunning = running.filter((app) => !isNestedMacHelperApp(app));
   const byId =
     running.find((app) => appKey(app.id) === key) ??
     installed.find((app) => appKey(app.id) === key);
   const byName =
     byId ??
-    running.find((app) => appKey(app.name) === key) ??
-    installed.find((app) => appKey(app.name) === key);
+    primaryRunning.find((app) => appKey(app.name) === key) ??
+    installed.find((app) => appKey(app.name) === key) ??
+    running.find((app) => appKey(app.name) === key);
   if (!byName) return undefined;
   const path = installed.find(
     (app) => appKey(app.id) === appKey(byName.id),

@@ -3,8 +3,9 @@ import type { OfficialUiReadRequest, OfficialUiReadResponse } from "../../shared
 
 type Read = (request: OfficialUiReadRequest) => Promise<OfficialUiReadResponse>;
 
-export function preloadBootstrapCatalog(document: Document, fetch: typeof globalThis.fetch) {
-  const url = document.querySelector<HTMLLinkElement>('link[data-bootstrap-catalog]')?.href;
+export function preloadBootstrapCatalog(document: Document, fetch: typeof globalThis.fetch, locale = "zh-Hans") {
+  const language = locale.toLowerCase().startsWith("zh") ? "zh-Hans" : "en-US";
+  const url = document.querySelector<HTMLLinkElement>(`link[data-bootstrap-catalog="${language}"]`)?.href;
   return url ? fetch(url).then(async response => {
     if (!response.ok) throw Error("The bootstrap catalog is unavailable.");
     return bootstrapCatalog.parse(await response.json());

@@ -44,11 +44,17 @@ import {
 } from "../account/api-groups";
 import { apiProviderOf } from "../../shared/api-keys-api";
 import { preference } from "../../shared/settings-extras";
-import { RemoteBackend } from "../sub2api/backend";
+import {
+  RemoteBackend,
+  readBackendStartupCache,
+  readVaultOwner,
+  type BackendStartupCache,
+} from "../sub2api/backend";
+import { sub2apiProviderId } from "../sub2api/backend-support";
 import type { ClaudexBootstrapSource } from "../sub2api/claudex-bootstrap";
 import { type RemoteAccounts } from "../sub2api/identity";
-import { signInError } from "../sub2api/identity-support";
-import type { RemoteSession } from "../sub2api/session";
+import { remoteAccountId, signInError } from "../sub2api/identity-support";
+import { refreshRefusalReason, RemoteSession } from "../sub2api/session";
 
 /** How main opens and closes an account; remote sign-in goes through it too. */
 export interface AccountLifecycle {
@@ -115,6 +121,7 @@ export class RemoteHost {
     private ctx: AppContext,
     readonly backend: RemoteBackend,
     private offlineStartup = false,
+    private cachedStartup = false,
   ) {}
   /**
    * Follows the service while the account is open: a session the service
@@ -165,12 +172,37 @@ export class RemoteHost {
       this.ctx.store === store && this.ctx.accountActivationIdentity === generation;
     assertAccountOperationCurrent(current);
     // The plan's device key and model list replace the operator's providers.
-    await credentials.initialize([placeholderProvider(this.accounts)], current);
+    const placeholder = placeholderProvider(this.accounts);
+    const savedKeyIds = this.backend
+      .savedVaultKeyIds()
+      .filter((id) => id !== placeholder.id);
+    const initProviders = [
+      placeholder,
+      ...savedKeyIds.map((id) => ({ ...placeholder, id, routes: [] })),
+    ];
+    await credentials.initialize(initProviders, current);
     assertAccountOperationCurrent(current);
     if (this.offlineStartup) return;
+    if (
+      this.cachedStartup &&
+      this.backend.provider &&
+      credentials.canPersist &&
+      credentials.has(sub2apiProviderId)
+    ) {
+      this.backend.preferGroups(this.groupsInUse());
+      store.settings.providers = [this.backend.provider];
+      store.settings.activeProviderId = this.backend.provider.id;
+      this.followGroup();
+      this.modelsReadAt = Date.now();
+      if (typeof store.flushSettings === "function") store.flushSettings();
+      else store.flush();
+      return;
+    }
+    this.cachedStartup = false;
     diagnosticPhase = "host.backend_prepare";
     const provider = await this.backend.prepare(credentials, current);
     assertAccountOperationCurrent(current);
+    this.modelsReadAt = Date.now();
     diagnosticPhase = "host.groups_in_use";
     this.backend.preferGroups(this.groupsInUse());
     store.settings.providers = [provider];
@@ -178,7 +210,8 @@ export class RemoteHost {
     diagnosticPhase = "host.follow_group";
     this.followGroup();
     diagnosticPhase = "host.store_flush";
-    store.flush();
+    if (typeof store.flushSettings === "function") store.flushSettings();
+    else store.flush();
     } catch (error) { noteActivationPhase(error, diagnosticPhase); throw error; }
   }
   /** A device key that could not be stored encrypted is handed over at start. */
@@ -371,7 +404,8 @@ export class RemoteHost {
     store.settings.providers = [provider];
     store.settings.activeProviderId = provider.id;
     this.followGroup();
-    store.flush();
+    if (typeof store.flushSettings === "function") store.flushSettings();
+    else store.flush();
     engine.unavailableReason = this.unavailableReason;
     const beforeKeys = before?.routes?.map(({ keyId }) => keyId) ?? [];
     const nextKeys = provider.routes?.map(({ keyId }) => keyId) ?? [];
@@ -500,6 +534,88 @@ export class RemoteHost {
       accountForcedSignedOut(retiredStore, retiredGeneration);
     }
   }
+  /**
+   * Background live verification after a local-first cached startup: verifies
+   * the session with `client.me()` and refreshes bootstrap/models in parallel.
+   * Any 401 revocation triggers `signOut()` immediately; deltas push `service-changed`.
+   */
+  async verifyCachedStartup() {
+    if (!this.cachedStartup || !this.ready || this.ctx.remote !== this) return;
+    this.cachedStartup = false;
+    this.modelsReadAt = Date.now();
+    const beforeSnapshot = JSON.stringify({
+      plan: this.backend.planName,
+      catalog: this.backend.catalog,
+      models: this.backend.provider?.models,
+      unavailable: this.unavailableReason,
+    });
+    const perfTrace = process.env.CLAUDEX_PERF_TRACE === "1";
+    const perfT0 = perfTrace ? performance.now() : 0;
+    const verifyIdentity = async () => {
+      try {
+        const user = await this.session.authorized((token) =>
+          this.accounts.client.me(token),
+        );
+        if (this.ctx.remote !== this || !this.ready) return;
+        if (remoteAccountId(this.accounts.baseUrl, user.id) !== this.session.accountId) {
+          void this.signOut("session-expired");
+          return;
+        }
+        this.accounts.remember(user);
+      } catch (error) {
+        if (this.ctx.remote !== this || !this.ready) return;
+        if (error instanceof Sub2ApiError && error.status === 401) {
+          void this.signOut(refreshRefusalReason(error.code));
+          return;
+        }
+        if (
+          error instanceof Sub2ApiError &&
+          error.status === 0 &&
+          error.code === "UNREACHABLE"
+        ) {
+          this.offlineStartup = true;
+          if (this.ctx.engine) this.ctx.engine.unavailableReason = this.unavailableReason;
+          this.ctx.push({ type: "service-changed" });
+        }
+      }
+    };
+    const refreshCatalog = async () => {
+      if (this.ctx.remote !== this || !this.ready) return;
+      try {
+        await this.refreshModels();
+      } catch (error) {
+        if (this.ctx.remote !== this || !this.ready) return;
+        if (error instanceof Sub2ApiError && error.status === 401) {
+          void this.signOut(refreshRefusalReason(error.code));
+        }
+        return;
+      }
+      if (perfTrace) {
+        console.log(
+          `[perf] cached-startup background verify done: +${Math.round(performance.now() - perfT0)}ms (uptime=${Math.round(process.uptime() * 1000)}ms)`,
+        );
+      }
+      if (this.ctx.remote !== this || !this.ready) return;
+      const afterSnapshot = JSON.stringify({
+        plan: this.backend.planName,
+        catalog: this.backend.catalog,
+        models: this.backend.provider?.models,
+        unavailable: this.unavailableReason,
+      });
+      if (afterSnapshot !== beforeSnapshot) {
+        this.ctx.push({ type: "service-changed" });
+      }
+    };
+    // Verify identity immediately (revocation enforcement), and defer catalog/model
+    // refresh slightly so provider-service child spawns don't compete with first paint.
+    await verifyIdentity();
+    if (this.ctx.remote === this && this.ready && !this.offlineStartup) {
+      const timer = setTimeout(() => {
+        void refreshCatalog();
+      }, 1500);
+      timer.unref?.();
+    }
+  }
   /** The device key leaves the vault on sign-out; the service returns it at the next sign-in. */
   async release(credentials: ProviderCredentials | undefined) {
     // Nothing the service says about this session concerns the window any more.
@@ -508,6 +624,8 @@ export class RemoteHost {
       session.onSignedOut = undefined;
       session.onAuthIssue = undefined;
     }
+    this.backend.clearVaultOwner();
+    this.backend.clearStartupCache();
     const provider = this.backend.provider;
     if (provider && this.backend.keyInVault)
       await credentials
@@ -526,9 +644,12 @@ export async function activateRemote(
   callerCurrent?: AccountOperationCurrent,
   onPhase?: () => void,
   offline?: true,
+  startupCache?: BackendStartupCache,
 ) {
   assertAccountOperationCurrent(callerCurrent);
-  const remote = new RemoteHost(ctx, new RemoteBackend(accounts, session, ctx.dataRoot), offline);
+  const backend = new RemoteBackend(accounts, session, ctx.dataRoot);
+  const hydrated = Boolean(startupCache && backend.hydrateFromStartupCache(startupCache));
+  const remote = new RemoteHost(ctx, backend, offline, hydrated);
   remote.watch();
   const pending = lifecycle.activate(account, "", remote, callerCurrent);
   void pending.catch(() => {}); // Preserve observation if a synchronous callback supersedes this attempt.
@@ -574,6 +695,9 @@ export async function activateRemote(
     throw Error("The account did not finish opening.");
   remote.ready = true;
   lifecycle.ready?.();
+  if (hydrated) {
+    void remote.verifyCachedStartup();
+  }
   assertAccountOperationCurrent(current);
   if (ctx.activeAccount?.id !== account.id || ctx.remote !== remote)
     throw Error("The account changed while signing in.");
@@ -586,6 +710,42 @@ export async function restoreRemoteAccount(
   accounts: RemoteAccounts,
   lifecycle: AccountLifecycle,
 ) {
+  const record = accounts.file.load();
+  if (record && record.baseUrl === accounts.baseUrl && accounts.file.persistent) {
+    const cachedAccount = accounts.cachedAccount(record);
+    const vaultOwner = readVaultOwner(ctx.dataRoot);
+    const startupCache =
+      cachedAccount &&
+      vaultOwner &&
+      vaultOwner.accountId === record.accountId &&
+      vaultOwner.baseUrl === record.baseUrl
+        ? readBackendStartupCache(ctx.dataRoot, record.accountId, record.baseUrl, accounts.now())
+        : undefined;
+    if (cachedAccount && startupCache) {
+      const session = new RemoteSession(
+        accounts.client,
+        accounts.file,
+        record,
+        undefined,
+        accounts.now,
+      );
+      if (session.hasFreshAccessToken()) {
+        accounts.parked.remove(record.accountId);
+        await activateRemote(
+          ctx,
+          accounts,
+          lifecycle,
+          session,
+          cachedAccount,
+          undefined,
+          undefined,
+          undefined,
+          startupCache,
+        );
+        return;
+      }
+    }
+  }
   const restored = await accounts.restore(undefined, "startup");
   if (restored)
     await activateRemote(
@@ -618,7 +778,8 @@ export function keepWithinPolicy(ctx: AppContext, current: ClientPolicy) {
   const within = settingsWithinPolicy(ctx.store.settings, current);
   if (!within) return false;
   ctx.store.settings = within;
-  ctx.store.flush();
+  if (typeof ctx.store.flushSettings === "function") ctx.store.flushSettings();
+  else ctx.store.flush();
   return true;
 }
 

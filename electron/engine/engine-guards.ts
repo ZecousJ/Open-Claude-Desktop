@@ -244,7 +244,7 @@ export function sendCwd(this: Engine, input: SendInput, project?: Project) {
   return this.launcher
     ? this.remoteCwd(input, project)
     : (input.cwd ??
-        (existing?.mode === "code" ? existing.cwd : undefined) ??
+        existing?.cwd ??
         (projectOnly ? undefined : project?.cwd) ??
         path.join(this.spaceRoot, "workspace"));
 }

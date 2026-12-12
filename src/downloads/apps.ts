@@ -9,6 +9,10 @@ export interface AppDownloads {
   ios?: { version: string; url: string };
 }
 
+export function isDownloadsPath(pathname: string): boolean {
+  return /^\/downloads?\/?$/i.test(pathname);
+}
+
 const httpsUrl = (value: unknown) =>
   typeof value === "string" &&
   value.length <= 2000 &&

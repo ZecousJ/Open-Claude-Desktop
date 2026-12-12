@@ -86,12 +86,13 @@ import { LinkRequestError } from "./control-link";
 import type { HostedCodeRewindPatch } from "../../electron/engine/engine-history";
 import { modelFallbackSettings, type ModelFallbackPatch } from "../../shared/official-model-fallback";
 import { preference } from "../../shared/settings-extras";
-import type { CodeSettingsPatch } from "../../shared/official-code-settings";
+import { codeSettingsUpdate, type CodeSettingsPatch } from "../../shared/official-code-settings";
 import { officialCodeUserSettingsChecksum, type OfficialCodeUserSettings, type OfficialCodeUserSettingsEntries } from "../../shared/official-code-user-settings";
 
 /** How the store reaches webstore (the runner link, or a fake in tests). */
 export interface StoreTransport {
   request(op: WebRunnerOp, userId: number, body?: unknown): Promise<unknown>;
+  onWelcome?(listener: () => void): () => void;
 }
 
 /** The same restart note Store gives turns cut off by a restart. */
@@ -203,17 +204,29 @@ export function fitTurnDoc(
   };
   walk(copy.turn.items);
   leaves.sort((a, b) => b.length - a.length);
+  let over = byteLength(json) - limit;
+  let dirty = false;
   for (const leaf of leaves) {
-    const over = byteLength(json) - limit;
-    if (over <= 0) break;
+    if (over <= 0) {
+      if (dirty) {
+        json = JSON.stringify(copy);
+        dirty = false;
+        over = byteLength(json) - limit;
+      }
+      if (over <= 0) break;
+    }
     const text: string = leaf.owner[leaf.key];
     // Cut at least the overflow (bytes ≥ characters/4 for UTF-8 worst case).
     const keep = Math.max(0, text.length - over - truncatedNote.length - 64);
     const cut = Math.max(Math.floor(text.length / 2), text.length - keep);
-    leaf.owner[leaf.key] =
+    const next =
       text.slice(0, Math.max(0, text.length - cut)) + truncatedNote;
-    json = JSON.stringify(copy);
+    const saved = byteLength(text) - byteLength(next);
+    leaf.owner[leaf.key] = next;
+    dirty = true;
+    if (saved > 0) over -= saved;
   }
+  if (dirty) json = JSON.stringify(copy);
   if (byteLength(json) > limit)
     throw new Error("This reply is too large to store.");
   return { doc: copy, json };
@@ -225,6 +238,7 @@ const turnKey = (branchId: string | null, turnId: string): TurnKey =>
 
 interface SyncedConversation {
   meta: string;
+  docHash?: string;
   turns: Map<TurnKey, string>;
   /** Turn keys that were in progress at the last write. */
   running: Set<TurnKey>;
@@ -238,8 +252,8 @@ interface SyncedConversation {
   stoppedCodeTurns?: { conversationCreatedAt: number; turns: Map<string, number> };
 }
 
-type CodeMetadataPatch = Pick<Partial<Conversation>, "title" | "titleSetByUser" | "pinned" | "archived" | "keepAwake" | "codeAutoArchiveExempt" | "pullRequests">;
-type CoworkModelPatch = Pick<Partial<Conversation>, "model" | "effort">;
+type CodeMetadataPatch = Pick<Partial<Conversation>, "title" | "titleSetByUser" | "pinned" | "archived" | "keepAwake" | "codeAutoArchiveExempt" | "pullRequests" | "coworkPermissionMode">;
+type CoworkModelPatch = Pick<Partial<Conversation>, "model" | "effort" | "coworkPermissionMode">;
 type ChatMetadataPatch = Parameters<Store["persistChatMetadata"]>[1];
 type ConversationMetadataPatch = CodeMetadataPatch & ChatMetadataPatch;
 
@@ -258,6 +272,104 @@ interface PendingConversation {
   loaded?: Promise<Conversation>;
 }
 
+/**
+ * Sparse sidebar positions within webstore's valid range (`0 <= p < 1<<30`).
+ * Prepending or moving a conversation to the top assigns `head - STEP` (1 write)
+ * instead of shifting and serially rewriting every older conversation.
+ */
+const CONVERSATION_POSITION_ORIGIN = 1 << 28;
+const CONVERSATION_POSITION_STEP = 1024;
+const CONVERSATION_POSITION_MAX = (1 << 30) - 1;
+const CONVERSATION_WRITE_CONCURRENCY = 24;
+
+export function assignSparsePositions(
+  ids: readonly string[],
+  existing: ReadonlyMap<string, number>,
+): Map<string, number> {
+  const n = ids.length;
+  const result = new Map<string, number>();
+  if (!n) return result;
+  const rebalance = () => {
+    const out = new Map<string, number>();
+    const fitsSparse =
+      CONVERSATION_POSITION_ORIGIN + (n - 1) * CONVERSATION_POSITION_STEP <=
+      CONVERSATION_POSITION_MAX;
+    for (let i = 0; i < n; i++) {
+      out.set(
+        ids[i]!,
+        fitsSparse ? CONVERSATION_POSITION_ORIGIN + i * CONVERSATION_POSITION_STEP : i,
+      );
+    }
+    return out;
+  };
+  const present: { index: number; pos: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const pos = existing.get(ids[i]!);
+    if (
+      typeof pos === "number" &&
+      Number.isSafeInteger(pos) &&
+      pos >= 0 &&
+      pos <= CONVERSATION_POSITION_MAX
+    ) {
+      present.push({ index: i, pos });
+    }
+  }
+  if (!present.length) return rebalance();
+  // Longest strictly increasing subsequence of existing positions minimizes rewrites.
+  const tails: number[] = [];
+  const prev = new Array<number>(present.length).fill(-1);
+  for (let i = 0; i < present.length; i++) {
+    const v = present[i]!.pos;
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (present[tails[mid]!]!.pos < v) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) prev[i] = tails[lo - 1]!;
+    tails[lo] = i;
+  }
+  const anchors: { index: number; pos: number }[] = [];
+  for (let cur = tails[tails.length - 1]!; cur >= 0; cur = prev[cur]!) {
+    anchors.push(present[cur]!);
+  }
+  anchors.reverse();
+  for (const anchor of anchors) result.set(ids[anchor.index]!, anchor.pos);
+  // Leading gap [0 .. first.index - 1]
+  const first = anchors[0]!;
+  if (first.index > 0) {
+    if (first.pos < first.index * CONVERSATION_POSITION_STEP) return rebalance();
+    for (let i = 0; i < first.index; i++) {
+      result.set(ids[i]!, first.pos - (first.index - i) * CONVERSATION_POSITION_STEP);
+    }
+  }
+  // Interior gaps between consecutive anchors
+  for (let a = 0; a < anchors.length - 1; a++) {
+    const left = anchors[a]!;
+    const right = anchors[a + 1]!;
+    const count = right.index - left.index - 1;
+    if (count <= 0) continue;
+    if (right.pos - left.pos - 1 < count) return rebalance();
+    const step = Math.floor((right.pos - left.pos) / (count + 1));
+    for (let j = 1; j <= count; j++) {
+      result.set(ids[left.index + j]!, left.pos + j * step);
+    }
+  }
+  // Trailing gap [last.index + 1 .. n - 1]
+  const last = anchors[anchors.length - 1]!;
+  const trailing = n - 1 - last.index;
+  if (trailing > 0) {
+    if (last.pos + trailing * CONVERSATION_POSITION_STEP > CONVERSATION_POSITION_MAX) {
+      return rebalance();
+    }
+    for (let j = 1; j <= trailing; j++) {
+      result.set(ids[last.index + j]!, last.pos + j * CONVERSATION_POSITION_STEP);
+    }
+  }
+  return result;
+}
+
 export class CloudStore extends Store {
   readonly userId: number;
   /** webstore had no settings: the user's first time on the web. */
@@ -271,6 +383,8 @@ export class CloudStore extends Store {
   };
   /** Turn objects already hashed, for streamed writes (identity → hash). */
   private turnHashes = new WeakMap<Turn, string>();
+  /** Monotonic sparse sidebar positions keyed by conversation ID. */
+  private conversationPositions = new Map<string, number>();
   private running?: Promise<void>;
   private again?: "full" | "partial";
   private retryTimer?: NodeJS.Timeout;
@@ -286,6 +400,7 @@ export class CloudStore extends Store {
   private uncertainProjectCreations = new Map<string, Project>();
   private uncertainProjectDeletes = new Map<string, Set<string>>();
   private uncertainSettings = false;
+  private unsubscribeWelcome?: () => void;
   private visibilityMigration = false;
   private researchMigration = false;
   private pendingHistory?: {
@@ -302,6 +417,13 @@ export class CloudStore extends Store {
     this.settings = normalizeSettings(null);
     this.conversations = [];
     this.projects = [];
+    this.unsubscribeWelcome = this.transport.onWelcome?.(() => {
+      void this.reconcileUncertainWrites().catch((error) => {
+        this.log(
+          `claudex-runner: user ${this.userId} reconnect reconciliation failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    });
   }
 
   /** Opens the user's store: reads everything from webstore first. */
@@ -436,7 +558,7 @@ export class CloudStore extends Store {
       this.log(
         `claudex-runner: user ${this.userId} has ${rows.length} conversations; loaded the first ${kept.length}`,
       );
-    return new Map(kept.map(({ doc }, position) => [doc.conversation.id, { doc, position }]));
+    return new Map(kept.map(({ doc, position }) => [doc.conversation.id, { doc, position }]));
   }
 
   async loadHistory() {
@@ -464,6 +586,7 @@ export class CloudStore extends Store {
         await this.pages("store.turns.list", { conversationId: doc.conversation.id }, "turns")
       ).map((item) => parseTurnDoc(record(item, "turn")));
       const conversation = joinConversation(doc, turns);
+      this.conversationPositions.set(conversation.id, position);
       // Index what the service stored before normalizing interrupted turns and provisional rows.
       this.synced.conversations.set(
         conversation.id,
@@ -476,7 +599,185 @@ export class CloudStore extends Store {
         branch.turns = keepPromotedCompactions(branch.turns);
       interruptLeftTurns([conversation], String(this.userId));
       return conversation;
-    })();
+    })().catch((error) => {
+      row.loaded = undefined;
+      throw error;
+    });
+  }
+
+  get hasUncertainWrites() {
+    return this.uncertainSettings || this.uncertainConversationWrites.size > 0;
+  }
+
+  /**
+   * Reconciles quarantined settings and conversation writes after a transient
+   * link drop by reading authoritative state from webstore, refreshing `synced`,
+   * and clearing quarantine flags so subsequent writes succeed without reopening.
+   */
+  async reconcileUncertainWrites(): Promise<{ settings: boolean; conversations: string[] }> {
+    if (this.closed || this.closing || !this.hasUncertainWrites)
+      return { settings: false, conversations: [] };
+    let needsFlush = false;
+    const hasLocalUnsyncedTurns = (conversation: Conversation): boolean => {
+      if (conversation.turns.some((turn) => turn.status === "inProgress")) return true;
+      if (conversation.savedBranches?.some((branch) => branch.turns.some((turn) => turn.status === "inProgress"))) return true;
+      const before = this.synced.conversations.get(conversation.id);
+      if (!before) {
+        return (
+          conversation.turns.length > 0 ||
+          (conversation.savedBranches?.some((branch) => branch.turns.length > 0) ?? false)
+        );
+      }
+      const currentPos = this.conversationPositions.get(conversation.id) ?? 0;
+      const described = this.describe(conversation, currentPos, "full", before, false);
+      return (
+        described.changedTurns.length > 0 ||
+        described.state.turns.size !== before.turns.size ||
+        !isDeepStrictEqual(described.state.turns, before.turns)
+      );
+    };
+    const reconcileMetadataOnly = (
+      existing: Conversation,
+      doc: ConversationDoc,
+      position: number,
+    ) => {
+      const { turns: _t, savedBranches: _b, ...meta } = doc.conversation as Conversation;
+      for (const key of Object.keys(existing) as (keyof Conversation)[]) {
+        if (key !== "turns" && key !== "savedBranches" && !(key in meta)) {
+          delete existing[key];
+        }
+      }
+      Object.assign(existing, meta);
+      this.conversationPositions.set(existing.id, position);
+      const previous = this.synced.conversations.get(existing.id);
+      this.synced.conversations.set(existing.id, {
+        turns: new Map(),
+        running: new Set(),
+        ...previous,
+        meta: hash(JSON.stringify(doc) + "|" + position),
+      });
+    };
+    const result = await this.reserveExplicitWrite(async () => {
+      if (this.closed || this.closing || !this.hasUncertainWrites)
+        return { settings: false, conversations: [] };
+      let reconciledSettings = false;
+      const reconciledConversations: string[] = [];
+      if (this.uncertainSettings) {
+        try {
+          const settingsAnswer = record(
+            await this.request("store.settings.get", {}),
+            "settings",
+          );
+          const saved = settingsAnswer.settings;
+          this.settings = normalizeSettings(
+            saved && typeof saved === "object"
+              ? (saved as Record<string, any>)
+              : null,
+          );
+          this.synced.settings =
+            saved && typeof saved === "object" ? hash(JSON.stringify(saved)) : "";
+          this.uncertainSettings = false;
+          reconciledSettings = true;
+        } catch (error) {
+          this.log(
+            `claudex-runner: user ${this.userId} settings reconcile failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+      for (const id of [...this.uncertainConversationWrites]) {
+        if (this.closed || this.closing) break;
+        try {
+          const saved = record(
+            await this.request("store.conversations.get", { id }),
+            "conversation row",
+          );
+          if (this.closed || this.closing) break;
+          const existing = this.conversations.find((row) => row.id === id);
+          if (saved.doc === null) {
+            if (existing && hasLocalUnsyncedTurns(existing)) {
+              this.synced.conversations.delete(id);
+              this.uncertainConversationWrites.delete(id);
+              reconciledConversations.push(id);
+              needsFlush = true;
+              continue;
+            }
+            this.conversations = this.conversations.filter((row) => row.id !== id);
+            this.synced.conversations.delete(id);
+            this.conversationPositions.delete(id);
+            this.uncertainConversationWrites.delete(id);
+            reconciledConversations.push(id);
+            continue;
+          }
+          const doc = parseConversationDoc(record(saved.doc, "conversation"));
+          const position =
+            typeof saved.position === "number"
+              ? saved.position
+              : (this.conversationPositions.get(id) ?? 0);
+          if (existing && hasLocalUnsyncedTurns(existing)) {
+            reconcileMetadataOnly(existing, doc, position);
+            this.uncertainConversationWrites.delete(id);
+            reconciledConversations.push(id);
+            needsFlush = true;
+            continue;
+          }
+          const turns = (
+            await this.pages("store.turns.list", { conversationId: id }, "turns")
+          ).map((item) => parseTurnDoc(record(item, "turn")));
+          if (this.closed || this.closing) break;
+          // Re-check after awaiting turns in case engine events mutated local turns in flight.
+          const latest = this.conversations.find((row) => row.id === id);
+          if (latest && hasLocalUnsyncedTurns(latest)) {
+            reconcileMetadataOnly(latest, doc, position);
+            this.uncertainConversationWrites.delete(id);
+            reconciledConversations.push(id);
+            needsFlush = true;
+            continue;
+          }
+          const joined = joinConversation(doc, turns);
+          this.conversationPositions.set(id, position);
+          this.synced.conversations.set(
+            id,
+            this.describe(joined, position, "full", undefined, false).state,
+          );
+          joined.turns = keepPromotedCompactions(joined.turns);
+          for (const branch of joined.savedBranches ?? [])
+            branch.turns = keepPromotedCompactions(branch.turns);
+          interruptLeftTurns([joined], String(this.userId));
+          if (latest) {
+            for (const key of Object.keys(latest) as (keyof Conversation)[]) {
+              if (!(key in joined)) delete latest[key];
+            }
+            Object.assign(latest, joined);
+          } else if (this.historyLoaded) {
+            this.conversations.unshift(joined);
+          }
+          this.uncertainConversationWrites.delete(id);
+          reconciledConversations.push(id);
+        } catch (error) {
+          this.log(
+            `claudex-runner: user ${this.userId} conversation ${id} reconcile failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+      return { settings: reconciledSettings, conversations: reconciledConversations };
+    });
+    if (needsFlush && !this.closed && !this.closing) this.flush();
+    return result;
+  }
+
+  private positionMap(stored = this.conversations.filter((row) => !row.incognito)) {
+    const assigned = assignSparsePositions(
+      stored.map((row) => row.id),
+      this.conversationPositions,
+    );
+    this.conversationPositions = assigned;
+    return assigned;
+  }
+
+  private positionOf(conversation: Conversation) {
+    const stored = this.conversations.filter((row) => !row.incognito);
+    if (!stored.includes(conversation)) return -1;
+    return this.positionMap(stored).get(conversation.id) ?? -1;
   }
 
   /** Hashes of a conversation's rows, and the rows that differ from `before`. */
@@ -488,9 +789,11 @@ export class CloudStore extends Store {
     snapshotReports = true,
   ) {
     const { doc, turns } = splitConversation(conversation);
-    const meta = hash(JSON.stringify(doc) + "|" + position);
+    const docJson = JSON.stringify(doc);
+    const meta = hash(docJson + "|" + position);
     const state: SyncedConversation = {
       meta,
+      docHash: hash(docJson),
       turns: new Map(),
       running: new Set(),
     };
@@ -681,7 +984,7 @@ export class CloudStore extends Store {
       let outcome: "finished" | "unknown" = "finished";
       try {
         check();
-        const position = this.conversations.filter(row => !row.incognito).indexOf(conversation);
+        const position = this.positionOf(conversation);
         const staged = parseConversationDoc(JSON.stringify(splitConversation({ ...conversation, ...membership }).doc));
         const meta = hash(JSON.stringify(staged) + "|" + position);
         outcome = "unknown";
@@ -910,7 +1213,7 @@ export class CloudStore extends Store {
       }
       if (this.failures)
         throw new Error("Connectors could not be saved because an earlier history save failed.");
-      const position = this.conversations.filter(row => !row.incognito).indexOf(conversation);
+      const position = this.positionOf(conversation);
       const { doc } = splitConversation({ ...conversation, ...stagedPatch });
       const staged = JSON.parse(JSON.stringify(doc)) as ConversationDoc;
       const meta = hash(JSON.stringify(staged) + "|" + position);
@@ -982,7 +1285,7 @@ export class CloudStore extends Store {
         if (webSearch !== undefined) conversation.webSearch = webSearch;
         return;
       }
-      const position = this.conversations.filter(item => !item.incognito).indexOf(conversation);
+      const position = this.positionOf(conversation);
       const { doc } = splitConversation(next);
       // Freeze the exact request, including nested metadata, before yielding.
       const staged = JSON.parse(JSON.stringify(doc)) as ConversationDoc;
@@ -1069,7 +1372,7 @@ export class CloudStore extends Store {
   }
 
   async persistCodeSettings(patch: CodeSettingsPatch, current: () => boolean) {
-    return this.persistOfficialSettings(() => patch, current);
+    return this.persistOfficialSettings(() => codeSettingsUpdate(this.settings, patch), current);
   }
 
   async persistModelFallback(change: ModelFallbackPatch, current: () => boolean) {
@@ -1241,7 +1544,7 @@ export class CloudStore extends Store {
       const fields = patch ? Object.keys(patch) as (keyof ConversationMetadataPatch)[] : [];
       if (patch && fields.every(key => conversation[key] === patch[key])) return false;
       const before = fields.map(key => conversation[key]);
-      const position = this.conversations.filter(row => !row.incognito).indexOf(conversation);
+      const position = this.positionOf(conversation);
       const doc = patch ? parseConversationDoc(JSON.stringify(splitConversation({ ...conversation, ...patch }).doc)) : null;
       const lifecycle = patch === null || patch.archived !== undefined;
       if (lifecycle) this.reservedConversation = conversation;
@@ -1274,6 +1577,7 @@ export class CloudStore extends Store {
         if (!doc || !patch) {
           this.conversations = this.conversations.filter(row => row !== conversation);
           this.synced.conversations.delete(id);
+          this.conversationPositions.delete(id);
           return true;
         }
         const staged = JSON.stringify(doc);
@@ -1310,7 +1614,7 @@ export class CloudStore extends Store {
     await this.reserveExplicitWrite(async () => {
       check();
       const targetTurnId = conversation.turns[targetIndex]?.id;
-      const position = this.conversations.filter(row => !row.incognito).indexOf(conversation);
+      const position = this.positionOf(conversation);
       const before = this.synced.conversations.get(id);
       const active = this.describe(conversation, position, "full", before);
       if (!targetTurnId || !before || position < 0 || active.state.meta !== before.meta ||
@@ -1347,7 +1651,7 @@ export class CloudStore extends Store {
     };
     check();
     if (conversation.incognito) return;
-    const position = this.conversations.filter(c => !c.incognito).indexOf(conversation);
+    const position = this.positionOf(conversation);
     const expected = this.describe(conversation, position, "full").state.meta;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -1358,7 +1662,7 @@ export class CloudStore extends Store {
           check();
           await this.settled();
           check();
-          const nowPosition = this.conversations.filter(c => !c.incognito).indexOf(conversation);
+          const nowPosition = this.positionOf(conversation);
           if (this.describe(conversation, nowPosition, "full").state.meta !== expected ||
               this.synced.conversations.get(conversation.id)?.meta !== expected)
             throw new Error("The conversation save could not be confirmed. Its outcome may be unknown; do not retry automatically.");
@@ -1383,7 +1687,7 @@ export class CloudStore extends Store {
     };
     check();
     const describe = (conversation: Conversation) => {
-      const position = this.conversations.filter(row => !row.incognito).indexOf(conversation);
+      const position = this.positionOf(conversation);
       return this.describe(conversation, position, "full").state;
     };
     const sourceState = describe(source);
@@ -1429,7 +1733,7 @@ export class CloudStore extends Store {
     const stillSelected = () => current() && conversation.turns === selected;
     await this.confirmConversationMetadata(conversation, stillSelected);
     if (conversation.incognito) return;
-    const position = this.conversations.filter(c => !c.incognito).indexOf(conversation);
+    const position = this.positionOf(conversation);
     const saved = this.synced.conversations.get(conversation.id);
     if (
       !stillSelected() || !saved ||
@@ -1457,7 +1761,7 @@ export class CloudStore extends Store {
       ]);
       check();
       const synced = this.synced.conversations.get(conversation.id);
-      const position = this.conversations.filter(row => !row.incognito).indexOf(conversation);
+      const position = this.positionOf(conversation);
       const acknowledged = synced?.officialCodeQueue?.get(eventId) === expected;
       const metadata = this.describe(conversation, position, "full", synced).state.meta;
       if (!synced || (!acknowledged && synced.meta !== metadata))
@@ -1639,6 +1943,7 @@ export class CloudStore extends Store {
         await this.request("store.conversations.delete", { id });
         this.conversations = this.conversations.filter(conversation => conversation.id !== id);
         this.synced.conversations.delete(id);
+        this.conversationPositions.delete(id);
       }
     });
   }
@@ -1646,9 +1951,17 @@ export class CloudStore extends Store {
   /** Writes what is left and stops the timers (the context is closing). */
   async close() {
     this.closing = true;
+    this.unsubscribeWelcome?.();
+    this.unsubscribeWelcome = undefined;
     clearTimeout(this.streamTimer);
     this.streamTimer = undefined;
-    if (this.historyLoaded) await this.sync("full");
+    if (this.historyLoaded) {
+      await this.sync("full");
+      if (this.failures > 0)
+        this.log(
+          `claudex-runner: user ${this.userId} closed with ${this.failures} unsynced write failure(s)`,
+        );
+    }
     this.closed = true;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
@@ -1689,9 +2002,13 @@ export class CloudStore extends Store {
 
     // Conversations and their turns.
     const stored = this.conversations.filter((c) => !c.incognito);
+    const positions = this.positionMap(stored);
     const present = new Set<string>();
-    for (const [position, conversation] of stored.entries()) {
+    const orderedTasks: (() => Promise<void>)[] = [];
+    const rebalanceTasks: (() => Promise<void>)[] = [];
+    for (const conversation of stored) {
       present.add(conversation.id);
+      const position = positions.get(conversation.id)!;
       // A lost acknowledgement is not permission to overwrite the row with
       // either the staged candidate or the old live metadata.
       if (this.uncertainConversationWrites.has(conversation.id) ||
@@ -1713,36 +2030,64 @@ export class CloudStore extends Store {
         before,
       );
       if (unresolvedMove && before) {
-        const activeOrStoredTurns = changedTurns.filter(
-          row => row.doc.branchId === null || before.turns.has(row.key),
-        );
-        await this.putTurns(activeOrStoredTurns);
-        for (const { key } of activeOrStoredTurns) {
-          const digest = state.turns.get(key);
-          if (digest !== undefined) before.turns.set(key, digest);
+        if (!changedTurns.length) {
+          before.running = state.running;
+          before.stoppedCodeTurns = state.stoppedCodeTurns;
+          continue;
         }
-        before.running = state.running;
-        before.stoppedCodeTurns = state.stoppedCodeTurns;
+        orderedTasks.push(async () => {
+          const activeOrStoredTurns = changedTurns.filter(
+            row => row.doc.branchId === null || before.turns.has(row.key),
+          );
+          await this.putTurns(activeOrStoredTurns);
+          for (const { key } of activeOrStoredTurns) {
+            const digest = state.turns.get(key);
+            if (digest !== undefined) before.turns.set(key, digest);
+          }
+          before.running = state.running;
+          before.stoppedCodeTurns = state.stoppedCodeTurns;
+        });
         continue;
       }
-      if (!before || before.meta !== state.meta)
-        await this.putConversation(doc, position);
-      await this.putTurns(changedTurns.map((item) => item));
+      const metaChanged = !before || before.meta !== state.meta;
       const gone = before
         ? [...before.turns.keys()].filter((key) => !state.turns.has(key))
         : [];
-      if (gone.length)
-        await this.request("store.turns.delete", {
-          conversationId: conversation.id,
-          keys: gone.map((key) => {
-            const bar = key.indexOf("|");
-            return {
-              branchId: bar > 0 ? key.slice(0, bar) : null,
-              turnId: key.slice(bar + 1),
-            };
-          }),
-        });
-      this.synced.conversations.set(conversation.id, state);
+      if (!metaChanged && !changedTurns.length && !gone.length) {
+        this.synced.conversations.set(conversation.id, state);
+        continue;
+      }
+      const positionOnly =
+        !!before &&
+        before.docHash !== undefined &&
+        before.docHash === state.docHash &&
+        !changedTurns.length &&
+        !gone.length;
+      const run = async () => {
+        if (metaChanged) await this.putConversation(doc, position);
+        await this.putTurns(changedTurns);
+        if (gone.length)
+          await this.request("store.turns.delete", {
+            conversationId: conversation.id,
+            keys: gone.map((key) => {
+              const bar = key.indexOf("|");
+              return {
+                branchId: bar > 0 ? key.slice(0, bar) : null,
+                turnId: key.slice(bar + 1),
+              };
+            }),
+          });
+        this.synced.conversations.set(conversation.id, state);
+      };
+      if (positionOnly) rebalanceTasks.push(run);
+      else orderedTasks.push(run);
+    }
+    // Preserve sequential error-stop ordering for content/turn mutations; batch pure position rebalances.
+    for (const run of orderedTasks) await run();
+    for (let i = 0; i < rebalanceTasks.length; i += CONVERSATION_WRITE_CONCURRENCY) {
+      await Promise.all(
+        rebalanceTasks.slice(i, i + CONVERSATION_WRITE_CONCURRENCY).map((run) => run()),
+      );
     }
     if (mode === "partial") return;
     for (const id of [...this.synced.conversations.keys()])
@@ -1750,6 +2095,7 @@ export class CloudStore extends Store {
           !this.isAffectedByUncertainProjectDeletion(id)) {
         await this.request("store.conversations.delete", { id });
         this.synced.conversations.delete(id);
+        this.conversationPositions.delete(id);
       }
     for (const id of [...this.synced.projects.keys()])
       if (!projectIds.has(id) && !this.uncertainProjectDeletes.has(id)) {

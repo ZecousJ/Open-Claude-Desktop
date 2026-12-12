@@ -23,6 +23,7 @@ import { createOfficialCodeWorkspace } from "./code-workspace";
 import { installOfficialShareClipboard, readOfficialShareAddress } from "./share-link";
 import { officialShareId } from "../../shared/official-share-link";
 import { officialDesignWorkspaceDestination } from "../../shared/official-design-artifacts";
+import { officialExternalHelpUrl } from "../../shared/help-links";
 import { productFeedbackText, type ProductFeedbackAnswer } from "../../shared/product-feedback";
 import { readStartupPaint, startupSections, type StartupSection } from "./startup-paint";
 declare const __OFFICIAL_ENTRY__: string;
@@ -41,9 +42,15 @@ function preloadOriginalLocale(locale: string, fetch: typeof window.fetch, signa
         ? preloaded.responses[url].then(response => response.clone())
         : fetch(url, { signal, ...(version ? { cache: "force-cache" } : {}) }).catch(() => Response.error()),
   ]));
-  const bodies = Object.fromEntries([base, dynamic].map(url => {
+  const bodies = Object.fromEntries([base, dynamic].map((url, index) => {
     const body = preloaded?.locale === locale && preloaded.bodies?.[url] ||
-      responses[url].then(response => response.ok ? response.clone().json() : undefined);
+      responses[url].then((response) =>
+        response.ok
+          ? index === 0
+            ? response.clone().arrayBuffer().then((buffer) => [buffer])
+            : response.clone().json()
+          : undefined,
+      );
     void body.catch(() => {});
     return [url, body];
   }));
@@ -81,6 +88,12 @@ declare global {
     __claudexOfficialChatImagePath?: (address?: string) => string | undefined;
     __claudexTakeConfirmedCodeDraft?: (key: string) => boolean;
     __claudexCodeWorkspace?: ReturnType<typeof createOfficialCodeWorkspace>;
+    __claudexOfficialUserContentOrigin?: string;
+    __claudexMcpAppsSandboxUrl?: string;
+    __DESKTOP_3P_PUBLIC_CONFIG__?: Readonly<{
+      userContentRendererUrl: string;
+      mcpAppsSandboxProxyUrl: string;
+    }>;
     __claudexOfficialFrameBindings?: (
       frame: Window,
       document: Document,
@@ -117,15 +130,23 @@ export async function startOfficialFrame() {
   };
   const inputKey = (sessionId: string, uuid: string) =>
     sessionId.replace(/^(session|cse)_/, "") + ":" + uuid;
-  const recoverQueue = async (key: string, inventory: QueueInventory, organization?: string) => {
+  const recoverQueue = async (key: string, inventory: QueueInventory, opening: boolean, organization?: string) => {
     const state = JSON.stringify(inventory);
     const previous = codeQueues.get(key);
-    if (previous?.inventory === state) return;
+    const sessionId = `session_${key}`;
+    const publish = (messages: QueueMessage[]) => codeReceipts.dispatchEvent(new CustomEvent("queue", {
+      detail: { sessionId, messages },
+    }));
+    if (previous?.inventory === state) {
+      // Reopening an evicted Code session creates a fresh renderer store in the same frame.
+      if (opening && inventory.length && previous.messages.length === inventory.length)
+        publish(previous.messages);
+      return;
+    }
     const cached = new Map(previous?.messages.map((message) => [message.uuid, message]));
     const next = { inventory: state, messages: [] as QueueMessage[] };
     codeQueues.set(key, next);
     const current = () => !closed && bindings.isCurrent() && codeQueues.get(key) === next;
-    const sessionId = `session_${key}`;
     try {
       for (const { uuid, state } of inventory) {
         if (!current()) return;
@@ -146,9 +167,7 @@ export async function startOfficialFrame() {
           throw Error("Invalid queued Code input.");
         next.messages.push(message);
       }
-      if (current()) codeReceipts.dispatchEvent(new CustomEvent("queue", {
-        detail: { sessionId, messages: next.messages },
-      }));
+      if (current()) publish(next.messages);
     } catch {
       if (current()) codeQueues.delete(key);
     }
@@ -224,7 +243,7 @@ export async function startOfficialFrame() {
       if (Array.isArray(queue) && queue.every((entry) =>
         typeof entry?.uuid === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(entry.uuid) &&
         ["queued", "held", "sending", "unknown"].includes(entry.state)))
-        void recoverQueue(history.key, queue, request.codeOrganizationId);
+        void recoverQueue(history.key, queue, history.kind === "events" && history.cursor === null, request.codeOrganizationId);
       if (!Array.isArray(data)) return answer;
       let changed = false;
       for (const event of data) {
@@ -337,7 +356,8 @@ export async function startOfficialFrame() {
       window.__claudexConversationListsRevision = ++listRevision;
       window.dispatchEvent(new window.Event("claudex:conversation-lists-invalidated"));
     });
-    if (document.documentElement.dataset.buildId !== "79979f1379" ||
+    const allowedBuildIds = new Set(["18.35363.2-46c892d365", "46c892d365", "79979f1379"]);
+    if (!allowedBuildIds.has(document.documentElement.dataset.buildId ?? "") ||
         !document.getElementById("root") || !document.getElementById("portal-root"))
       throw Error("The official document failed its build contract.");
     let account: {
@@ -394,6 +414,10 @@ export async function startOfficialFrame() {
       if (!url || closed || !bindings.isCurrent()) return;
       return officialDesignWorkspaceDestination(url, location.origin);
     };
+    const externalHelpDestination = (url?: URL) => {
+      if (!url || closed || !bindings.isCurrent()) return;
+      return officialExternalHelpUrl(url, location.origin);
+    };
     const openShare = (address: string | URL | undefined) => {
       if (address === undefined || !URL.canParse(address, location.href)) return false;
       const id = officialShareId(new URL(address, location.href), location.origin, true);
@@ -406,6 +430,8 @@ export async function startOfficialFrame() {
       const url = parseAddress(address);
       const design = target === "_blank" && designWorkspaceDestination(url);
       if (design) return nativeOpen(design, target, "noopener,noreferrer");
+      const help = externalHelpDestination(url);
+      if (help) return nativeOpen(help, target || "_blank", "noopener,noreferrer");
       const auth = url?.origin === location.origin && officialConnectorAuthTarget("GET", url.pathname + url.search);
       if (target !== "mcp-auth" || !url || !auth || auth.kind !== "start" || auth.organizationId !== organization)
         return nativeOpen(address, target, features);
@@ -426,18 +452,47 @@ export async function startOfficialFrame() {
     };
     const openBlankLink = (event: MouseEvent) => {
       if (event.type === "auxclick" && event.button !== 1) return;
-      const link = event.target instanceof Element && event.target.closest("a[target='_blank']");
+      const link = event.target instanceof Element && event.target.closest("a[href]");
       if (!(link instanceof HTMLAnchorElement) || event.defaultPrevented) return;
-      const design = designWorkspaceDestination(parseAddress(link.href));
+      const parsed = parseAddress(link.href);
+      const isBlank = link.target === "_blank";
+      const design = designWorkspaceDestination(parsed);
       if (design) {
         event.preventDefault();
         nativeOpen(design, "_blank", "noopener,noreferrer");
-      } else if (event.type === "click" && openShare(link.href)) {
+        return;
+      }
+      const help = externalHelpDestination(parsed);
+      if (help) {
+        event.preventDefault();
+        nativeOpen(help, "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (isBlank && event.type === "click" && openShare(link.href)) {
         event.preventDefault();
       }
     };
     window.addEventListener("click", openBlankLink, { signal: abort.signal });
     window.addEventListener("auxclick", openBlankLink, { signal: abort.signal });
+    const nativeBeacon = navigator.sendBeacon?.bind(navigator);
+    if (nativeBeacon) {
+      Object.defineProperty(navigator, "sendBeacon", {
+        configurable: true,
+        value: (address: string | URL, data?: BodyInit | null) => {
+          const parsed = parseAddress(address);
+          if (
+            parsed &&
+            ((parsed.origin === location.origin &&
+              (parsed.pathname === "/api/v2/rum" ||
+                parsed.pathname.startsWith("/api/event_logging/") ||
+                /^\/(?:api|edge-api)\/(?:.*\/)?(?:events|log|telemetry)(?:\/|$)/.test(parsed.pathname))) ||
+              /(?:^|\.)(?:anthropic\.com|claude\.com|claude\.ai|sentry\.io|datadoghq\.com|statsigapi\.net|statsig\.com)$/i.test(parsed.hostname))
+          )
+            return true;
+          return nativeBeacon(address, data);
+        },
+      });
+    }
     window.EventSource = createOfficialEventSource(
       location.origin,
       bindings.read,
@@ -498,12 +553,17 @@ export async function startOfficialFrame() {
     if (closed || !bindings.isCurrent())
       throw new DOMException("The account changed.", "AbortError");
     const contentOrigin = officialUserContentOrigin(bindings.userContentOrigin, location.origin);
+    if (bindings.readBalance) {
+      const read = bindings.readBalance;
+      Object.defineProperty(window, "__claudexReadBalance", { value: read });
+    }
     const openBilling = bindings.openBilling;
-    if (openBilling)
-      Object.defineProperty(window, "__claudexBilling", {
-        value: async (trigger: unknown) =>
-          !closed && bindings.isCurrent() && trigger instanceof HTMLElement && openBilling(trigger),
-      });
+    if (openBilling) {
+      const open = async (trigger: unknown, recharge = false) =>
+        !closed && bindings.isCurrent() && trigger instanceof HTMLElement && openBilling(trigger, recharge);
+      Object.defineProperty(window, "__claudexBilling", { value: (trigger: unknown) => open(trigger) });
+      Object.defineProperty(window, "__claudexTopUp", { value: (trigger: unknown) => open(trigger, true) });
+    }
     const exportAccountData = bindings.exportAccountData;
     if (exportAccountData)
       Object.defineProperty(window, "__claudexAccountExport", {
@@ -589,13 +649,23 @@ export async function startOfficialFrame() {
       }),
     });
     const unavailablePreview = new URL("/official-preview-unavailable.html", location.origin).href;
+    const userContentRendererUrl = contentOrigin ?? unavailablePreview;
+    const mcpAppsSandboxProxyUrl = contentOrigin ? contentOrigin + mcpAppSandboxPath : unavailablePreview;
     Object.defineProperty(window, "__claudexOfficialUserContentOrigin", {
-      value: contentOrigin ?? unavailablePreview,
+      value: userContentRendererUrl,
       writable: false,
       configurable: false,
     });
     Object.defineProperty(window, "__claudexMcpAppsSandboxUrl", {
-      value: contentOrigin ? contentOrigin + mcpAppSandboxPath : unavailablePreview,
+      value: mcpAppsSandboxProxyUrl,
+    });
+    Object.defineProperty(window, "__DESKTOP_3P_PUBLIC_CONFIG__", {
+      value: Object.freeze({
+        userContentRendererUrl,
+        mcpAppsSandboxProxyUrl,
+      }),
+      writable: false,
+      configurable: false,
     });
     window.__claudexGeneratedFileBatch = createGeneratedFileBatch({
       organization,
@@ -665,14 +735,48 @@ export async function startOfficialFrame() {
     };
     const loadLocale = async () => {
       if (!window.__I18N_CATALOG_PRELOAD__) return;
-      const loader = await import(/* @vite-ignore */ __OFFICIAL_LOCALE_LOADER__);
-      await loader.Uo(window.__I18N_CATALOG_PRELOAD__.locale);
+      const bodies = Object.values(window.__I18N_CATALOG_PRELOAD__.bodies ?? {});
+      if (bodies.length > 0) await Promise.allSettled(bodies);
       performance.mark("claudex:frame-locale");
+    };
+    const onPreloadError = (event: Event) => {
+      if (closed || !bindings.isCurrent()) return;
+      const payload = (event as Event & { payload?: unknown }).payload;
+      const message =
+        payload instanceof Error
+          ? payload.message
+          : typeof payload === "string"
+            ? payload
+            : undefined;
+      window.parent.postMessage(
+        { type: "claudex:official-frame-preload-error", payload: message },
+        location.origin,
+      );
+    };
+    window.addEventListener("vite:preloadError", onPreloadError);
+    subscriptions.add(() => window.removeEventListener("vite:preloadError", onPreloadError));
+    let serifFontLoaded = false;
+    const loadSerifFont = async () => {
+      if (!document.fonts?.load) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const loaded = await Promise.race([
+          document.fonts.load("500 20px anthropic-serif", "Claudex").catch(() => []),
+          new Promise<[]>((resolve) => {
+            timer = setTimeout(() => resolve([]), 1500);
+          }),
+        ]);
+        serifFontLoaded = Array.isArray(loaded) && loaded.length > 0;
+      } catch {
+        serifFontLoaded = false;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
     };
     await Promise.all([
       prepareStorage(),
       loadLocale(),
-      document.fonts.load('500 20px anthropic-serif', 'Claudex'),
+      loadSerifFont(),
     ]);
     performance.mark("claudex:frame-resources");
     if (closed || !bindings.isCurrent())
@@ -689,7 +793,9 @@ export async function startOfficialFrame() {
     if (parentRoot.hasAttribute("data-official-home-boot")) {
       document.documentElement.dataset.claudexHomeStartup = "";
       const ready = new Set<StartupSection>();
+      const terminalBootReady = new Set(["error", "timeout", "login", "relaunch", "frame", "redirect"]);
       let lastLayout = "";
+      let safetyTimer: ReturnType<typeof setTimeout> | undefined;
       const reveal = () => {
         if (closed || !bindings.isCurrent() || !parentRoot.hasAttribute("data-official-home-boot")) {
           stop();
@@ -697,11 +803,15 @@ export async function startOfficialFrame() {
         }
         const bootResult = document.documentElement.dataset.bootUiReady;
         const rail = window.parent.document.getElementById("official-home-boot-rail");
-        const paint = readStartupPaint(document, parentRoot.dataset.officialBootRoute === "chat",
-          !rail || window.parent.getComputedStyle(rail).display === "none");
+        const paint = readStartupPaint(
+          document,
+          parentRoot.dataset.officialBootRoute === "chat",
+          !rail || window.parent.getComputedStyle(rail).display === "none",
+          serifFontLoaded,
+        );
         const before = ready.size;
         for (const section of paint.ready) ready.add(section);
-        if (bootResult === "error" || bootResult === "timeout")
+        if (bootResult && terminalBootReady.has(bootResult))
           for (const section of startupSections) ready.add(section);
         const layout = `${paint.sidebarWidth}:${paint.composerTop}`;
         if (ready.size !== before || layout !== lastLayout) {
@@ -719,10 +829,20 @@ export async function startOfficialFrame() {
       document.addEventListener("animationend", reveal, true);
       document.addEventListener("transitionend", reveal, true);
       const stop = () => {
+        if (safetyTimer !== undefined) {
+          clearTimeout(safetyTimer);
+          safetyTimer = undefined;
+        }
         observer.disconnect();
         document.removeEventListener("animationend", reveal, true);
         document.removeEventListener("transitionend", reveal, true);
       };
+      safetyTimer = setTimeout(() => {
+        stop();
+        delete parentRoot.dataset.officialHomeBoot;
+        if (!closed && bindings.isCurrent())
+          window.parent.postMessage("claudex:official-home-painted", location.origin);
+      }, 5000);
       subscriptions.add(stop);
       reveal();
     }

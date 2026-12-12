@@ -610,23 +610,14 @@ test("installing re-verifies the file and passes paths as arguments, not code", 
   // ended with Claudex before it could install), with its paths quoted.
   assert.equal(calls.length, 1);
   const script = encodedScript(calls[0].args);
-  assert.match(
-    script,
-    /Register-ScheduledTask -TaskName 'Claudex Update 99 [a-f0-9-]+'/,
-  );
-  assert.match(
-    script,
-    /Start-ScheduledTask -TaskName 'Claudex Update 99 [a-f0-9-]+'/,
-  );
+  assert.match(script, /Document\.Application\.ShellExecute/);
+  assert.match(script, /Test-Path -LiteralPath \$ready/);
   assert.match(
     script,
     /-InstallDir "C:\\Users\\a b\\AppData\\Local\\Programs\\Claudex"/,
   );
   assert.match(script, /-Relaunch 1 /);
-  assert.match(
-    script,
-    /-ExeName Claudex\.exe -TaskName "Claudex Update 99 [a-f0-9-]+"/,
-  );
+  assert.match(script, /-ExeName Claudex\.exe -Ready /);
   assert.equal(readStaged(dir)?.attempts, 1);
   // A file changed after verification is not installed.
   fs.writeFileSync(file, "tampered");
@@ -649,7 +640,7 @@ test("installing re-verifies the file and passes paths as arguments, not code", 
   );
 });
 
-test("without the Task Scheduler the Windows helper starts directly", async (t) => {
+test("when Explorer fails to launch the Windows NSIS helper, startInstall fails without spawning an in-job helper", async (t) => {
   const dir = temporary(t);
   const file = path.join(dir, "Claudex-Setup-0.0.2.exe");
   fs.writeFileSync(file, "installer");
@@ -663,24 +654,22 @@ test("without the Task Scheduler the Windows helper starts directly", async (t) 
   };
   writeStaged(dir, staged);
   const calls: { command: string; args: string[] }[] = [];
-  await startInstall({
-    dir,
-    staged,
-    relaunch: true,
-    pid: 7,
-    execPath: "C:\\Claudex\\Claudex.exe",
-    platform: "win32",
-    env: { SystemRoot: "C:\\Windows" },
-    spawnImpl: fakeSpawn(calls, 1),
-  });
-  assert.equal(calls.length, 2);
+  await assert.rejects(
+    startInstall({
+      dir,
+      staged,
+      relaunch: true,
+      pid: 7,
+      execPath: "C:\\Claudex\\Claudex.exe",
+      platform: "win32",
+      env: { SystemRoot: "C:\\Windows" },
+      spawnImpl: fakeSpawn(calls, 1),
+    }),
+    /helper couldn't start/,
+  );
+  assert.equal(calls.length, 1);
   assert.ok(calls[0].args.includes("-EncodedCommand"));
-  const args = calls[1].args;
-  assert.equal(calls[1].command, "C:\\Windows\\System32\\conhost.exe");
-  assert.equal(args[0], "--headless");
-  assert.ok(args.includes("-File"));
-  assert.equal(args[args.indexOf("-InstallDir") + 1], "C:\\Claudex");
-  assert.equal(args[args.indexOf("-Relaunch") + 1], "1");
+  assert.match(encodedScript(calls[0].args), /Document\.Application\.ShellExecute/);
 });
 
 test("an install that cannot start still counts as an attempt, so the retry shows at the next start", async (t) => {
@@ -715,6 +704,7 @@ test("an install that cannot start still counts as an attempt, so the retry show
 });
 
 test("the helper scripts are fixed text and the Windows one installs silently for this user", () => {
+  assert.match(macApplyScript, /codesign --verify -R="anchor apple generic/);
   assert.match(windowsApplyScript, /\/S \/currentuser \/D=\$InstallDir/);
   for (const script of [macApplyScript, windowsApplyScript, macRelaunchScript])
     assert.ok(!script.includes("${"), "no template splicing");
@@ -1179,17 +1169,47 @@ test("a cached Windows app pack becomes ready only once extraction and version v
   assert.equal(updater.status().phase, "idle");
 });
 
-test("an incompatible Windows release stays available for manual installation", async (t) => {
-  const { dir, options, staged } = await appPackFixture(t, "0.0.3");
-  writeStaged(dir, { ...staged, kind: "win-nsis" });
+test("an incompatible Windows release falls back to downloading and staging the signed Windows installer", async (t) => {
+  const { dir, options } = await appPackFixture(t, "0.0.3");
+  const installerPayload = Buffer.from("signed-claudex-nsis-installer-0.0.3");
+  const installerSha = sha(installerPayload);
+  const downloadedUrls: string[] = [];
   const updater = new AppUpdater({
     ...options,
     installed: async () => undefined,
-    download: async () => assert.fail("the full installer is a manual update"),
+    fetchRelease: async () => ({
+      latestVersion: "0.0.3",
+      downloadUrl: "https://x.example/Claudex-Setup-0.0.3.exe",
+      sha256: installerSha,
+      appPack: {
+        url: "https://x.example/Claudex-0.0.3-x64-app.zip",
+        sha256: "a".repeat(64),
+        runtime: "99.0.0",
+        keep: "b".repeat(64),
+      },
+    }),
+    download: async ({ url, file }) => {
+      downloadedUrls.push(url);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, installerPayload);
+    },
   });
   assert.equal(updater.staged(), undefined);
-  assert.match((await updater.check()).status.error ?? "", /requires the Windows installer/);
-  assert.equal(updater.staged(), undefined);
+  const checked = await updater.check();
+  assert.equal(checked.status.phase, "ready");
+  assert.deepEqual(downloadedUrls, [
+    "https://x.example/Claudex-Setup-0.0.3.exe",
+  ]);
+  const staged = updater.staged();
+  assert.equal(staged?.kind, "win-nsis");
+  assert.equal(staged?.version, "0.0.3");
+  assert.equal(staged?.sha256, installerSha);
+  assert.equal(
+    new AppUpdater({ ...options, installed: async () => undefined }).staged()
+      ?.kind,
+    "win-nsis",
+  );
+  assert.ok(fs.existsSync(path.join(dir, "staged.json")));
 });
 
 test("a Windows app pack with the wrong version is never ready", async (t) => {

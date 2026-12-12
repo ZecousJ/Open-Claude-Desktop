@@ -11,13 +11,17 @@ import {
 import { SkipAllApprovalsDialog } from "../../src/composer/SkipAllApprovalsDialogImpl";
 import { PermissionModeNotice } from "../../src/composer/PermissionModeNotice";
 
-test("the task picker's trigger is the mode's name only, Manual by default", () => {
+test("the task picker's trigger is the mode's name only, Auto by default", () => {
   const html = (settings: object) =>
     renderToStaticMarkup(
       createElement(TaskPermissionPicker, { settings, onChange: () => {} }),
     );
   assert.match(
     html({}),
+    /class="task-permission-trigger mode-auto"[^>]*aria-label="Auto"[^>]*><span class="task-permission-label">Auto<\/span>/,
+  );
+  assert.match(
+    html({ taskPermission: "default" }),
     /class="task-permission-trigger mode-default"[^>]*aria-label="Manual"[^>]*><span class="task-permission-label">Manual<\/span>/,
   );
   assert.match(
@@ -96,6 +100,10 @@ test("a task window's picker is the mode's glyph, named for screen readers", () 
     );
   assert.match(
     html({}),
+    /class="task-permission-trigger mode-auto icon-only"[^>]*aria-label="Automatically approve"[^>]*><svg/,
+  );
+  assert.match(
+    html({ taskPermission: "default" }),
     /class="task-permission-trigger mode-default icon-only"[^>]*aria-label="Manually approve"[^>]*><svg/,
   );
   assert.match(

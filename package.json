@@ -2,7 +2,7 @@
   "name": "claudex-desktop",
   "productName": "Claudex",
   "desktopName": "claudex.desktop",
-  "version": "0.0.67",
+  "version": "0.0.91",
   "private": true,
   "description": "Claude-inspired desktop workspace powered by the open-source Codex agent",
   "author": "Claudex contributors",
@@ -11,7 +11,7 @@
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
-    "test:membership": "node --test tests/app/official-ui-host-subscription.test.mjs tests/app/official-ui-membership*.test.mjs",
+    "test:membership": "node --test tests/app/official-ui-host-subscription.test.mjs tests/app/official-ui-membership*.test.mjs mobile/tests/vendor-membership-native.test.mjs",
     "dev": "node scripts/dev.mjs",
     "prepare:document-runtime": "node scripts/prepare-document-runtime.mjs",
     "build": "tsc --noEmit && vite build && node scripts/build.mjs",
@@ -27,7 +27,11 @@
     "build:chrome-native-host": "node scripts/build-chrome-native-host.mjs",
     "package:local": "node scripts/package-edition.mjs local",
     "package:full": "node scripts/package-edition.mjs full",
-    "build:runner": "node scripts/build-runner.mjs"
+    "build:runner": "node scripts/build-runner.mjs",
+    "test:official-patches": "node --test --test-concurrency=3 \"tests/official-ui-*.test.mjs\" tests/app/official-web-account-context.test.mjs tests/app/official-ui-remote-completion-sync.test.mjs tests/app/official-home-locale-preload.test.mjs tests/app/official-ui-parity-18.test.mjs tests/app/official-ui-host-capabilities.test.mjs tests/app/official-ui-hosted-knowledge-menu.test.mjs tests/app/official-ui-host-shortcuts.test.mjs tests/app/official-ui-project-workspace.test.mjs",
+    "verify:desktop:e2e": "node scripts/verify-desktop-e2e.mjs",
+    "verify:web:release": "node scripts/verify-web-release.mjs",
+    "verify:release": "node scripts/verify-release.mjs"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.16.0",
@@ -76,7 +80,9 @@
     "sucrase": "^3.35.1",
     "undici": "^7.30.0",
     "yaml": "2.8.1",
-    "zod": "^4.1.0"
+    "zod": "^4.1.0",
+    "micromark": "4.0.2",
+    "micromark-util-decode-string": "2.0.1"
   },
   "devDependencies": {
     "@openai/codex": "0.149.1",
@@ -87,7 +93,7 @@
     "@types/react-dom": "^19.2.0",
     "@types/semver": "^7.7.1",
     "@vitejs/plugin-react": "^6.0.0",
-    "electron": "44.4.3",
+    "electron": "45.6.1",
     "electron-builder": "^26.0.12",
     "esbuild": "^0.28.0",
     "jsdom": "^30.1.3",
@@ -100,16 +106,18 @@
   },
   "build": {
     "beforePack": "./scripts/release/windows-resources.mjs",
+    "afterSign": "./scripts/release/windows-resources.mjs",
     "appId": "dev.openclaudex.full",
-    "afterSign": "./scripts/release/sign-macos.mjs",
     "productName": "Claudex",
     "protocols": [],
+    "compression": "maximum",
     "directories": {
       "output": "release"
     },
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "!dist-electron/**/*.map",
       "package.json",
       "LICENSE",
       "THIRD_PARTY_NOTICES.md",
@@ -117,14 +125,6 @@
       "!backend{,/**/*}"
     ],
     "extraResources": [
-      {
-        "from": "build/official-ui",
-        "to": "official-ui"
-      },
-      {
-        "from": "build/official-usercontent",
-        "to": "official-usercontent"
-      },
       {
         "from": "build/runtime",
         "to": "codex"
@@ -138,12 +138,12 @@
         "to": "provider-service"
       },
       {
-        "from": "build/chrome-native-host",
-        "to": "chrome-native-host"
+        "from": "build/packaged-official",
+        "to": "."
       },
       {
-        "from": "chrome-extension",
-        "to": "chrome-extension"
+        "from": "build/computer-use",
+        "to": "computer-use"
       },
       {
         "from": "build/icon.iconset/icon_32x32.png",
@@ -164,23 +164,34 @@
       {
         "from": "scripts/configure-backend.mjs",
         "to": "operator/configure-backend.mjs"
+      },
+      {
+        "from": "chrome-extension",
+        "to": "chrome-extension"
       }
     ],
     "asarUnpack": [
       "dist-electron/quick-access-monitor",
       "dist-electron/device-key-mac",
-      "dist-electron/notification-authorization.node"
+      "dist-electron/notification-authorization.node",
+      "dist-electron/claudex-native.node"
     ],
     "mac": {
+      "extraResources": [
+        {
+          "from": "build/document-runtime",
+          "to": "document-runtime"
+        },
+        {
+          "from": "build/chrome-native-host/darwin-${arch}",
+          "to": "chrome-native-host/darwin-${arch}"
+        }
+      ],
       "target": [
-        "dmg"
+        "zip"
       ],
       "category": "public.app-category.productivity",
       "identity": null,
-      "signIgnore": [
-        "/Contents/Resources/official-(ui|usercontent)/",
-        "/Resources/[^/]+\\.lproj/locale\\.pak$"
-      ],
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Claudex uses the microphone only while you record a dictation for the message composer."
       },
@@ -191,6 +202,19 @@
         {
           "from": "electron/official-ui/native/device-key-win.ps1",
           "to": "device-key-win.ps1"
+        },
+        {
+          "from": "build/document-runtime-win",
+          "to": "document-runtime",
+          "filter": [
+            "**/*",
+            "!help{,/**}",
+            "!share/extensions/dict-*{,/**}"
+          ]
+        },
+        {
+          "from": "build/chrome-native-host/win32-${arch}",
+          "to": "chrome-native-host/win32-${arch}"
         }
       ],
       "target": [
@@ -203,13 +227,20 @@
       "artifactName": "Claudex-Setup-${version}.exe",
       "include": "scripts/release/nsis-installer.nsh",
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "differentialPackage": false
     },
     "asar": true,
     "toolsets": {
       "nsis": "1.2.1"
     },
     "linux": {
+      "extraResources": [
+        {
+          "from": "build/chrome-native-host/linux-${arch}",
+          "to": "chrome-native-host/linux-${arch}"
+        }
+      ],
       "target": [
         {
           "target": "deb",

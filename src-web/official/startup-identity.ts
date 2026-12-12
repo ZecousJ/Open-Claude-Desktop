@@ -23,7 +23,9 @@ const record = z.object({ sessionMarker: z.string(), identity });
 const key = "claudex:official-startup-identity";
 
 export function isChatStartupPath(pathname: string) {
-  return /^\/(?:new\/?|chat\/[a-zA-Z0-9_-]+\/?)?$/.test(pathname);
+  return /^\/(?:new\/?|chat\/[a-zA-Z0-9_-]+\/?|cowork\/(?:cse|session)_[a-zA-Z0-9_-]+\/?)?$/.test(
+    pathname,
+  );
 }
 
 /** Only establishes the frame's storage namespace; live bootstrap still owns account capabilities. */

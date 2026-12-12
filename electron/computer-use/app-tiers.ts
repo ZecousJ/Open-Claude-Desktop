@@ -111,6 +111,13 @@ const winBrowsers: Rule = {
     "waterfox",
     "comet",
   ],
+  prefix: [
+    "microsoft.microsoftedge",
+    "google.chrome",
+    "mozilla.firefox",
+    "thebrowsercompany.arc",
+    "brave.",
+  ],
 };
 
 const winTerminalsAndEditors: Rule = {
@@ -142,6 +149,8 @@ const winTerminalsAndEditors: Rule = {
     "studio64",
   ],
   prefix: [
+    "microsoft.windowsterminal",
+    "microsoft.visualstudiocode",
     "idea",
     "pycharm",
     "webstorm",
@@ -166,6 +175,7 @@ const winNever: Rule = {
     "dashlane",
     "nordpass",
     "proton pass",
+    "protonpass",
     "systemsettings",
     "credwiz",
     "regedit",
@@ -173,6 +183,20 @@ const winNever: Rule = {
     "consent",
     "credentialuibroker",
     "lockapp",
+  ],
+  prefix: [
+    "windows.immersivecontrolpanel",
+    "1password",
+    "agilebits.",
+    "bitwarden",
+    "8bit.bitwarden",
+    "keepass",
+    "lastpass",
+    "dashlane",
+    "nordpass",
+    "protonpass",
+    "proton.",
+    "dev.claudex.",
   ],
 };
 

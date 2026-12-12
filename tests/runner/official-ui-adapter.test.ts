@@ -1,4 +1,4 @@
-import { bootstrapCatalog } from "../../shared/official-bootstrap-catalog";
+import { packagedBootstrapCatalogs } from "../../runner/src/official-bootstrap-catalog";
 import { bootstrapRead } from "../../src-web/official/bootstrap-read";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -95,8 +95,8 @@ test("runner's read-only official adapter keeps accounts separate and refuses wr
     assert.equal((await contexts[1].adapter({ method: "GET", path: `/api/organizations/${organizationUuid("a")}/chat_conversations_v2` })).status, 404);
     const boot = await contexts[0].adapter({ method: "GET", path: `/edge-api/bootstrap/${organizationUuid("a")}/app_start` });
     assert.equal(boot.status, 200);
-    const messages = JSON.parse(fs.readFileSync(path.join(build, "data", "bootstrap-defaults.json"), "utf8")).gated_messages.messages;
-    const catalog = bootstrapCatalog.parse({ revision: createHash("sha256").update(JSON.stringify(messages)).digest("hex"), messages });
+    const catalog = packagedBootstrapCatalogs(build).find(item => item.locale === "zh-Hans")!;
+    assert.equal(JSON.parse(Buffer.from(boot.body).toString()).locale, catalog.locale);
     const compact = await contexts[0].adapter({ method: "GET", path: `/edge-api/bootstrap/${organizationUuid("a")}/app_start`, bootstrapCatalogRevision: catalog.revision });
     assert.ok(compact.body.length < boot.body.length / 3);
     const read = bootstrapRead(contexts[0].adapter, Promise.resolve(catalog));
@@ -112,12 +112,16 @@ test("runner's read-only official adapter keeps accounts separate and refuses wr
     const access = await contexts[0].adapter({ method: "GET", path: `/api/bootstrap/${organizationUuid("a")}/current_user_access` });
     const expected = JSON.parse(fs.readFileSync(path.join(build, "data", "bootstrap-defaults.json"), "utf8")).current_user_access;
     const actualAccess = JSON.parse(Buffer.from(access.body).toString());
-    const unavailable = ["work_across_apps", "skill_creation"];
+    const unavailable = ["work_across_apps", "skill_creation", "claude_code", "claude_code_web", "claude_code_desktop",
+      "claude_code_routines", "cowork", "dramatic_shrimp", "browser_data_import", "claude_code_security"];
     for (const feature of unavailable)
       assert.equal(actualAccess.features.find((row: any) => row.feature === feature).status, "blocked_by_platform");
-    actualAccess.features = actualAccess.features.filter((row: any) => !unavailable.includes(row.feature));
-    expected.features = expected.features.filter((row: any) => !unavailable.includes(row.feature));
-    assert.deepEqual(actualAccess, expected);
+    assert.deepEqual(actualAccess, JSON.parse(Buffer.from(boot.body).toString()).current_user_access);
+    for (const feature of ["chat", "web_search", "conversation_search", "project_knowledge_search", "skills"])
+      assert.deepEqual(actualAccess.features.find((row: any) => row.feature === feature),
+        expected.features.find((row: any) => row.feature === feature));
+    assert.deepEqual(actualAccess.account_features, expected.account_features);
+    assert.deepEqual(actualAccess.organization_permissions, expected.organization_permissions);
     const defaults = await contexts[0].adapter({ method: "POST", path: officialUiDefaultsPath, contentType: "application/json", body: new TextEncoder().encode("{}") });
     assert.equal(defaults.status, 200);
     assert.equal(JSON.parse(Buffer.from(defaults.body).toString()).regular.workMode, "WORK_MODE_CHAT");

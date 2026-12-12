@@ -1,9 +1,23 @@
 /** Cleanup of still-owned temporary chats after their captured engine stops. */
-import type { Attachment, Conversation } from "../../shared/types";
+import fs from "node:fs";
+import path from "node:path";
+import { onThisMachine, type Attachment, type Conversation } from "../../shared/types";
 import type { Store } from "../store/store";
+import { codeScratchWorkspaceRoot } from "../workspace/code-scratch-workspace";
 import { discardIncognitoAttachments } from "../workspace/incognito-attachments";
 import { coworkFolderGrants } from "../workspace/cowork-folders";
 import { discardIncognitoUploads } from "../workspace/incognito-upload";
+import { realFolder } from "../workspace/workspace-trust";
+
+const includesFolder = (root: string, folder?: string) => {
+  if (!folder) return false;
+  const relative = path.relative(root, realFolder(folder));
+  return (
+    relative !== ".." &&
+    !relative.startsWith(".." + path.sep) &&
+    !path.isAbsolute(relative)
+  );
+};
 
 type RegistryCleanup = (
   conversation: Conversation,
@@ -77,6 +91,38 @@ export function createIncognitoRetirement(options: IncognitoRetirementOptions) {
         registries.get(store)?.(conversation, remaining);
         feedback?.deleteConversation(conversation.id);
         coworkFolderGrants(store.root).forgetConversation(conversation.id);
+        if (onThisMachine(conversation.environment)) {
+          const defaultWorkspace =
+            (engine as { defaultWorkspace?: string } | undefined)?.defaultWorkspace ??
+            path.join(store.root, "workspace");
+          const scratch = codeScratchWorkspaceRoot(conversation.cwd, defaultWorkspace);
+          if (scratch) {
+            const root = realFolder(scratch);
+            const inUse =
+              remaining.some(
+                (other) =>
+                  onThisMachine(other.environment) &&
+                  [
+                    other.cwd,
+                    other.worktree?.origin,
+                    other.worktree?.path,
+                    ...(other.additionalFolders ?? []),
+                  ].some((folder) => includesFolder(root, folder)),
+              ) ||
+              store.projects.some(
+                (project) =>
+                  onThisMachine(project.environment) &&
+                  includesFolder(root, project.cwd),
+              );
+            if (!inUse) {
+              try {
+                fs.rmSync(scratch, { recursive: true, force: true });
+              } catch (error) {
+                console.error("Retired temporary scratch workspace could not be removed.", error);
+              }
+            }
+          }
+        }
         // Retain the in-memory owner until every cleanup operation succeeds.
         // A failed file/registry write can then be retried without guessing.
         store.conversations = remaining;

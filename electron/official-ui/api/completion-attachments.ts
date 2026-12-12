@@ -11,7 +11,7 @@ export const completionInlineSchema = z
   .array(
     z
       .object({
-        file_name: z.string().min(1).max(500),
+        file_name: z.string().max(500),
         file_type: z.string().max(500),
         file_size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
         extracted_content: z.string().max(1024 * 1024),
@@ -205,6 +205,12 @@ export async function prepareCompletionAttachments(
         501,
         "attachment_kind_unavailable",
         "This executor does not support extracted text attachments.",
+      );
+    if (!item.file_name && item.kind !== "pasted_text")
+      throw new CompletionAttachmentError(
+        400,
+        "invalid_extracted_attachment",
+        "The extracted text attachment is missing a file name.",
       );
     let derived: ReturnType<typeof prepareDerivedTextAttachment>;
     try {

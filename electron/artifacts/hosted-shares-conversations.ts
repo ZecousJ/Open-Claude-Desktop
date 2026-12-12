@@ -8,6 +8,7 @@ import type {
 import {
   buildConversationSnapshot,
   lastSharedTurn,
+  type SharedAttachmentReaders,
 } from "../conversations/conversation-snapshot";
 import { unavailableMessage, sourceKeyOf } from "./hosted-shares-support";
 import type { HostedShares } from "./hosted-shares";
@@ -43,9 +44,15 @@ export async function publishConversationSnapshot(
   this: HostedShares,
   conversation: Conversation,
   access: ShareAccess,
+  readers?: SharedAttachmentReaders,
 ) {
   const status = await this.allowed("conversation");
-  const snapshot = buildConversationSnapshot(conversation, status);
+  const snapshot = await buildConversationSnapshot(conversation, status, {
+    root: this.options.root,
+    supported: status.attachmentSnapshots === true,
+    readers,
+  });
+  if (this.closed) throw new Error(unavailableMessage);
   if (
     conversation.mode === "code" &&
     conversation.cwd &&

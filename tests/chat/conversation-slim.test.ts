@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  conversationIndexRow,
   slimConversation,
   slimTextLimit,
 } from "../../shared/conversation-slim";
@@ -86,4 +87,73 @@ test("absent fields stay absent, and saved branches are cut too", () => {
   };
   assert.equal(branchItem.aggregatedOutput.length, slimTextLimit + 1);
   assert.equal(c.turns[0]!.items[0], onlyOutput, "the original is untouched");
+});
+
+test("large outputFiles content, mcpToolCall payloads, and diffs are cut", () => {
+  const outputFiles = {
+    id: "i1",
+    type: "outputFiles",
+    generatedFiles: [
+      {
+        id: "f1",
+        name: "board.svg",
+        path: "board.svg",
+        language: "svg",
+        operation: "create",
+        state: "ready",
+        content: `<svg>${long}</svg>`,
+        bytes: long.length + 11,
+      },
+      {
+        id: "f2",
+        name: "small.txt",
+        path: "small.txt",
+        language: "text",
+        operation: "create",
+        state: "ready",
+        content: "ok",
+      },
+    ],
+  } as unknown as Item;
+  const mcp = {
+    id: "i2",
+    type: "mcpToolCall",
+    server: "docs",
+    tool: "read",
+    result: { isError: false, content: [{ type: "text", text: long }] },
+  } as unknown as Item;
+  const fileChange = {
+    id: "i3",
+    type: "fileChange",
+    changes: [{ path: "a.ts", kind: "update", diff: long }],
+  } as unknown as Item;
+  const diff = {
+    id: "i4",
+    type: "diff",
+    text: long,
+  } as unknown as Item;
+
+  const slim = slimConversation(conversation([outputFiles, mcp, fileChange, diff]));
+  assert.equal(slim.slim, true);
+  assert.equal("content" in slim.turns[0]!.items[0]!.generatedFiles![0]!, false);
+  assert.equal(slim.turns[0]!.items[0]!.generatedFiles![1]!.content, "ok");
+  assert.equal(slim.turns[0]!.items[1]!.result.isError, false);
+  assert.equal(slim.turns[0]!.items[1]!.result.content[0].text.length, slimTextLimit + 1);
+  assert.equal(slim.turns[0]!.items[2]!.changes![0]!.diff.length, slimTextLimit + 1);
+  assert.equal(slim.turns[0]!.items[3]!.text!.length, slimTextLimit + 1);
+  // Originals are untouched.
+  assert.ok(outputFiles.generatedFiles![0]!.content!.length > slimTextLimit);
+});
+
+test("conversationIndexRow strips turn contents for on-demand catalog sync", () => {
+  const c = conversation([{ id: "i1", type: "agentMessage", text: long } as Item]);
+  c.savedBranches = [
+    { id: "b1", turns: c.turns, providerId: "p", model: "m", visited: 1 },
+  ];
+  const row = conversationIndexRow(c);
+  assert.equal(row.slim, true);
+  assert.equal("savedBranches" in row, false);
+  assert.deepEqual(row.turns, [
+    { id: "t1", createdAt: undefined, status: "completed", prompt: "", items: [], attachments: [] },
+  ]);
 });

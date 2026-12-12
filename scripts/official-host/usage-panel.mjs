@@ -1,27 +1,26 @@
 import { ZecousMigration } from "./claudex-zecous-migration.js";
 import { HostUsageActivity, useUsageLocale } from "./claudex-usage-activity.js";
-import { GG as SettingsSection } from "./shared-1-B16QIYNI.js";
 import {
-  Ft as Dialog,
-  tw as Button,
-  uR as Skeleton,
-} from "./shared-frame-DH1u5uQk.js";
-import { lM as UsageMeter } from "./shared-19-DSOWNXOA.js";
-import { t as Progress } from "./c17c9c40b-CQVGk63d.js";
+  Button,
+  Dialog,
+  Fragment,
+  SettingsSection,
+  Skeleton,
+  jsx,
+  jsxs,
+  useEffect,
+  useId,
+  useIntl,
+  useRef,
+  useState,
+} from "./claudex-official-exports.js";
 import {
-  l as useSpendAmount,
-  u as useSpendAmountErrors,
-} from "./c46e69531-Dm2LD2SA.js";
-import { Vb as formatSpendAmount } from "./shared-l-0-DNyx6Bbt.js";
-import { p as useIntl } from "./vendor-intl-D9Num-b5.js";
-import {
-  bo as useId,
-  Do as useState,
-  vo as useEffect,
-  Eo as useRef,
-  qa as jsx,
-  Ja as jsxs,
-} from "./vendor-frame-iz8L1jC9.js";
+  Progress,
+  UsageMeter,
+  formatSpendAmount,
+  useSpendAmount,
+  useSpendAmountErrors,
+} from "./claudex-official-usage-exports.js";
 export function hasHostUsage(account, org) {
   const auth = account?.claudex_host_authentication,
     cap = account?.claudex_usage_summary;
@@ -381,6 +380,210 @@ function MonthlySpendLimit({ org, spend, canWrite, lease, locale, onSaved }) {
     ],
   });
 }
+export function ContextPopoverBalance({ standalone = false, ruled = false } = {}) {
+  const locale = useUsageLocale();
+  const { locale: language } = useIntl();
+  const supported =
+    globalThis.__claudexInlineBilling === true ||
+    typeof globalThis.__claudexReadBalance === "function";
+  const warmCache = globalThis.__claudexBalanceCache;
+  const cached =
+    supported &&
+    warmCache &&
+    typeof warmCache.owner === "string" &&
+    warmCache.owner.length > 0 &&
+    finite(warmCache.value)
+      ? warmCache.value
+      : null;
+  const [state, setState] = useState(() => ({
+    status: cached !== null ? "ready" : supported ? "loading" : "unavailable",
+    value: cached,
+  }));
+  useEffect(() => {
+    if (!supported) {
+      setState({ status: "unavailable", value: null });
+      return;
+    }
+    const cacheAtStart = globalThis.__claudexBalanceCache;
+    const ownerAtStart =
+      cacheAtStart && typeof cacheAtStart.owner === "string" && cacheAtStart.owner.length > 0
+        ? cacheAtStart.owner
+        : null;
+    const warm = ownerAtStart && finite(cacheAtStart.value) ? cacheAtStart.value : null;
+    if (warm !== null) setState({ status: "ready", value: warm });
+    const controller = new AbortController();
+    const fail = () => {
+      if (controller.signal.aborted) return;
+      setState((prev) =>
+        prev.status === "ready" ? prev : { status: "unavailable", value: null },
+      );
+    };
+    const commit = (value) => {
+      if (controller.signal.aborted) return;
+      if (finite(value)) {
+        const currentCache = globalThis.__claudexBalanceCache;
+        if (
+          ownerAtStart &&
+          currentCache &&
+          currentCache.owner === ownerAtStart
+        ) {
+          globalThis.__claudexBalanceCache = { owner: ownerAtStart, value };
+        }
+        setState({ status: "ready", value });
+      } else {
+        fail();
+      }
+    };
+    const refresh = async () => {
+      try {
+        if (typeof globalThis.__claudexReadBalance === "function") {
+          commit(await globalThis.__claudexReadBalance());
+          return;
+        }
+        const response = await fetch("/api/__claudex/billing-panel/balance", {
+          signal: controller.signal,
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        });
+        if (!response.ok) {
+          fail();
+          return;
+        }
+        const data = await response.json();
+        commit(data?.balance);
+      } catch {
+        fail();
+      }
+    };
+    void refresh();
+    if (typeof window !== "undefined") window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      if (typeof window !== "undefined")
+        window.removeEventListener("focus", refresh);
+    };
+  }, [supported]);
+  if (!supported || state.status === "unavailable") return null;
+  const label = locale.ready
+    ? locale.text("Balance")
+    : String(language || "").toLowerCase().startsWith("zh")
+      ? "余额"
+      : "Balance";
+  const valueNode =
+    state.status === "ready" && locale.ready && state.value !== null
+      ? jsx("span", {
+          className: "text-primary font-medium",
+          children: locale.money(state.value),
+        })
+      : jsx(Skeleton, {
+          as: "span",
+          width: 48,
+          height: 13,
+          className: "inline-block align-middle",
+        });
+  if (!standalone)
+    return jsxs("span", {
+      className:
+        "ms-auto inline-flex shrink-0 items-center gap-1.5 text-footnote tabular-nums whitespace-nowrap",
+      "data-claudex-context-balance": "",
+      children: [
+        jsx("span", { className: "text-muted-as-secondary", children: label }),
+        valueNode,
+      ],
+    });
+  const row = jsxs("div", {
+    className:
+      "flex items-center justify-between gap-sm px-lg py-xs min-h-[20px] text-footnote tabular-nums",
+    "data-claudex-context-balance": "",
+    children: [
+      jsx("span", { className: "text-muted-as-secondary", children: label }),
+      valueNode,
+    ],
+  });
+  if (!ruled) return row;
+  return jsxs(Fragment, {
+    children: [
+      jsx("div", { className: "mx-pad-lg my-xs h-px bg-alpha-2 first:hidden" }),
+      row,
+    ],
+  });
+}
+
+export function AccountBalanceRecharge({ amount, locale }) {
+  const [error, setError] = useState(false);
+  const { text: t } = locale;
+  return jsxs("div", {
+    className: "flex flex-col gap-sm",
+    children: [
+      jsxs("div", {
+        className: "flex items-center gap-sm",
+        children: [
+          jsx("span", { className: "text-heading-semibold text-primary tabular-nums", children: amount }),
+          typeof globalThis.__claudexTopUp === "function" && jsx(Button, {
+            variant: "secondary",
+            size: "sm",
+            onClick: async (event) => {
+              setError(false);
+              if (!await globalThis.__claudexTopUp(event.currentTarget).catch(() => false)) setError(true);
+            },
+            children: t("Add funds"),
+          }),
+        ],
+      }),
+      error && jsx("p", {
+        role: "alert",
+        className: "text-footnote text-secondary",
+        children: t("Adding funds is not available right now."),
+      }),
+    ],
+  });
+}
+
+export function HostBillingPanel(props) {
+  const { account, organization, BillingRow, refreshBootstrap } = props;
+  const { locale: language } = useIntl();
+  const locale = useUsageLocale();
+  const frame = useRef(null);
+  const [height, setHeight] = useState(0);
+  const inline = globalThis.__claudexInlineBilling === true;
+  useEffect(() => {
+    if (!inline) return;
+    const resize = (event) => {
+      if (event.origin !== location.origin || event.source !== frame.current?.contentWindow ||
+          event.data?.type !== "claudex-billing-size" || !Number.isFinite(event.data.height) || event.data.height <= 0) return;
+      setHeight(event.data.height);
+    };
+    window.addEventListener("message", resize);
+    return () => window.removeEventListener("message", resize);
+  }, [inline]);
+  if (!inline) return jsx(HostUsagePanel, { ...props, view: "Billing" });
+  if (!locale.ready) return jsx(Skeleton, { height: 160 });
+  return jsxs("div", {
+    className: "flex flex-col gap-lg",
+    children: [
+      height === 0 && jsx(Skeleton, { height: 96 }),
+      jsx("iframe", {
+        ref: frame,
+        title: locale.text("Billing"),
+        "aria-hidden": height === 0,
+        src: "/__claudex/billing/checkout.html?locale=" + encodeURIComponent(language),
+        style: { display: "block", border: 0, width: "100%", height, visibility: height ? "visible" : "hidden" },
+      }),
+      BillingRow && account?.claudex_zecous_migration === true && hasHostUsage(account, organization) &&
+        jsx(ZecousMigration, {
+          BillingRow,
+          onTransferred: () => {
+            if (frame.current) {
+              setHeight(0);
+              frame.current.contentWindow.location.reload();
+            }
+            void refreshBootstrap({ ambient: true, cancelRefetch: true }).catch(() => {});
+          },
+        }),
+    ],
+  });
+}
+
 export function HostUsagePanel({
   account,
   organization,
@@ -400,6 +603,9 @@ export function HostUsagePanel({
       controller = new AbortController();
     setState({ owner, org, loading: true });
     if (!hasHostUsage(account, organization)) return () => controller.abort();
+    const refreshOnFocus = () => setRevision((n) => n + 1);
+    const refreshAfterRecharge = view === "Usage" && typeof globalThis.__claudexTopUp === "function";
+    if (refreshAfterRecharge) window.addEventListener("focus", refreshOnFocus);
     const timeout = setTimeout(() => {
       if (epoch.current === id && !controller.signal.aborted) {
         setState({ owner, org, error: true });
@@ -437,8 +643,9 @@ export function HostUsagePanel({
       clearTimeout(timeout);
       controller.abort();
       if (epoch.current === id) epoch.current++;
+      if (refreshAfterRecharge) window.removeEventListener("focus", refreshOnFocus);
     };
-  }, [owner, org, revision]);
+  }, [owner, org, revision, view]);
   const current = state?.owner === owner && state?.org === org ? state : null;
   const data = current?.data;
   if (!locale.ready) return jsx(Skeleton, { height: 80 });
@@ -521,11 +728,12 @@ export function HostUsagePanel({
                 ? jsxs("div", {
                     className: "flex flex-col gap-sm",
                     children: [
-                      jsx("p", {
-                        className:
-                          "text-heading-semibold text-primary tabular-nums",
-                        children: money(data.billing.data.balanceUsd),
-                      }),
+                      view === "Usage"
+                        ? jsx(AccountBalanceRecharge, { amount: money(data.billing.data.balanceUsd), locale })
+                        : jsx("p", {
+                            className: "text-heading-semibold text-primary tabular-nums",
+                            children: money(data.billing.data.balanceUsd),
+                          }),
                       data.billing.data.plan !== null &&
                         field("Group", data.billing.data.plan),
                       data.billing.data.planExpiresAt !== null &&

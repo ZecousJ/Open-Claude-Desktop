@@ -1,10 +1,6 @@
 /** Host-owned read error UI; never replaces failed knowledge with an empty success. */
-import {Do as useState,vo as useEffect,Eo as useRef,qa as jsx,Ja as jsxs} from './vendor-frame-iz8L1jC9.js';
-import {p as useIntl} from './vendor-intl-D9Num-b5.js';
-import {EP as useDocs,IkJ as useFiles} from './shared-0-BgsOqC85.js';
-import {h as useQueryClient} from './vendor-query-CdfkcLg6.js';
-import {zG as syncQueryName} from './shared-l-p-m-w-0-C_nAiu5o.js';
-import {G3 as Status} from './shared-2-CuvP2TaI.js';
+import {useState,useEffect,useRef,jsx,jsxs,useIntl,useDocs,useFiles,useQueryClient,syncQueryName} from './claudex-official-exports.js';
+import {Status} from './claudex-official-usage-exports.js';
 export function ProjectKnowledgeError({projectUuid,organizationUuid,failed}) {
  const docs=useDocs(projectUuid,false),files=useFiles(projectUuid,false),client=useQueryClient(),intl=useIntl();
  const [busy,setBusy]=useState(false),operation=useRef(null),alive=useRef(true);

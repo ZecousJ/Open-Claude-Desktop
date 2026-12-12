@@ -103,7 +103,7 @@ function fixture(
   };
 }
 
-test("standalone Design links open a new browser tab from the official frame", async (t) => {
+test("legacy Design links open the Claudex gallery in a new tab and preserve direct artifact links", async (t) => {
   const { frame, navigations } = fixture(t, async (request) => {
     assert.equal(request.path, "/api/account");
     return account;
@@ -130,11 +130,13 @@ test("standalone Design links open a new browser tab from the official frame", a
   assert.equal(auxclick(1), false);
   frame.open(`${project}?move=review&org=local`, "_blank");
   frame.open("/settings/design-systems", "_blank");
+  frame.open(`/code/artifact/${current}`, "_blank");
   assert.deepEqual(opened, [
-    { address: `https://claude.ai${project}?noredir=1`, target: "_blank" },
-    { address: `https://claude.ai${project}?noredir=1`, target: "_blank" },
-    { address: `https://claude.ai${project}?move=review`, target: "_blank" },
+    { address: "/artifacts/design", target: "_blank" },
+    { address: "/artifacts/design", target: "_blank" },
+    { address: "/artifacts/design", target: "_blank" },
     { address: "/settings/design-systems", target: "_blank" },
+    { address: `/code/artifact/${current}`, target: "_blank" },
   ]);
   assert.deepEqual(navigations, []);
 });
@@ -286,6 +288,14 @@ test("Code queue history hydrates held and unknown inputs without reloading unch
   const first = receive();
   await frame.fetch(historyPath);
   assert.deepEqual(await first, [`${held}:held`, `${unknown}:unknown`]);
+  const reopened: string[] = [];
+  const unsubscribe = frame.__claudexOfficialAccountContext!.subscribeCodeQueue((_, rows) => {
+    reopened.push(...rows.map(row => row.uuid));
+  });
+  await frame.fetch(historyPath);
+  unsubscribe();
+  assert.deepEqual(reopened, [held, unknown]);
+  assert.deepEqual(requested, [held, unknown]);
   queue = [{ uuid: held, state: "sending" }];
   const second = receive();
   await frame.fetch(historyPath);

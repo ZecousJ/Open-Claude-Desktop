@@ -71,14 +71,16 @@ export class CoworkDraftSelectionTransition {
 }
 
 function isCoworkHome(url: URL) {
+  if (url.pathname !== "/new") return false;
   const query = url.searchParams;
-  return (
-    url.pathname === "/new" &&
-    query.getAll("mode").length === 1 &&
-    query.get("mode") === "cowork" &&
-    query.getAll("surface").length <= 1 &&
-    (!query.has("surface") || query.get("surface") === "cowork")
-  );
+  const modes = query.getAll("mode");
+  const surfaces = query.getAll("surface");
+  if (modes.length > 1 || surfaces.length > 1) return false;
+  const mode = modes[0];
+  const surface = surfaces[0];
+  if (mode === undefined) return surface === undefined;
+  if (mode !== "cowork" && mode !== "chat") return false;
+  return surface === undefined || surface === mode;
 }
 
 /** Additional gate for the private selection bridge, on top of NativeHost's

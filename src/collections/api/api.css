@@ -385,3 +385,14 @@
   background: #0b0b0b;
   color: #fff;
 }
+
+.api-balance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.api-balance strong {
+  font-variant-numeric: tabular-nums;
+}

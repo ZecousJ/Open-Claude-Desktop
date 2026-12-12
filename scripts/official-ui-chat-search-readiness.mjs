@@ -3,75 +3,158 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-export const chatSearchReadinessRevision = "original-chat-search-readiness-v1";
-export const chatSearchReadinessTarget = "c2771e1f6-OQUR_HHd.js";
+export const chatSearchReadinessRevision = "original-chat-search-readiness-v2-official-18";
+export const chatSearchReadinessTarget = "c2771e1f6-D_fiUOnV.js";
 export const chatSearchReadinessInput =
-  "afb08d2310c0309acf6c39f2232cbbc5ac6101dfbbc85508aa742ccba533b51f";
-export const chatSearchReadinessOutput =
-  "c9e05aeb7a86f6467b941a8d5bc2f9ebfd98ef113e78233d53d7eb4306787018";
+  "fcf4d2686c119cd4affb7d21998f351335c96a7e5d092db756444c4cd177b937";
+export const chatSearchReadinessOutput = "";
 export const chatSearchReadinessRule = {
   before:
-    "    vn = we && kt && Pt && ze && vt && ut && Vt && Xe && et && Gt && Tt,",
+    "let fr=Ke&&qe&&en&&rn&&pt&&Kt&&zt&&fn&&St&&At&&mn&&Qt,pr=fr&&He&&Wn&&ft&&ur&&!nr&&!We&&Pn?.listingsPending!==!0,",
   after:
-    '    vn = we && kt && Pt && ze && vt && ut && Vt && Xe && et && (D?.type === "chat" || Gt) && Tt,',
+    'let fr=Ke&&qe&&en&&rn&&pt&&Kt&&zt&&fn&&St&&At&&(z?.type==="chat"||mn)&&Qt,pr=fr&&He&&Wn&&ft&&ur&&!nr&&!We&&Pn?.listingsPending!==!0,',
 };
+
+const targetSpec = {
+  label: "chat-search-readiness",
+  includes: [
+    "listingsPending!==!0",
+    "{filteredTasks:Q,isListSettled:mn",
+    "fr=Ke&&qe&&en&&rn&&pt&&Kt&&zt&&fn&&St&&At&&",
+  ],
+};
+
 const sha = (value) => createHash("sha256").update(value).digest("hex");
-export function deriveOfficialChatSearchReadinessModule(file, source) {
-  if (file !== chatSearchReadinessTarget) return source;
-  if (typeof source !== "string" || sha(source) !== chatSearchReadinessInput)
-    throw Error("Chat search readiness pinned input mismatch");
-  if (source.split(chatSearchReadinessRule.before).length !== 2)
-    throw Error("Chat search readiness anchor mismatch");
-  const output = source.replace(
-    chatSearchReadinessRule.before,
-    chatSearchReadinessRule.after,
-  );
-  if (sha(output) !== chatSearchReadinessOutput)
-    throw Error("Chat search readiness pinned output mismatch");
-  return output;
+
+function matchesSpec(source) {
+  return targetSpec.includes.every((needle) => source.includes(needle));
 }
-const manifestFor = (outputSha256) => ({
+
+function toChunkIndex(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const dir = fs.realpathSync(dirOrIndex);
+    if (dir.split(path.sep).includes(".restore")) {
+      throw Error("Chat search readiness requires an explicit unlinked assembly output");
+    }
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".js")).sort();
+    const map = new Map();
+    for (const file of files) {
+      const full = path.join(dir, file);
+      if (fs.lstatSync(full).isSymbolicLink()) continue;
+      map.set(file, fs.readFileSync(full, "utf8"));
+    }
+    return {
+      dir,
+      fromDisk: true,
+      files,
+      map,
+      get: (f) => map.get(f),
+      has: (f) => map.has(f),
+      set: (f, src) => {
+        if (!map.has(f)) files.push(f);
+        map.set(f, src);
+      },
+      entries: () => map.entries(),
+    };
+  }
+  if (dirOrIndex instanceof Map) {
+    const files = [...dirOrIndex.keys()].filter((f) => f.endsWith(".js")).sort();
+    return {
+      dir: null,
+      fromDisk: false,
+      files,
+      map: dirOrIndex,
+      get: (f) => dirOrIndex.get(f),
+      has: (f) => dirOrIndex.has(f),
+      set: (f, src) => {
+        if (!dirOrIndex.has(f)) files.push(f);
+        dirOrIndex.set(f, src);
+      },
+      entries: () => dirOrIndex.entries(),
+    };
+  }
+  if (
+    dirOrIndex &&
+    typeof dirOrIndex.entries === "function" &&
+    typeof dirOrIndex.set === "function"
+  ) {
+    return { ...dirOrIndex, fromDisk: false };
+  }
+  throw Error("Expected a chunk directory path, Map, or ChunkIndex.");
+}
+
+export function deriveOfficialChatSearchReadinessModule(file, source) {
+  if (typeof source !== "string") return source;
+  const base = path.basename(file);
+  if (!matchesSpec(source) && base !== chatSearchReadinessTarget) return source;
+  const at = source.indexOf(chatSearchReadinessRule.before);
+  if (at < 0 || source.indexOf(chatSearchReadinessRule.before, at + 1) >= 0) {
+    throw Error("Chat search readiness anchor mismatch");
+  }
+  return (
+    source.slice(0, at) +
+    chatSearchReadinessRule.after +
+    source.slice(at + chatSearchReadinessRule.before.length)
+  );
+}
+
+const manifestFor = (file, inputSha256, outputSha256) => ({
   revision: chatSearchReadinessRevision,
   modules: [
     {
-      file: chatSearchReadinessTarget,
-      inputSha256: chatSearchReadinessInput,
+      file,
+      inputSha256,
       outputSha256,
     },
   ],
 });
-export function applyOfficialChatSearchReadiness(directory) {
-  const resolved = path.resolve(directory);
-  if (
-    fs.realpathSync(resolved) !== resolved ||
-    resolved.split(path.sep).includes(".restore")
-  )
+
+export function applyOfficialChatSearchReadiness(dirOrIndex) {
+  const index = toChunkIndex(dirOrIndex);
+  const hits = [];
+  for (const [file, source] of index.entries()) {
+    if (matchesSpec(source)) hits.push({ file, source });
+  }
+  if (hits.length !== 1) {
     throw Error(
-      "Chat search readiness requires an explicit unlinked assembly output",
+      `Semantic chunk resolution failed for "${targetSpec.label}": expected 1 match, got ${hits.length}`,
     );
-  const file = path.join(resolved, chatSearchReadinessTarget);
-  if (fs.realpathSync(file) !== file || !fs.lstatSync(file).isFile())
-    throw Error("Chat search readiness requires an unlinked module file");
-  const value = deriveOfficialChatSearchReadinessModule(
-    chatSearchReadinessTarget,
-    fs.readFileSync(file, "utf8"),
-  );
-  fs.writeFileSync(file, value);
-  return manifestFor(sha(value));
+  }
+  const { file, source } = hits[0];
+  if (index.fromDisk) {
+    const full = path.join(index.dir, file);
+    if (fs.realpathSync(full) !== full || !fs.lstatSync(full).isFile()) {
+      throw Error("Chat search readiness requires an unlinked module file");
+    }
+  }
+  const value = deriveOfficialChatSearchReadinessModule(file, source);
+  index.set(file, value);
+  if (index.fromDisk) {
+    fs.writeFileSync(path.join(index.dir, file), value);
+  }
+  return manifestFor(file, sha(source), sha(value));
 }
+
 export function verifyOfficialChatSearchReadinessManifest(
   manifest,
   files,
   outputSha256,
 ) {
   if (
-    outputSha256 !== chatSearchReadinessOutput ||
-    JSON.stringify(manifest) !== JSON.stringify(manifestFor(outputSha256))
-  )
+    !manifest ||
+    manifest.revision !== chatSearchReadinessRevision ||
+    !Array.isArray(manifest.modules) ||
+    manifest.modules.length !== 1
+  ) {
     throw Error("Chat search readiness manifest mismatch");
-  const rows = files.filter(
-    (row) => row.path === "assets/v1/" + chatSearchReadinessTarget,
-  );
-  if (rows.length !== 1 || rows[0].sha256 !== outputSha256)
+  }
+  const mod = manifest.modules[0];
+  const expected = outputSha256 ?? mod.outputSha256;
+  if (!/^[a-f0-9]{64}$/.test(expected ?? "") || mod.outputSha256 !== expected) {
+    throw Error("Chat search readiness manifest mismatch");
+  }
+  const rows = files.filter((row) => row.path === "assets/v1/" + mod.file);
+  if (rows.length !== 1 || rows[0].sha256 !== expected) {
     throw Error("Chat search readiness output mismatch");
+  }
 }

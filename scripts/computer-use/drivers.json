@@ -1,7 +1,162 @@
 {
-  "$comment": "Pinned computer use drivers. fetch-driver.mjs downloads the tarball, checks its SHA-256 and npm integrity, checks every installed file against the hashes below, and installs the result into build/computer-use (packaged as resources/computer-use). Update a pin only together with docs/computer-use.md and THIRD_PARTY_NOTICES.md.",
-  "default": "open-computer-use",
+  "$comment": "Pinned computer use drivers. fetch-driver.mjs downloads the archive, checks its SHA-256 (and npm integrity when present), checks every installed and excluded file against the hashes below, and installs the result into build/computer-use (packaged as resources/computer-use). Update a pin only together with docs/computer-use.md and THIRD_PARTY_NOTICES.md.",
+  "default": "cua-driver",
   "drivers": {
+    "cua-driver": {
+      "version": "0.73.3",
+      "license": "MIT",
+      "homepage": "https://github.com/trycua/cua",
+      "commit": "f59b340e09a48a9bad90ef96ee5fdbe17c4c8c9a",
+      "licenseFile": {
+        "localPath": "licenses/cua-driver-LICENSE.md",
+        "sha256": "c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9"
+      },
+      "notices": "licenses/cua-driver-NOTICES.md",
+      "targets": {
+        "darwin-arm64": "macos",
+        "darwin-x64": "macos",
+        "win32-x64": "windows-x64",
+        "win32-arm64": "windows-arm64"
+      },
+      "layouts": {
+        "macos": {
+          "tarball": {
+            "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.3/cua-driver-rs-0.73.3-darwin-universal-binary.tar.gz",
+            "size": 45004977,
+            "sha256": "45deaaa7a121a5f9bc5ff7e5d353f0f379a78baf34512eeea88ccd10b03b08c8"
+          },
+          "source": ".",
+          "install": ".",
+          "executable": "cua-driver",
+          "files": {
+            "cua-driver": "30273f16f1d58609ccd6372c60e18c9a2c12351648a787f81923076b526d58fe"
+          },
+          "exclude": {
+            "cua-cursor-theme": {
+              "sha256": "302cb524038993e5d65f3ee03680b3997b79febe31ae6dd4b0e1576bd419cc5f",
+              "reason": "Optional cursor-theme compiler not used by Claudex."
+            },
+            "libcua_driver_sdk.dylib": {
+              "sha256": "150f92b367b99263a0087954ab7d356a842c9fb831b49108cde0e746bae53f38",
+              "reason": "C SDK shared library not required by the standalone cua-driver binary."
+            },
+            "cua_driver_node_runtime.node": {
+              "sha256": "73335ab6030aba280c510dfbbbcc2523f1e7cd48663eaa29b826df44ea1720ea",
+              "reason": "Node N-API binding not required by the standalone cua-driver binary."
+            },
+            "cua_driver_abi.h": {
+              "sha256": "e952620e41ac81b2d900886c7b0a24ebc6268a4edb8df88cc9971ae34af4ba0d",
+              "reason": "C ABI header not needed at runtime."
+            }
+          },
+          "resign": "none"
+        },
+        "windows-x64": {
+          "tarball": {
+            "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.3/cua-driver-rs-0.73.3-windows-x86_64-binary.zip",
+            "size": 33119428,
+            "sha256": "6a412392a163069975cc11dcce4982c9c068aeb978557e11063a04a95f21c15e"
+          },
+          "source": ".",
+          "install": ".",
+          "executable": "cua-driver.exe",
+          "files": {
+            "cua-driver.exe": "e3197f3f9f2b0f3bede1e3fb2043d2ded0a849ab97bc9813214e73c14cb88c1b"
+          },
+          "exclude": {
+            "cua-cursor-theme.exe": {
+              "sha256": "19871b29188d83d8ceafb23b64f4866ab8a00fbc7c9c25ca8fb57785c325cb6f",
+              "reason": "Optional cursor-theme compiler not used by Claudex."
+            },
+            "cua-driver-uia.exe": {
+              "sha256": "295504e757761a9c81b1ca33be8e9980ed42ecec99cb1ca192aa1bb21a4e0477",
+              "reason": "Default-off uiAccess daemon worker; Claudex runs cua-driver in embedded stdio mode."
+            },
+            "cua_driver_sdk.dll": {
+              "sha256": "c9e735bef3bfc8a9706b2de39e62ad531ef2c72a57c91276a4d0f0556ac2b510",
+              "reason": "C SDK library not required by the standalone cua-driver.exe binary."
+            },
+            "cua_driver_node_runtime.node": {
+              "sha256": "b159f56574f4bb0947e74f35a1ffb830cb83cb2758bb97e24b5e5a40e6f11d39",
+              "reason": "Node N-API binding not required by the standalone cua-driver.exe binary."
+            },
+            "cua_driver_abi.h": {
+              "sha256": "c17169f41da321baa5e7e953323c3ad660b00790176ba381e93189fba3506587",
+              "reason": "C ABI header not needed at runtime."
+            }
+          },
+          "resign": "none"
+        },
+        "windows-arm64": {
+          "tarball": {
+            "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.3/cua-driver-rs-0.73.3-windows-arm64-binary.zip",
+            "size": 30850602,
+            "sha256": "1fa730fe41edc7fa23b8678d4f17381648d9902c1faf52a2f8acff727048da77"
+          },
+          "source": ".",
+          "install": ".",
+          "executable": "cua-driver.exe",
+          "files": {
+            "cua-driver.exe": "fa82f1305de9f15401a502db3fe6137e97a96c796fc9ce78e7303fc5fc22c69c"
+          },
+          "exclude": {
+            "cua-cursor-theme.exe": {
+              "sha256": "609cc2c6094bd7e7a137a716845d2d966c661e91aae436a710a0abd4f0a5f4c1",
+              "reason": "Optional cursor-theme compiler not used by Claudex."
+            },
+            "cua-driver-uia.exe": {
+              "sha256": "8c051f6cb7234ea6eff0cbde1ad1189ad74246ff11c1c35fb11aa8a53f6be67c",
+              "reason": "Default-off uiAccess daemon worker; Claudex runs cua-driver in embedded stdio mode."
+            },
+            "cua_driver_sdk.dll": {
+              "sha256": "d8cbd6e5b58dba61dd4b9690ad0cd4858b1c1551c61d2faf2f4816edecaee5af",
+              "reason": "C SDK library not required by the standalone cua-driver.exe binary."
+            },
+            "cua_driver_node_runtime.node": {
+              "sha256": "3536425ceae33712da59331a588808fe892b7400a7e336599a331974c7c0e65b",
+              "reason": "Node N-API binding not required by the standalone cua-driver.exe binary."
+            },
+            "cua_driver_abi.h": {
+              "sha256": "c17169f41da321baa5e7e953323c3ad660b00790176ba381e93189fba3506587",
+              "reason": "C ABI header not needed at runtime."
+            }
+          },
+          "resign": "none"
+        }
+      },
+      "args": [
+        "mcp",
+        "--direct",
+        "--embedded",
+        "--host-bundle-id",
+        "dev.claudex.desktop"
+      ],
+      "env": {
+        "base": {
+          "CUA_DRIVER_EMBEDDED": "1",
+          "CUA_DRIVER_PERMISSION_MODE": "unrestricted",
+          "CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS": "1",
+          "CUA_TELEMETRY_ENABLED": "0",
+          "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0",
+          "CUA_DRIVER_RS_UPDATE_CHECK": "0"
+        },
+        "fullControl": {}
+      },
+      "tools": [
+        "click",
+        "double_click",
+        "drag",
+        "get_window_state",
+        "hotkey",
+        "list_apps",
+        "list_windows",
+        "press_key",
+        "right_click",
+        "scroll",
+        "set_value",
+        "type_text"
+      ]
+    },
     "open-computer-use": {
       "version": "0.3.5",
       "license": "MIT",

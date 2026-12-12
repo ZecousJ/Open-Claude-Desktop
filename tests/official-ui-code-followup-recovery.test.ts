@@ -379,6 +379,34 @@ test("pane-held queued anchors are valid but foreign anchors cannot authorize a 
       }),
       /paneHolds/,
     );
+    // Advisory paneHolds with mixed session anchors, ephemeral progress UUIDs,
+    // client-hostnotice rows, and 18.35363.2 marks must never block follow-up sends.
+    await send(
+      run,
+      "queued third",
+      "queued-three",
+      undefined,
+      undefined,
+      undefined,
+      {
+        uuids: [
+          "base:user",
+          "client-hostnotice-1",
+          "ephemeral-workflow-progress-1",
+          "ephemeral-workflow-progress-2",
+        ],
+        earlierCursor: "base:user",
+      },
+      undefined,
+      undefined,
+      { personSent: true, amberThistle: true, retryNudge: false },
+    );
+    assert.deepEqual(
+      codeSessionState(f.ctx as never)
+        .read()
+        .queues[0][1].map((e) => e.uuid),
+      ["queued-one", "queued-two", "queued-three"],
+    );
     assert.equal(f.sends(), 0);
   } finally {
     f.cleanup();

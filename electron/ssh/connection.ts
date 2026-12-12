@@ -119,6 +119,20 @@ export type SpawnFn = (
   options: SpawnOptions,
 ) => ChildProcess;
 
+export interface SshProgramsNeeded {
+  appVersion?: string;
+  missing: string[];
+  checked: string[];
+  preinstalledPolicy?: boolean;
+}
+
+export interface SshHostCapabilities {
+  programsPreinstalled: boolean;
+  sandboxUnavailable: boolean;
+  programsNeeded: SshProgramsNeeded | null;
+  notices: string[];
+}
+
 export interface SshConnectionOptions {
   host: SshHost;
   sshPath: string;
@@ -128,6 +142,13 @@ export interface SshConnectionOptions {
   askpass: AskpassSource;
   /** The host's saved password, read at each attempt (password-store.ts). */
   password?: () => string | undefined;
+  /** Org/policy lock disabling automatic use & saving of SSH passwords. */
+  disableSshSavedPasswords?: boolean | (() => boolean);
+  /** Removes any previously saved password for this host (works even when policy disables saving). */
+  forgetSavedPassword?: () => Promise<void> | void;
+  /** Policy/host hints for remote program preinstall and sandbox availability. */
+  sshHostProgramsPreinstalled?: boolean | (() => boolean | undefined);
+  sshHostSandboxUnavailable?: boolean | (() => boolean | undefined);
   onStatus: (status: SshStatus) => void;
   beforeConnect?: () => Promise<
     Extract<SshStatus, { state: "error" }> | undefined
@@ -160,6 +181,10 @@ export class SshConnection {
   readonly spawnFn: SpawnFn;
   /** What the host check found (after "probing"). */
   probe: HostProbe | undefined;
+  /** Missing programs detected when probing remote host prerequisites. */
+  lastProgramsLookedFor: SshProgramsNeeded | undefined;
+  /** Last detected sandbox availability on the SSH host. */
+  remoteSandboxAvailable: boolean | undefined;
   host: SshHost;
 
   constructor(readonly options: SshConnectionOptions) {
@@ -253,9 +278,97 @@ export class SshConnection {
     return this.current;
   }
 
+  /** Whether policy disables saved SSH passwords. */
+  isSavedPasswordsDisabled(): boolean {
+    const flag = this.options.disableSshSavedPasswords;
+    return typeof flag === "function" ? flag() === true : flag === true;
+  }
+
+  /**
+   * Whether a password is currently saved for this host — remains visible even
+   * after `disableSshSavedPasswords` turns on so the user can forget it.
+   */
+  hasSavedPassword(): boolean {
+    return typeof this.options.password?.() === "string" &&
+      this.options.password()!.length > 0;
+  }
+
+  /** Deletes any stored SSH password for this host. */
+  async forgetSavedPassword(): Promise<boolean> {
+    if (!this.options.forgetSavedPassword) return false;
+    await this.options.forgetSavedPassword();
+    return true;
+  }
+
   /** The host's saved password, for ssh processes that sign in again (Windows has no master). */
   savedPassword() {
+    if (this.isSavedPasswordsDisabled()) return undefined;
     return this.options.password?.();
+  }
+
+  /** Policy & probed capabilities / notices for the remote SSH host. */
+  hostCapabilities(): SshHostCapabilities {
+    const preFlag = this.options.sshHostProgramsPreinstalled;
+    const programsPreinstalled =
+      (typeof preFlag === "function" ? preFlag() : preFlag) === true;
+    const sandboxFlag = this.options.sshHostSandboxUnavailable;
+    const sandboxUnavailable =
+      (typeof sandboxFlag === "function" ? sandboxFlag() : sandboxFlag) === true ||
+      this.remoteSandboxAvailable === false;
+    const notices: string[] = [];
+    if (programsPreinstalled) {
+      notices.push(
+        "Remote host programs are marked as preinstalled; Claudex will use the host's installed tools.",
+      );
+    }
+    if (sandboxUnavailable) {
+      notices.push(
+        "Remote host sandbox is unavailable; commands on this SSH host will run without OS sandbox isolation.",
+      );
+    }
+    return {
+      programsPreinstalled,
+      sandboxUnavailable,
+      programsNeeded: this.lastProgramsLookedFor ?? null,
+      notices,
+    };
+  }
+
+  /** Probes remote host for required CLI programs and sandbox support. */
+  async probeHostCapabilities(appVersion?: string): Promise<SshHostCapabilities> {
+    const required = ["git", "sh"];
+    const script = [
+      'for cmd in git sh bwrap sandbox-exec; do',
+      '  if command -v "$cmd" >/dev/null 2>&1; then printf "has:%s\\n" "$cmd"; else printf "miss:%s\\n" "$cmd"; fi',
+      'done',
+      'printf "os:%s\\n" "$(uname -s 2>/dev/null || echo unknown)"',
+    ].join("\n");
+    const result = await this.exec(script, { timeoutMs: 15_000, maxOutput: 8192 });
+    const present = new Set<string>();
+    let remoteOs = "";
+    for (const line of result.stdout.split(/\r?\n/)) {
+      if (line.startsWith("has:")) present.add(line.slice(4).trim());
+      else if (line.startsWith("os:")) remoteOs = line.slice(3).trim().toLowerCase();
+    }
+    const missing = required.filter((name) => !present.has(name));
+    const preFlag = this.options.sshHostProgramsPreinstalled;
+    const programsPreinstalled =
+      (typeof preFlag === "function" ? preFlag() : preFlag) === true;
+    this.lastProgramsLookedFor =
+      missing.length > 0
+        ? {
+            ...(appVersion ? { appVersion } : {}),
+            missing,
+            checked: required,
+            preinstalledPolicy: programsPreinstalled,
+          }
+        : undefined;
+    if (remoteOs === "linux") {
+      this.remoteSandboxAvailable = present.has("bwrap");
+    } else if (remoteOs === "darwin") {
+      this.remoteSandboxAvailable = present.has("sandbox-exec");
+    }
+    return this.hostCapabilities();
   }
 
   /** Connected: ready, or R9-S2/S3 setting up the host on the connection. */

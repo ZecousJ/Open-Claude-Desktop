@@ -1,1755 +1,795 @@
-const officialImageHook = (useState, useEffect) => `function __claudexUseChatImage(source) {
-  const path = window.__claudexOfficialChatImagePath?.(source);
-  const [asset, setAsset] = ${useState}(void 0);
-  ${useEffect}(() => {
-    if (!path) return;
-    const request = new AbortController();
-    let objectUrl;
-    void window.fetch(path, { signal: request.signal }).then(async response => {
-      if (!response.ok || !/^image\\/(png|jpeg|gif|webp)(?:;|$)/i.test(response.headers.get("content-type") ?? "")) return;
-      const blob = await response.blob();
-      if (request.signal.aborted || !blob.size) return;
-      objectUrl = URL.createObjectURL(blob);
-      setAsset({ path, url: objectUrl });
-    }).catch(() => {});
-    return () => {
-      request.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [path]);
-  return path ? (asset?.path === path ? asset.url : void 0) : source;
-}`;
+import fs from "node:fs";
+import path from "node:path";
 
-const rules = {
-  "assets/v1/cd27cb2c4-B85UNfrR.js": [
+const officialImageHook = (useState, useEffect) => `function __claudexUseChatImage(source){const path=window.__claudexOfficialChatImagePath?.(source);const[asset,setAsset]=${useState}(void 0);${useEffect}(()=>{if(!path)return;const request=new AbortController;let objectUrl;void window.fetch(path,{signal:request.signal}).then(async response=>{if(!response.ok||!/^image\\/(png|jpeg|gif|webp)(?:;|$)/i.test(response.headers.get("content-type")??""))return;const blob=await response.blob();if(request.signal.aborted||!blob.size)return;objectUrl=URL.createObjectURL(blob);setAsset({path,url:objectUrl})}).catch(()=>{});return()=>{request.abort();if(objectUrl)URL.revokeObjectURL(objectUrl)}},[path]);return path?(asset?.path===path?asset.url:void 0):source}`;
+
+/** Logical names for the pinned 18.35363.2/ion-dist Web account-context chunks. */
+export const officialWebAccountTargets = {
+  common: "assets/v1/shared-160-FX4Old8v.js",
+  hint: "assets/v1/shared-0-Bs78JH-j.js",
+  rawCookies: "assets/v1/shared-1-qLGsD3NA.js",
+  eager: "assets/v1/shared-3-BSvr9NdN.js",
+  dictationWs: "assets/v1/ccc68ce7f-ICTl4jxG.js",
+  coworkActions: "assets/v1/shared-22-C1otpUHd.js",
+  pushNotifications: "assets/v1/c0db37792-CpBZvxr3.js",
+  remoteDevices: "assets/v1/c79197f2b-DTEGCbRC.js",
+  accountSignOut: "assets/v1/c71860c77-C5Pe98U3.js",
+  menuSignOut: "assets/v1/shared-46-COUEDbjK.js",
+  chatImages: "assets/v1/shared-26-X6pccS4w.js",
+  chatUpload: "assets/v1/shared-18-Bt3NXvw5.js",
+  skillMutations: "assets/v1/shared-12-kkHdSDrE.js",
+  skillLibrary: "assets/v1/cdf025102-Cy03WZR7.js",
+  skillActions: "assets/v1/cfaabd194-BFuST-hN.js",
+  skillList: "assets/v1/ce446a475-DcqOIMrY.js",
+  codePreviewUrl: "assets/v1/ca66f3eeb-rkeeJbCY.js",
+  codePreviewPane: "assets/v1/c73f45bc3-CZmezWKW.js",
+  imageTiles: "assets/v1/cf57c419d--QXTdz6i.js",
+  codeInputReceipt: "assets/v1/c1c1ec7b9-DXukr_oT.js",
+  codeQueueStore: "assets/v1/c06cf64bb-DitpWflo.js",
+  codeQueueBar: "assets/v1/cd96f2f13-5LkiueD2.js",
+  codeStopHook: "assets/v1/c6b8adeaf-BJMzU8Oz.js",
+  codeComposer: "assets/v1/c57bb7d88-JVf04Br4.js",
+  codeTerminal: "assets/v1/c03935b01-CS-blGFX.js",
+  codeElicitationSchema: "assets/v1/ce6aaa9ba-BfGcyqxP.js",
+  codeControls: "assets/v1/c5da7eb42-DzKBD6rO.js",
+  codeWorkspacePanel: "assets/v1/ca18582d8-COtmgg34.js",
+  codeFilePanel: "assets/v1/cd2efac6e-B3X0YF09.js",
+  codeSearch: "assets/v1/c9bd7af9c-CY9ltYYz.js",
+  codeFilePaneMode: "assets/v1/ce12b3e72-DiM-vTXc.js",
+  coworkHistory: "assets/v1/c4f16e4f0-CDG6nSSY.js",
+  generatedFileBatch: "assets/v1/c09a4f97e-CoM5QrLi.js",
+  compactInstructions: "assets/v1/c71dee58b-YJuZfrlt.js",
+  codeChrome: "assets/v1/index-D4cbgaZ8.js",
+  sseTransport: "assets/v1/c30db9bec-CC83_J3F.js",
+  sseParser: "assets/v1/cae49eebd-vASPe4y5.js",
+  coworkProjectPatch: "assets/v1/c69c27f34-yFNuYvQT.js",
+  coworkProjectHook: "assets/v1/shared-25-BAC41CMj.js",
+  coworkPermissionsA: "assets/v1/c10762262-CdpiaxLq.js",
+  coworkPermissionsB: "assets/v1/c11ebc6ef-C5px9UIx.js",
+  coworkPermissionsC: "assets/v1/c3669dfbf-BVTcNsnw.js",
+  coworkPermissionCards: "assets/v1/ca44d5dae-DMXGWBW1.js",
+  coworkTaskMenu: "assets/v1/cc18d27d7-u71ewQfX.js",
+  layout: "assets/v1/shared-47-C_RIhYCN.js",
+  desktopFrameLayout: "assets/v1/shared-52-Bvj06GqV.js",
+  sidebarRecents: "assets/v1/shared-38--NyDmH_f.js",
+  chorusChatEngine: "assets/v1/shared-27-CqODibFK.js",
+  chatActionsMenu: "assets/v1/c178ebb6c-ChUoAC9C.js",
+  moveDialog: "assets/v1/c9d22852b-DWt9tP4A.js",
+};
+
+const accountHookImport = [
+  '}from"./shared-0-Bs78JH-j.js";',
+  ',Eh as __claudexUseAccount}from"./shared-0-Bs78JH-j.js";',
+];
+
+const coworkPermissionRules = (reqVar, seqVar, itemVar) => [
+  [
+    `if(${itemVar}.kind==="permission_request"||${itemVar}.kind==="connect_request"&&t){`,
+    `if(${itemVar}.kind==="permission_request"||${itemVar}.kind==="connect_request"&&(t||${itemVar}.request.claudexCoworkApproval===!0)){`,
+  ],
+  [
+    `if(${seqVar}<=s){${reqVar}.add(e.requestId),`,
+    `if(e.claudexCoworkApproval!==!0&&${seqVar}<=s){${reqVar}.add(e.requestId),`,
+  ],
+];
+
+export const officialWebAccountRules = {
+  // 1. Persisted bootstrap session marker & lastActiveOrg cookie scoping
+  [officialWebAccountTargets.common]: [
     [
-      '_ = n ? new WebSocket(t, [V, `${H}${n.ticket}`]) : new WebSocket(t);',
-      [
-        '_ = n ? new WebSocket(t, [V, `${H}${n.ticket}`])',
-        '            : window.__claudexOfficialDictation',
-        '              ? window.__claudexOfficialDictation.open(t)',
-        '              : new WebSocket(t);',
-      ].join("\n"),
+      "function _x(e,t=xx(e)){",
+      'function _x(e,t=xx(e)){const marker=typeof window<"u"?window.__claudexOfficialAccountContext?.sessionMarker:void 0;if(typeof marker=="string"&&marker)return{value:marker,source:"lc"};',
     ],
     [
-      'this.maxDurationMs = je(e?.maxSeconds);',
-      'this.maxDurationMs = window.__claudexOfficialDictation?.recordingMillis() ?? je(e?.maxSeconds);',
+      "function Br(e,t){",
+      'function __claudexWebChatOrganization(key){return key==="lastActiveOrg"&&typeof window<"u"?window.__claudexOfficialAccountContext?.orgUuid:void 0}function Br(e,t){const organization=__claudexWebChatOrganization(t);if(organization!==void 0)return organization;',
     ],
     [
-      's ? Ee : Ce + c,',
-      's ? Ee : (window.__claudexOfficialDictation?.drainMillis ?? Ce) + c,',
+      "function Ur(e,t,n=!0){",
+      "function Ur(e,t,n=!0){const organization=__claudexWebChatOrganization(t);if(organization!==void 0)return organization;",
+    ],
+    [
+      "set:(e,t,n={})=>{",
+      "set:(e,t,n={})=>{if(__claudexWebChatOrganization(e)!==void 0)return;",
+    ],
+    [
+      "delete:(e,t)=>{ri.delete(e),Fr(e,t);",
+      "delete:(e,t)=>{if(__claudexWebChatOrganization(e)!==void 0)return;ri.delete(e),Fr(e,t);",
     ],
   ],
-  "assets/v1/shared-m-8-CVxtIISM.js": [[
-    '  if (!("Notification" in window)) return { success: !1, errorSource: "browser_or_permissions" };',
-    `  const requestBrowserPermission = window.__claudexOfficialAccountContext?.requestNotificationPermission;
-  if (requestBrowserPermission) {
-    if (i || !navigator.userActivation.isActive) return { success: !1, errorSource: "unavailable" };
-    const permission = await requestBrowserPermission();
-    if (permission === "granted") return { success: !0 };
-    if (permission === "unavailable") return { success: !1, errorSource: "unavailable" };
-    return { success: !1, errorSource: "browser_or_permissions", permission };
-  }
-  if (!("Notification" in window)) return { success: !1, errorSource: "browser_or_permissions" };`,
-  ]],
-  "assets/v1/c0db37792-DkdHyU30.js": [
-    ['t = Q("routines", "enable_push"),', 't = nr(Q("routines", "enable_push")),'],
-    ['n = Q("code_requires_action", "enable_push");', 'n = nr(Q("code_requires_action", "enable_push"));'],
-  ],
-  "assets/v1/c79197f2b-BdxpRmPT.js": [
-    ["{ enabled: !0, forRemoval: u }", "{ enabled: !0, forRemoval: !0 }"],
-    ["K1($, 0, u, { enabled: u })", "K1($, 0, u, { enabled: u, forRemoval: !0 })"],
-  ],
-  "assets/v1/c71860c77-pnODXvGc.js": [
+
+  // 2. Account / org localStorage hint isolation
+  [officialWebAccountTargets.hint]: [
     [
-      '        e.is_current ? (Le("single", null), f.push("/logout")) : (n(), o(!1));',
-      `        if (!e.is_current) return (n(), o(!1));
-        const accountHost = window.__claudexOfficialAccountContext;
-        if (accountHost) {
-          accountHost.signOutCurrentSession();
-          o(!1);
-        } else (Le("single", null), f.push("/logout"));`,
+      'function rO(){let e=xl("lastActiveOrg"),',
+      'function rO(){if(typeof window<"u"&&window.__claudexOfficialAccountContext)return window.__claudexOfficialAccountContext;let e=xl("lastActiveOrg"),',
     ],
     [
-      '                    !d || !l() || (r.push("/logout/all-sessions"), Vt(), n(!1));',
-      `                    if (!d || !l()) return;
-                    const accountHost = window.__claudexOfficialAccountContext;
-                    if (accountHost) accountHost.revokeAllSessions();
-                    else (r.push("/logout/all-sessions"), Vt());
-                    n(!1);`,
+      "function dO(e){e.accountUuid&&z.setItem(nO,e.accountUuid),",
+      'function dO(e){e.accountUuid&&!(typeof window<"u"&&window.__claudexOfficialAccountContext)&&z.setItem(nO,e.accountUuid),',
     ],
   ],
-  "assets/v1/shared-19-DSOWNXOA.js": [
+
+  // 3. Raw cookie reader (sessionKeyLC / lastActiveOrg)
+  [officialWebAccountTargets.rawCookies]: [
     [
-      'function Dm(e) {\n  return Z_("single", e);\n}',
-      `function Dm(e) {
-  const accountHost = window.__claudexOfficialAccountContext;
-  if (!accountHost) return Z_("single", e);
-  e.preventDefault();
-  accountHost.signOutCurrentSession();
-}`,
+      "function Im(e,t=document.cookie){return t.split",
+      'function Im(e,t=document.cookie){const marker=e==="sessionKeyLC"&&typeof window<"u"?window.__claudexOfficialAccountContext?.sessionMarker:void 0;if(marker!==void 0)return[e+"="+marker];const organization=e==="lastActiveOrg"&&typeof window<"u"?window.__claudexOfficialAccountContext?.orgUuid:void 0;if(organization!==void 0)return[e+"="+organization];return t.split',
     ],
   ],
-  "assets/v1/shared-7-D_yzHgAj.js": [
+
+  // 4. Web Code navigation capability gate & internal_session normalizer
+  [officialWebAccountTargets.eager]: [
     [
-      '    s = f2();\n  return (\n    i &&\n    !a &&\n    ((r && s) || (!r && n && ((e === "code" && !o && t) || e === "chat" || e === "cowork")))\n  );',
-      `    s = f2(), host = window.__claudexOfficialDictation;
-  const [available, setAvailable] = Zt(() => host?.getSnapshot() ?? false);
-  jX(() => {
-    if (!host) return;
-    const update = () => setAvailable(host.getSnapshot());
-    const off = host.subscribe(update);
-    update();
-    return off;
-  }, [host]);
-  const area = (e === "code" && !o && t) || e === "chat" || e === "cowork";
-  return i && !a && (host ? available && area : (r && s) || (!r && n && area));`,
+      'var bm=G({feature:"claude_code",useClientSideGate:W}),',
+      `export function __claudexWebCodeNavigation({account,activeOrganization}){const host=typeof window<"u"?window.__claudexOfficialAccountContext:void 0;const capability=account?.claudex_web_code;return!!(host&&capability?.version===1&&capability.available===!0&&account.uuid===host.accountUuid&&capability.account_uuid===host.accountUuid&&activeOrganization?.uuid===host.orgUuid&&capability.organization_uuid===host.orgUuid)}var bm=G({feature:"claude_code",useClientSideGate:W}),`,
     ],
     [
-      '  return BG() && e && t !== !0 && n;',
-      '  return !window.__claudexOfficialDictation && BG() && e && t !== !0 && n;',
+      'Sm=()=>{let e=xm();return I("bad_moon_rising")&&e},',
+      'Sm=()=>{const original=xm(),flag=I("bad_moon_rising"),auth=In();return(flag&&original)||__claudexWebCodeNavigation(auth)},',
     ],
     [
-      "function Bs(e) {\n  let $ = J9(60),",
-      `${officialImageHook("Zt", "jX")}
-function Bs(e) {
-  let $ = J9(60),`,
+      'claude_code_web:G({feature:"claude_code_web",useClientSideGate:()=>{let e=I("bad_moon_rising");return Mt()&&e}}),',
+      'claude_code_web:G({feature:"claude_code_web",useClientSideGate:()=>{const flag=I("bad_moon_rising"),surface=Mt(),auth=In();return(surface&&flag)||__claudexWebCodeNavigation(auth)}}),',
     ],
     [
-      `  if (!w) return null;
-  let F = t ? t.preview_asset.url : n,
-    I = t ? t.preview_asset.image_width : i,`,
-      `  const source = t ? t.preview_asset.url : n;
-  const F = __claudexUseChatImage(w ? source : void 0);
-  if (!w) return null;
-  let I = t ? t.preview_asset.image_width : i,`,
-    ],
-    ["  if (!F && !s) return null;\n  let B =", "  if (!source && !s) return null;\n  let B ="],
-    ["    y = g ? _ : v?.url,", "    y = __claudexUseChatImage(g ? _ : v?.url),"],
-  ],
-  "assets/v1/shared-80-BHdgCDlr.js": [
-    [
-      "function b5(e, t) {",
-      `${officialImageHook("_v", "Gw")}\nfunction b5(e, t) {`,
-    ],
-    [
-      "    if (_ !== void 0) {\n      let e = J1($, 17, l)",
-      "    const imageSource = __claudexUseChatImage(_);\n    if (_ !== void 0) {\n      let e = J1($, 17, l)",
-    ],
-    [
-      `      return J5($, 23, h, p, g, _, m, e, n)
-        ? K5(
-            $,
-            23,
-            h,
-            p,
-            g,
-            _,
-            m,
-            e,
-            n,
-            gl(Ki.Image, { src: _, ...e, alt: n, onClick: p, state: m, ...h, ...g }),`,
-      `      return J5($, 23, h, p, g, imageSource, m, e, n)
-        ? K5(
-            $,
-            23,
-            h,
-            p,
-            g,
-            imageSource,
-            m,
-            e,
-            n,
-            gl(Ki.Image, { src: imageSource, ...e, alt: n, onClick: p, state: m, ...h, ...g }),`,
+      'return{...YZ(t??{}),type:"internal_session"}}function QZ(e){',
+      'const session=YZ(t??{}),{mcp_config:mcpConfig,cwd}=t?.session_context??{};if(typeof window<"u"&&window.__claudexOfficialAccountContext&&/^session_[a-f0-9]{32}$/.test(session.id)){if(mcpConfig!==void 0)session.session_context.mcp_config=mcpConfig;if(typeof cwd=="string")session.session_context.cwd=cwd;if(t?.project)session.project=t.project}return{...session,type:"internal_session"}}function QZ(e){',
     ],
   ],
-  "assets/v1/shared-m-1-Nm0kn4Ee.js": [[
-    `function pC(e, t, n) {
-  let { signal: r, headers: i, onUploadProgress: a, onUploadSettled: o } = n;
-  return new Promise`,
-    `function pC(e, t, n) {
-  let { signal: r, headers: i, onUploadProgress: a, onUploadSettled: o } = n;
-  let sent = 0, total = 0, last = performance.now();
-  const bridged = window.__claudexOfficialChatUpload?.(e, t, {
-    signal: r,
-    onProgress: (loaded, length) => {
-      sent = loaded;
-      total = length;
-      last = performance.now();
-      a(loaded, length);
-    },
-  });
-  if (bridged) return bridged.catch(error => {
-    try { o?.({ sentBand: g4(sent, total, total > 0 && sent === total), idleMs: performance.now() - last }); }
-    catch {}
-    throw error;
-  });
-  return new Promise`,
-  ], [
-    `function RP(e) {
-  return {
-    skillId: e.id,
-    skillName: e.name,`,
-    `function RP(e) {
-  const installed = e.viewer?.installed;
-  return {
-    ...(installed?.claudex_read_only === true && {
-      claudexReadOnly: true,
-      claudexCanEditContents: installed.claudex_can_edit_contents === true,
-      claudexCanRenameDuplicate: installed.claudex_can_rename_duplicate === true,
-      canEdit: installed.can_edit,
-      canRemove: installed.can_remove,
-      canToggle: installed.can_toggle,
-      displayName: e.display_name ?? null,
-    }),
-    skillId: e.id,
-    skillName: e.name,`,
-  ], [
-    '    source: e.source ?? null,\n    isShared: e.is_shared ?? !1,',
-    '    source: installed?.claudex_read_only === true && e.source === "user" ? "custom" : e.source ?? null,\n    isShared: e.is_shared ?? !1,',
-  ], [
-    `        can_toggle: !0,
-        can_remove: e.canRemove ?? r !== "organization",
-        can_edit: t ? MR(e) : _W(e),`,
-    `        ...(e.claudexReadOnly === true && {
-          claudex_read_only: true,
-          claudex_can_edit_contents: e.claudexCanEditContents === true,
-          claudex_can_rename_duplicate: e.claudexCanRenameDuplicate === true,
-        }),
-        can_toggle: e.claudexReadOnly === true ? e.canToggle === true : !0,
-        can_remove: e.canRemove ?? r !== "organization",
-        can_edit: t ? MR(e) : _W(e),`,
-  ]],
-  "assets/v1/c2e144342-BPmQtTD1.js": [
+
+  // 5. Dictation WebSocket bridge
+  [officialWebAccountTargets.dictationWs]: [
     [
-      "    canEdit: e.viewer.installed?.can_edit ?? void 0,",
-      "    claudexCanRenameDuplicate: e.viewer.installed?.claudex_can_rename_duplicate === true,\n    canEdit: e.viewer.installed?.can_edit ?? void 0,",
+      "v=n?new WebSocket(e,[bo,`${xo}${n.ticket}`]):new WebSocket(e)",
+      "v=n?new WebSocket(e,[bo,`${xo}${n.ticket}`]):window.__claudexOfficialDictation?window.__claudexOfficialDictation.open(e):new WebSocket(e)",
+    ],
+    [
+      "this.maxDurationMs=Lo,",
+      "this.maxDurationMs=window.__claudexOfficialDictation?.recordingMillis()??Lo,",
+    ],
+    [
+      "f=u+Do+l,",
+      "f=u+(window.__claudexOfficialDictation?.drainMillis??Do)+l,",
     ],
   ],
-  "assets/v1/cfaabd194-B0CE4rOW.js": [
+
+  // 6. Browser notification permission, iframe host shell flag & Cowork live approval snapshots
+  [officialWebAccountTargets.coworkActions]: [
     [
-      "    let s = le(r) || se(r),",
-      "    let s = r.claudexCanRenameDuplicate === true || le(r) || se(r),",
+      "setIsInIframe:t=>e({isInIframe:t})",
+      'setIsInIframe:t=>e({isInIframe:t&&!(typeof window<"u"&&window.__claudexOfficialAccountContext)})',
     ],
     [
-      "    C = nt(),\n    w = et(),",
-      `    C = nt(),
-    __claudexWebSkill = typeof window !== "undefined" && window.__claudexOfficialAccountContext,
-    __claudexCanRemove = __claudexWebSkill && t.canRemove === true,
-    w = et(),`,
+      'if(!("Notification"in window))return{success:!1,errorSource:"browser_or_permissions"};',
+      'const requestBrowserPermission=window.__claudexOfficialAccountContext?.requestNotificationPermission;if(requestBrowserPermission){if(a||!navigator.userActivation.isActive)return{success:!1,errorSource:"unavailable"};const permission=await requestBrowserPermission();if(permission==="granted")return{success:!0};if(permission==="unavailable")return{success:!1,errorSource:"unavailable"};return{success:!1,errorSource:"browser_or_permissions",permission}}if(!("Notification"in window))return{success:!1,errorSource:"browser_or_permissions"};',
     ],
     [
-      "    ((P = e === null), (F = e === null ? null : Jt(v, e)), K3($, 5, v, t, P, F));",
-      "    ((P = e === null && (!__claudexWebSkill || __claudexCanRemove)), (F = e === null ? null : Jt(v, e)), K3($, 5, v, t, P, F));",
+      "ingest(n,r,i){let a=Ew(n);if(!a)return;",
+      `ingest(n,r,i){let a=Ew(n);if(!a)return;const snapshot=__claudexRunnerCowork(n)&&r.find(event=>event.kind==="claudex_cowork_approvals");if(snapshot)return e(state=>__claudexApplyCoworkApprovals(state,n,snapshot.requests));`,
     ],
     [
-      "z && ce && (N || se(t)) && !!u",
-      `z && ce && !!u && (typeof window !== "undefined" && window.__claudexOfficialAccountContext
-        ? t.claudexCanRenameDuplicate === true : N || se(t))`,
-    ],
-    [
-      "    ke = !C || !ye,",
-      "    ke = !ye || (!C && !(t.claudexCanRenameDuplicate === true && (ue || fe)) && !(__claudexCanRemove && he)),",
-    ],
-    [
-      '    D = ne("skill_creation").isAvailable,',
-      `    __claudexSkillCreation = ne("skill_creation").isAvailable,
-    __claudexWebSkill = typeof window !== "undefined" && window.__claudexOfficialAccountContext,
-    __claudexCanRenameDuplicate = e?.claudexCanRenameDuplicate === true,
-    D = __claudexWebSkill ? __claudexCanRenameDuplicate : __claudexSkillCreation,`,
-    ],
-    [
-      "    Nt = J2($, 75, jt, e) ? K2($, 75, jt, e, jt || (!!e && se(e))) : $[77],",
-      `    Nt = J2($, 75, jt, e)
-      ? K2($, 75, jt, e, __claudexWebSkill ? __claudexCanRenameDuplicate : jt || (!!e && se(e)))
-      : $[77],`,
+      "function hw(e,t){",
+      `export function __claudexRunnerCowork(session){return typeof window<"u"&&!!window.__claudexOfficialAccountContext&&/^(?:session|cse)_[a-f0-9]{32}$/.test(session)}function __claudexApplyCoworkApprovals(state,session,requests){const log=state.logs[session];if(!log)return state;const retained=log.events.filter(event=>event.request?.claudexCoworkApproval!==!0);const requestIds=new Set(requests.map(event=>event.request.requestId));const inFlight=new Set(log.inFlightRespondToolUseIds);const responding=new Map(log.inFlightRespondRequestIdByToolUseId);for(const event of log.events){const request=event.request;if(!request?.claudexCoworkApproval||requestIds.has(request.requestId))continue;const key=request.toolUseId??request.requestId;if(responding.get(key)!==request.requestId)continue;responding.delete(key);inFlight.delete(key)}return{logs:{...state.logs,[session]:{...log,events:[...retained,...requests],inFlightRespondToolUseIds:inFlight,inFlightRespondRequestIdByToolUseId:responding}}}}function hw(e,t){`,
     ],
   ],
-  "assets/v1/c979ed9d0-C-llIJ0y.js": [
+
+  // 7. Push notification toggles check browser permission
+  [officialWebAccountTargets.pushNotifications]: [
+    ['t=Q("routines","enable_push"),', 't=xi(Q("routines","enable_push")),'],
+    ['n=Q("code_requires_action","enable_push");', 'n=xi(Q("code_requires_action","enable_push"));'],
+  ],
+
+  // 8. Settings remote devices table reads persistent devices
+  [officialWebAccountTargets.remoteDevices]: [
+    ["{enabled:!0,forRemoval:h}", "{enabled:!0,forRemoval:!0}"],
+    ["N1($,0,f,0)||($[1]={enabled:f})", "N1($,0,f,0)||($[1]={enabled:f,forRemoval:!0})"],
+  ],
+
+  // 9. Account settings sign-out & revoke-all-sessions host bridge
+  [officialWebAccountTargets.accountSignOut]: [
     [
-      "      r = n.removeAvailable && e === null;",
-      `      r = e === null && (typeof window !== "undefined" && window.__claudexOfficialAccountContext
-        ? t.canRemove === true : n.removeAvailable);`,
+      'r.is_current?(re("single",null),p.push("/logout")):(c(),d(!1))',
+      'if(!r.is_current){c(),d(!1);return}const accountHost=window.__claudexOfficialAccountContext;if(accountHost){accountHost.signOutCurrentSession();d(!1)}else(re("single",null),p.push("/logout"))',
+    ],
+    [
+      'f.push("/logout/all-sessions"),Ie(),o(!1)',
+      'const accountHost=window.__claudexOfficialAccountContext;if(accountHost)accountHost.revokeAllSessions();else(f.push("/logout/all-sessions"),Ie());o(!1)',
     ],
   ],
-  "assets/v1/ca66f3eeb-C4UiY65l.js": [
+
+  // 10. User menu sign-out host bridge
+  [officialWebAccountTargets.menuSignOut]: [
     [
-      `  let i = \`session-\${e}-\${t}\`,`,
-      `  const hosted = window.__claudexOfficialAccountContext;
-  if (hosted) {
-    const { base, hash } = oe(r);
-    return hosted.codePreviewUrl(n, base + hash) ?? "";
-  }
-  let i = \`session-\${e}-\${t}\`,`,
+      'N(e)||dn("single",e)',
+      'N(e)||(window.__claudexOfficialAccountContext?(e.preventDefault(),window.__claudexOfficialAccountContext.signOutCurrentSession()):dn("single",e))',
     ],
   ],
-  "assets/v1/c73f45bc3-DPTYBg79.js": [
+
+  // 11. Chat attachment modal & thumbnail image fetch bridge
+  [officialWebAccountTargets.chatImages]: [
     [
-      `    r || (i && a) || o || s || (e?.type === "landing" && c) || (n?.type === "remote" && (l || c))`,
-      `    r || (i && a) || o || s || (e?.type === "landing" && c) ||
-    (n?.type === "remote" && (l || c || window.__claudexOfficialAccountContext?.codePreviewAvailable === true))`,
+      "function Ax(e){",
+      `${officialImageHook("_", "I")}function Ax(e){`,
+    ],
+    [
+      "if(!R&&(A!==void 0||M!==void 0)&&(j(void 0),N(void 0)),!R)return null;let J=t?t.preview_asset.url:n,",
+      "const source=t?t.preview_asset.url:n,J=__claudexUseChatImage(R?source:void 0);if(!R&&(A!==void 0||M!==void 0)&&(j(void 0),N(void 0)),!R)return null;let ",
+    ],
+    [
+      "if(!J&&!c)return null;",
+      "if(!source&&!c)return null;",
+    ],
+    [
+      "O=D!==w&&D||C?.url,k=x?S:O,",
+      "O=D!==w&&D||C?.url,k=__claudexUseChatImage(x?S:O),",
     ],
   ],
-  "assets/v1/cbd6c85c8-VtqGtXN9.js": [
+
+  // 12. Chat upload bridge
+  [officialWebAccountTargets.chatUpload]: [
     [
-      "  cn as ve,",
-      "  cn as ve,\n  __claudexWebCodeNavigation,",
-    ],
-    [
-      "    t = fe(Dt),\n    r = e || t,",
-      "    t = fe(Dt),\n    auth = ke(),\n    r = e || t || __claudexWebCodeNavigation(auth),",
+      "function vj(e,t,r){let{signal:i,headers:a,onUploadProgress:o,onUploadSettled:s}=r;return new Promise",
+      "function vj(e,t,r){let{signal:i,headers:a,onUploadProgress:o,onUploadSettled:s}=r;let sent=0,total=0,last=performance.now();const bridged=window.__claudexOfficialChatUpload?.(e,t,{signal:i,onProgress:(loaded,length)=>{sent=loaded;total=length;last=performance.now();o(loaded,length)}});if(bridged)return bridged.catch(error=>{try{s?.({sentBand:rs(sent,total,total>0&&sent===total),idleMs:performance.now()-last})}catch{}throw error});return new Promise",
     ],
   ],
-  "assets/v1/c9500abe8-CRS6YI1t.js": [
+
+  // 13. Skill mutation normalizer & installed viewer flag retention
+  [officialWebAccountTargets.skillMutations]: [
     [
-      "  cn as me,\n  eA as be,",
-      "  cn as me,\n  __claudexWebCodeNavigation,\n  eA as be,",
+      "function nY(e){return{skillId:e.id,skillName:e.name,",
+      "function nY(e){const installed=e.viewer?.installed;return{...(installed?.claudex_read_only===!0&&{claudexReadOnly:!0,claudexCanEditContents:installed.claudex_can_edit_contents===!0,claudexCanRenameDuplicate:installed.claudex_can_rename_duplicate===!0,canEdit:installed.can_edit,canRemove:installed.can_remove,canToggle:installed.can_toggle,displayName:e.display_name??null}),skillId:e.id,skillName:e.name,",
     ],
     [
-      "    { activeOrganization: w, refetch: E } = We(),",
-      "    { account: codeAccount, activeOrganization: w, refetch: E } = We(),",
+      "source:e.source??null,isShared:e.is_shared??!1,",
+      'source:installed?.claudex_read_only===!0&&e.source==="user"?"custom":e.source??null,isShared:e.is_shared??!1,',
     ],
     [
-      "    if (le || ue) {",
-      "    if (le || ue || (c === \"/code/sessions\" &&\n      __claudexWebCodeNavigation({ account: codeAccount, activeOrganization: w }))) {",
+      'can_toggle:!0,can_remove:e.canRemove??r!=="organization",can_edit:t?uQ(e):lQ(e),',
+      '...(e.claudexReadOnly===!0&&{claudex_read_only:!0,claudex_can_edit_contents:e.claudexCanEditContents===!0,claudex_can_rename_duplicate:e.claudexCanRenameDuplicate===!0}),can_toggle:e.claudexReadOnly===!0?e.canToggle===!0:!0,can_remove:e.canRemove??r!=="organization",can_edit:t?uQ(e):lQ(e),',
+    ],
+    [
+      "G=_e?.source??(f?new jC(p):new EventSource(p,{withCredentials:!0}))",
+      'G=_e?.source??(f&&!(typeof window<"u"&&window.__claudexOfficialAccountContext)?new jC(p):new EventSource(p,{withCredentials:!0}))',
     ],
   ],
-  "assets/v1/cfdc866bf-BDSl0H9m.js": [
+
+  // 14. Skill library normalizer preserves claudexCanRenameDuplicate
+  [officialWebAccountTargets.skillLibrary]: [
     [
-      `function Pi(e) {
-  let $ = J9(71),
-    { images: r, files: o, videos: s, chipsLead: c } = e,`,
-      `function useClaudexHistoryImages(images) {
-  const org = window.__claudexOfficialAccountContext?.orgUuid;
-  const prefix = org && "/api/" + org + "/files/";
-  const [resolved, setResolved] = t();
-  const isPreview = (src) => prefix && typeof src === "string" &&
-    src.startsWith(prefix) && /^[a-f0-9-]{36}\\/preview$/.test(src.slice(prefix.length));
-  m(() => {
-    const paths = new Set(images.filter(({ src }) => isPreview(src)).map(({ src }) => src));
-    if (!paths.size) return;
-    const controller = new AbortController();
-    const urls = new Map();
-    void Promise.all([...paths].map(async (src) => {
-      try {
-        const response = await fetch(src, { signal: controller.signal });
-        if (!response.ok || !response.headers.get("content-type")?.startsWith("image/"))
-          throw Error("Image unavailable");
-        const blob = await response.blob();
-        if (!controller.signal.aborted) urls.set(src, URL.createObjectURL(blob));
-      } catch {
-        if (!controller.signal.aborted) urls.set(src, null);
-      }
-    })).then(() => {
-      if (!controller.signal.aborted) setResolved({ images, urls });
-    });
-    return () => {
-      controller.abort();
-      for (const url of urls.values()) if (url) URL.revokeObjectURL(url);
-    };
-  }, [images, org]);
-  if (!images.some(({ src }) => isPreview(src))) return images;
-  return images.map((image) => {
-    if (!isPreview(image.src)) return image;
-    const url = resolved?.images === images ? resolved.urls.get(image.src) : void 0;
-    return url === null ? image : { ...image, src: url ?? Na, fullSrc: url ?? Na };
-  });
+      "canEdit:e.viewer.installed?.can_edit??void 0,",
+      "claudexCanRenameDuplicate:e.viewer.installed?.claudex_can_rename_duplicate===!0,canEdit:e.viewer.installed?.can_edit??void 0,",
+    ],
+  ],
+
+  // 15. Skill detail menu grants Rename/Duplicate/Remove per Web host flags
+  [officialWebAccountTargets.skillActions]: [
+    [
+      'se=Oe("skill_creation").isAvailable,ce=t.partitionBy==="organization",',
+      '__claudexWebSkill=typeof window<"u"&&window.__claudexOfficialAccountContext,__claudexCanRenameDuplicate=t.claudexCanRenameDuplicate===!0,__claudexCanRemove=!!__claudexWebSkill&&t.canRemove===!0,se=__claudexWebSkill?__claudexCanRenameDuplicate:Oe("skill_creation").isAvailable,ce=t.partitionBy==="organization",',
+    ],
+    [
+      "N=e===null,ue=e===null?null:pt(E,e),K3($,5,E,t,N,ue)",
+      "N=e===null&&(!__claudexWebSkill||__claudexCanRemove),ue=e===null?null:pt(E,e),K3($,5,E,t,N,ue)",
+    ],
+    [
+      "k&&F&&ve&&(le||!1)&&!!p",
+      "k&&F&&ve&&(__claudexWebSkill?__claudexCanRenameDuplicate:le||!1)&&!!p",
+    ],
+    [
+      "Se=k&&!!f&&xe.duplicate,",
+      "Se=k&&!!f&&(__claudexWebSkill?__claudexCanRenameDuplicate:xe.duplicate),",
+    ],
+  ],
+
+  // 16. Skill list row menu offers Remove only when explicitly removable on Web
+  [officialWebAccountTargets.skillList]: [
+    [
+      "let e=Cn(t),r=n.removeAvailable&&e===null;",
+      'let e=Cn(t),r=e===null&&(typeof window<"u"&&window.__claudexOfficialAccountContext?t.canRemove===!0:n.removeAvailable);',
+    ],
+  ],
+
+  // 17. Code live preview URL builder
+  [officialWebAccountTargets.codePreviewUrl]: [
+    [
+      "let o=`session-${t}-${n}`,{base:s,hash:c}=j(i),",
+      'const hosted=window.__claudexOfficialAccountContext;if(hosted){const{base,hash}=j(i);return hosted.codePreviewUrl(r,base+hash)??""}let o=`session-${t}-${n}`,{base:s,hash:c}=j(i),',
+    ],
+  ],
+
+  // 18. Code preview pane auto-start gate
+  [officialWebAccountTargets.codePreviewPane]: [
+    [
+      'sf({landing:n.type==="landing",overSsh:l,canAutoStart:s&&c})',
+      'sf({landing:n.type==="landing",overSsh:l,canAutoStart:(s&&c)||(n.type==="remote"&&window.__claudexOfficialAccountContext?.codePreviewAvailable===!0)})',
+    ],
+  ],
+
+  // 19. History image tiles fetch owned previews and release object URLs
+  [officialWebAccountTargets.imageTiles]: [
+    [
+      "function Qb(e){let $=J9(92),{images:t,files:n,videos:r,chipsLead:i,namedByFile:a}=e,",
+      `function useClaudexHistoryImages(images){const org=window.__claudexOfficialAccountContext?.orgUuid;const prefix=org&&"/api/"+org+"/files/";const[resolved,setResolved]=p();const isPreview=src=>prefix&&typeof src=="string"&&src.startsWith(prefix)&&/^[a-f0-9-]{36}\\/preview$/.test(src.slice(prefix.length));A(()=>{const paths=new Set(images.filter(({src})=>isPreview(src)).map(({src})=>src));if(!paths.size)return;const controller=new AbortController;const urls=new Map;void Promise.all([...paths].map(async src=>{try{const response=await fetch(src,{signal:controller.signal});if(!response.ok||!response.headers.get("content-type")?.startsWith("image/"))throw Error("Image unavailable");const blob=await response.blob();if(!controller.signal.aborted)urls.set(src,URL.createObjectURL(blob))}catch{if(!controller.signal.aborted)urls.set(src,null)}})).then(()=>{if(!controller.signal.aborted)setResolved({images,urls})});return()=>{controller.abort();for(const url of urls.values())if(url)URL.revokeObjectURL(url)}},[images,org]);if(!images.some(({src})=>isPreview(src)))return images;return images.map(image=>{if(!isPreview(image.src))return image;const url=resolved?.images===images?resolved.urls.get(image.src):void 0;return url===null?image:{...image,src:url??"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",fullSrc:url??"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"}})}function Qb(e){let $=J9(92),{images:rawImages,files:n,videos:r,chipsLead:i,namedByFile:a}=e,t=useClaudexHistoryImages(rawImages),`,
+    ],
+  ],
+
+  // 20. Code input receipt check
+  [officialWebAccountTargets.codeInputReceipt]: [
+    [
+      'function TU(e,t,n,r,i,a,o,s,c){let $=J9(73),',
+      `function __claudexUseInputReceipt(sessionId,entry){
+  const host=typeof window<"u"&&sessionId&&entry.awaitingTurn==="head"?window.__claudexOfficialAccountContext:void 0;
+  return g(host?.subscribeCodeInputReceipts??Qt,()=>host?.isCodeInputProcessed?.(sessionId,entry.sourceUuid??entry.id)===!0)
 }
-function Pi(e) {
-  let $ = J9(71),
-    { images: rawImages, files: o, videos: s, chipsLead: c } = e,
-    r = useClaudexHistoryImages(rawImages),`,
+function TU(e,t,n,r,i,a,o,s,c){const processed=__claudexUseInputReceipt(n??r?.id,e);t=t&&!processed;let $=J9(73),`,
+    ],
+    [
+      'k=J2($,6,e,y)?K2($,6,e,y,xU(e,y)):$[8],',
+      'k=!processed&&(J2($,6,e,y)?K2($,6,e,y,xU(e,y)):$[8]),',
     ],
   ],
-  "assets/v1/c63275c0a-B8KNacgV.js": [
+
+  // 21. Code queue store subscription & helpers
+  [officialWebAccountTargets.codeQueueStore]: [
     [
-      `  Oo as c,\n  Qa as l,`,
-      `  Oo as c,\n  Oo as __claudexUseSyncExternalStore,\n  Qa as l,`,
-    ],
-    [
-      `  let Cr = n.awaitingTurn === "head",`,
-      `  const hostedQueue = window.__claudexOfficialAccountContext;
-  const inputProcessed = __claudexUseSyncExternalStore(
-    hostedQueue?.subscribeCodeInputReceipts ?? (() => () => {}),
-    () => !!T && hostedQueue?.isCodeInputProcessed?.(T, n.sourceUuid ?? n.id) === true,
-  );
-  let Cr = n.awaitingTurn === "head" && !inputProcessed,`,
+      "function Y(e,t){K.has(e)&&b_(e,t)}",
+      `function Y(e,t){K.has(e)&&b_(e,t)}const claudexQueueLocked=row=>row.claudexQueueState==="sending"||row.claudexQueueState==="unknown";export function __claudexLockedCodeQueueIds(id){return(J(id)?.queuedDeferred??[]).filter(claudexQueueLocked).map(N)}export function __claudexHasActionableCodeQueueEntry(id,uuid){return(J(id)?.queuedDeferred??[]).some(row=>(row.claudexQueueState==="queued"||row.claudexQueueState==="held")&&(uuid===void 0||N(row)===uuid))}typeof window<"u"&&window.__claudexOfficialAccountContext?.subscribeCodeQueue?.((id,rows)=>{b_(id,state=>{const previous=[...state.queuedDeferred,...state.queuedSteered].filter(row=>row.claudexQueueState!==void 0).map(N);if(!previous.length&&!rows.length)return state;const projected=new Set(rows.map(N));const keep=row=>row.claudexQueueState===void 0&&!projected.has(N(row));const held=[...(state.heldAfterError??[]).filter(uuid=>!previous.includes(uuid)),...rows.filter(row=>row.claudexQueueState==="held"||row.claudexQueueState==="unknown").map(N)];return{...state,queuedDeferred:[...rows,...state.queuedDeferred.filter(keep)],queuedSteered:state.queuedSteered.filter(keep),heldAfterError:held.length?[...new Set(held)]:null}})});`,
     ],
   ],
-  "assets/v1/c06cf64bb-CcaN03HG.js": [
+
+  [officialWebAccountTargets.codeQueueBar]: [
     [
-      `function Y(e, t) {\n  q.has(e) && C_(e, t);\n}`,
-      `function Y(e, t) {\n  q.has(e) && C_(e, t);\n}
-const claudexQueueLocked = (row) =>
-  row.claudexQueueState === "sending" || row.claudexQueueState === "unknown";
-export function __claudexLockedCodeQueueIds(id) {
-  return (J(id)?.queuedDeferred ?? []).filter(claudexQueueLocked).map(V);
-}
-export function __claudexHasActionableCodeQueueEntry(id, uuid) {
-  return (J(id)?.queuedDeferred ?? []).some((row) =>
-    (row.claudexQueueState === "queued" || row.claudexQueueState === "held") &&
-    (uuid === void 0 || V(row) === uuid));
-}
-window.__claudexOfficialAccountContext?.subscribeCodeQueue?.((id, rows) => {
-  C_(id, (state) => {
-    const previous = [...state.queuedDeferred, ...state.queuedSteered]
-      .filter((row) => row.claudexQueueState !== void 0).map(V);
-    if (!previous.length && !rows.length) return state;
-    const projected = new Set(rows.map(V));
-    const keep = (row) => row.claudexQueueState === void 0 && !projected.has(V(row));
-    const held = [
-      ...(state.heldAfterError ?? []).filter((uuid) => !previous.includes(uuid)),
-      ...rows.filter((row) => row.claudexQueueState === "held" || row.claudexQueueState === "unknown").map(V),
-    ];
-    return {
-      ...state,
-      queuedDeferred: [...rows, ...state.queuedDeferred.filter(keep)],
-      queuedSteered: state.queuedSteered.filter(keep),
-      heldAfterError: held.length ? [...new Set(held)] : null,
-    };
-  });
-});`,
+      '}from"./c06cf64bb-DitpWflo.js";',
+      ',__claudexHasActionableCodeQueueEntry,__claudexLockedCodeQueueIds}from"./c06cf64bb-DitpWflo.js";',
     ],
     [
-      `  return e?.unechoedSendRows.flatMap(ob) ?? Mg;`,
-      `  return e ? [...e.unechoedSendRows.flatMap(ob),
-    ...e.queuedDeferred.filter(claudexQueueLocked).map(V)] : Mg;`,
+      'let[kg,Ag]=Og,jg=J===null||ra,Mg=J===null||(ha||aa)&&!Yi,',
+      'let[kg,Ag]=Og,runnerQueue=J?.type==="remote"&&__claudexHasActionableCodeQueueEntry(J.id),jg=J===null||ra||runnerQueue,Mg=J===null||!runnerQueue&&(ha||aa)&&!Yi,',
     ],
     [
-      `                  E = p && !y && Rg(n.message),`,
-      `                  E = p && Rg(n.message) && (!y ||
-                    (window.__claudexOfficialAccountContext &&
-                      /^(?:session|cse)_[a-f0-9]{32}$/.test(e))),`,
+      'Fg=J!==null&&!Mg&&!ir&&!Yi,',
+      'Fg=!runnerQueue&&J!==null&&!Mg&&!ir&&!Yi,',
+    ],
+    [
+      'Hg=Ng?Lg:Fg?Ig:void 0,',
+      'Hg=Ng?Lg:Fg||runnerQueue&&!ir?Ig:void 0,',
+    ],
+    [
+      'let qg=',
+      'let runnerLocked=J?.type==="remote"?__claudexLockedCodeQueueIds(J.id):[],qg=runnerLocked.length?new Set([...Kg??[],...runnerLocked]):',
+    ],
+    [
+      'if(lN(J.id)){let t=rG(J.id);',
+      'if(J.type==="remote"&&__claudexHasActionableCodeQueueEntry(J.id,e)){yd(J,{claudexQueuedNowUuid:e});return!0}if(lN(J.id)){let t=rG(J.id);',
     ],
   ],
-  "assets/v1/cc43287c9-BDrqHHqn.js": [
+
+  // 22. Code stop hook forwards Runner turn target & starting input
+  [officialWebAccountTargets.codeStopHook]: [
     [
-      '          t.kind === "cloud" &&\n            n.some((e) => e.environment_id === t.environmentId && e.kind === "anthropic_cloud")',
-      '          t.kind === "cloud" && !window.__claudexOfficialAccountContext &&\n            n.some((e) => e.environment_id === t.environmentId && e.kind === "anthropic_cloud")',
-    ],
-    [
-      `  sn as Xee,\n  t as mA,`,
-      `  sn as Xee,\n  __claudexHasActionableCodeQueueEntry,\n  __claudexLockedCodeQueueIds,\n  t as mA,`,
-    ],
-    [
-      `    Dh = q !== null && !Sh && Ch && Eh && !_n && !ci,`,
-      `    hostedQueue = q?.type === "remote" && __claudexHasActionableCodeQueueEntry(q.id),
-    Dh = hostedQueue || (q !== null && !Sh && Ch && Eh && !_n && !ci),`,
-    ],
-    [
-      `    Ah = Th ? Yc : Dh ? kh : void 0,`,
-      `    Ah = Dh ? kh : Th ? Yc : void 0,`,
-    ],
-    [
-      `...Object.keys(queueDelivery).filter((id) => queueDelivery[id] === "accepted")]) : Nh,`,
-      `...Object.keys(queueDelivery).filter((id) => queueDelivery[id] === "accepted")])
-    : q?.type === "remote" && window.__claudexOfficialAccountContext
-      ? new Set([...(Nh ?? []), ...__claudexLockedCodeQueueIds(q.id)]) : Nh,`,
-    ],
-    [
-      `          if (lM(q.id)) {
-            let t = Jee(q.id);`,
-      `          if (window.__claudexOfficialAccountContext && q.type === "remote" &&
-              /^(?:session|cse)_[a-f0-9]{32}$/.test(q.id)) {
-            Kj(q.id);
-            return (od({ ...q, claudexQueuedNowUuid: e }), !0);
-          }
-          if (lM(q.id)) {
-            let t = Jee(q.id);`,
+      "await c.stop(n.id,{cancelQueued:m,...h&&{onReceipt:b},...n.sparesBackgroundTasks&&{sparesBackgroundTasks:!0},...n.beforeClear&&{beforeClear:!0},...g&&{sparesAgentsAtStartUp:g}})",
+      'const runner=n.type==="remote"&&/^(?:session|cse)_[a-f0-9]{32}$/.test(n.id)?window.__claudexOfficialAccountContext:void 0,turnTarget=runner?.codeStopTarget(n.id,d?.sendUuid??d?.promptUuid),cancelledStart=await c.stop(n.id,{cancelQueued:!runner&&m,...h&&{onReceipt:b},...n.sparesBackgroundTasks&&{sparesBackgroundTasks:!0},...n.beforeClear&&{beforeClear:!0},...g&&{sparesAgentsAtStartUp:g},...n.claudexQueuedNowUuid&&{queuedMessageUuid:n.claudexQueuedNowUuid},...runner&&{runner:!0,turnTarget,startingInputUuid:!turnTarget&&!n.claudexQueuedNowUuid?d?.sendUuid:void 0}});if(runner){if(cancelledStart&&cancelledStart===d?.sendUuid&&f!==void 0)i(n.id,f,cancelledStart,{cancelled:[cancelledStart]});else if(f!==void 0)X.getState().clearInterrupting(n.id,f);else if(n.claudexQueuedNowUuid)X.getState().beginPendingTurn(n.id,{sendUuid:n.claudexQueuedNowUuid})}',
     ],
   ],
-  "assets/v1/c6b8adeaf-9EdC4eB_.js": [
+
+  // 23. Code composer MCP connector toggle for Runner sessions (UUID-keyed + optimistic rollback)
+  [officialWebAccountTargets.codeComposer]: [
     [
-      `            m = d && f !== void 0 && p !== void 0,`,
-      `            runner = n.type === "remote" && /^(?:session|cse)_[a-f0-9]{32}$/.test(n.id)
-              ? window.__claudexOfficialAccountContext : void 0,
-            turnTarget = runner?.codeStopTarget(n.id, u?.sendUuid ?? u?.promptUuid),
-            m = !runner && d && f !== void 0 && p !== void 0,`,
+      "{data:i}=Ue(e??\"\",r),{mutate:a}=lr(),",
+      '{data:i}=Ue(e??"",r),connectorMutation=lr(),runner=typeof window<"u"&&!!window.__claudexOfficialAccountContext&&/^(?:session|cse)_[a-f0-9]{32}$/.test(e??""),a=runner?connectorMutation.mutateAsync:connectorMutation.mutate,',
     ],
     [
-      `            await r.stop(n.id, { cancelQueued: m, ...(h && { onReceipt: v }) });`,
-      `            const cancelledStart = await r.stop(n.id, {
-              cancelQueued: m,
-              ...(h && { onReceipt: v }),
-              ...(n.claudexQueuedNowUuid && { queuedMessageUuid: n.claudexQueuedNowUuid }),
-              ...(runner && {
-                runner: true,
-                turnTarget,
-                startingInputUuid: !turnTarget && !n.claudexQueuedNowUuid ? u?.sendUuid : void 0,
-              }),
-            });
-            if (runner) {
-              if (cancelledStart && cancelledStart === u?.sendUuid && f !== void 0)
-                i(n.id, f, cancelledStart, { cancelled: [cancelledStart] });
-              else if (f !== void 0) H.getState().clearInterrupting(n.id, f);
-              else if (n.claudexQueuedNowUuid)
-                H.getState().beginPendingTurn(n.id, { sendUuid: n.claudexQueuedNowUuid });
-            }`,
+      "if(!e||!n||l===void 0||!t.url||r&&Ne(t))return;let i={...l};",
+      'if(!e||!n||l===void 0||!t.url||r&&Ne(t))return;if(runner){const key=d("sessions_api_get_session",{orgUuid:o?.uuid,sessionId:e}),previous=s.getQueryData(key);if(!previous||Je(previous))return;const mcpServers={...previous.session_context.mcp_config?.mcpServers};if(r)mcpServers[t.uuid]={type:"http",url:t.url,headers:{"X-MCP-Server-ID":t.uuid}};else delete mcpServers[t.uuid];const mcpConfig={mcpServers},optimistic=s.setQueryData(key,{...previous,session_context:{...previous.session_context,mcp_config:mcpConfig}});void a({sessionId:e,mcpConfig}).catch(()=>{s.setQueryData(key,current=>current===optimistic?previous:current)}).finally(()=>s.invalidateQueries({queryKey:key,exact:!0})).catch(()=>{});return}let i={...l};',
     ],
   ],
-  "assets/v1/ca80fca8d-LvEosFmV.js": [
+
+  // 24. Code terminal PTY stop hook
+  [officialWebAccountTargets.codeTerminal]: [
     [
-      "  Ex as ee,\n  FB as C,",
-      "  Ex as ee,\n  __claudexWebCodeNavigation,\n  FB as C,",
-    ],
-    [
-      "Yl as le, ce, oS as N, pV as se, ry as ue",
-      "Yl as le, ce, ce as __claudexUseAccount, oS as N, pV as se, ry as ue",
-    ],
-    [
-      "function Sr(e, t) {\n  let $ = J9(13),",
-      "function __claudexWebWorkspaceDiff(auth) {\n  return __claudexWebCodeNavigation(auth) && auth.account?.claudex_web_code?.workspace_diff_available === true;\n}\nfunction Sr(e, t) {\n  const __claudexWorkspaceDiff = __claudexWebWorkspaceDiff(__claudexUseAccount());\n  let $ = J9(13),",
-    ],
-    [
-      "let t = J3($, 0, s, n, e) ? K3($, 0, s, n, e, n ? Be(e, s) : void 0) : $[3],",
-      "let __claudexMinimum = J3($, 0, s, n, e) ? K3($, 0, s, n, e, n ? Be(e, s) : void 0) : $[3],\n      t = __claudexWorkspaceDiff ? void 0 : __claudexMinimum,",
-    ],
-    [
-      '} from "./c5da7eb42-BOzerWAp.js";',
-      '} from "./c5da7eb42-BOzerWAp.js";\nimport { __claudexHostedCodeWorkspace, __claudexHostedWorkspaceChanges } from "./c5da7eb42-BOzerWAp.js";',
-    ],
-    [
-      `    a = e?.type,
-    o = Sr(a, r),
-    s = o && i ? i : null,
-    c = on(s),
-    u = c === "connected",`,
-      `    a = e?.type,
-    original = Sr(a, r),
-    workspace = a === "remote" && !!__claudexHostedCodeWorkspace(i),
-    s = (workspace || original) && i ? i : null,
-    c = on(s),
-    u = c === "connected",
-    hosted = workspace && (!original || !u),
-    o = hosted ? __claudexHostedWorkspaceChanges : original,`,
-    ],
-    [
-      '    h = s !== null && u && m,',
-      '    h = s !== null && (hosted || (u && m)),',
-    ],
-    [
-      '    y = d && !f && W(p) ? vr : !1,',
-      '    y = hosted ? 5e3 : d && !f && W(p) ? vr : !1,',
-    ],
-    [
-      `    { data: i } = Re(e ?? "", r),
-    { mutate: a } = Fe(),`,
-      `    { data: i } = Re(e ?? "", r),
-    connectorMutation = Fe(),
-    runner = typeof window < "u" && !!window.__claudexOfficialAccountContext &&
-      /^(?:session|cse)_[a-f0-9]{32}$/.test(e),
-    a = runner ? connectorMutation.mutateAsync : connectorMutation.mutate,`,
-    ],
-    [
-      `                if (!e || !n || l === void 0 || !t.url || (r && lt(t))) return;
-                let i = { ...l };`,
-      `                if (!e || !n || l === void 0 || !t.url || (r && lt(t))) return;
-                if (runner) {
-                  const key = [b, { orgUuid: o?.uuid, sessionId: e }],
-                    previous = s.getQueryData(key);
-                  if (!previous || Ke(previous)) return;
-                  const mcpServers = { ...previous.session_context.mcp_config?.mcpServers };
-                  if (r) mcpServers[t.uuid] = {
-                    type: "http", url: t.url, headers: { "X-MCP-Server-ID": t.uuid },
-                  };
-                  else delete mcpServers[t.uuid];
-                  const mcpConfig = { mcpServers },
-                    optimistic = s.setQueryData(key, {
-                      ...previous, session_context: { ...previous.session_context, mcp_config: mcpConfig },
-                    });
-                  void a({ sessionId: e, mcpConfig }).catch(() => {
-                    s.setQueryData(key, (current) => current === optimistic ? previous : current);
-                  }).finally(() => s.invalidateQueries({ queryKey: key, exact: true })).catch(() => {});
-                  return;
-                }
-                let i = { ...l };`,
+      "function ol(e,t){nl?.stopShellPty(t),il.get(e)?.stopShellPty(t)}",
+      'function ol(e,t){nl?.stopShellPty(t),il.get(e)?.stopShellPty(t);if(typeof window<"u")window.__claudexOfficialAccountContext?.codeTerminal?.stop(e,t)}',
     ],
   ],
-  "assets/v1/c03935b01-C5mJBQhH.js": [
+
+  // 25. Hosted Code elicitation schema validator admits claudex_workflow
+  [officialWebAccountTargets.codeElicitationSchema]: [
     [
-      `  (Wt?.stopShellPty(t), Yt.get(e)?.stopShellPty(t));`,
-      `  (Wt?.stopShellPty(t), Yt.get(e)?.stopShellPty(t));
-  if (typeof window < "u") window.__claudexOfficialAccountContext?.codeTerminal?.stop(e, t);`,
+      "function K(e){let t=e.requestedSchema;if(e.mode!==void 0&&e.mode!==\"form\"||typeof e.serverName!=\"string\"||d(_(e.serverName))===\"\"||u(_(e.serverName))||!v(t)||",
+      'function K(e,hostedWorkflow){let t=e.requestedSchema;if(e.mode!==void 0&&e.mode!=="form"||typeof e.serverName!="string"||d(_(e.serverName))===""||(!hostedWorkflow&&u(_(e.serverName)))||!v(t)||',
     ],
   ],
-  "assets/v1/c5da7eb42-BOzerWAp.js": [
+
+  // 26. Core Code controls, SSE resume cursor, context usage, terminal, stop, hosted workspace & elicitation
+  [officialWebAccountTargets.codeControls]: [
+    accountHookImport,
     [
-      `function Jv(e) {
-  let t = e.requestedSchema;`,
-      `function Jv(e, hostedWorkflow) {
-  let t = e.requestedSchema;`,
+      '}from"./shared-3-BSvr9NdN.js";',
+      ',__claudexWebCodeNavigation}from"./shared-3-BSvr9NdN.js";',
     ],
     [
-      `    Sc(Zt(e.serverName)) ||
-    !sn(t) ||`,
-      `    (!hostedWorkflow && Sc(Zt(e.serverName))) ||
-    !sn(t) ||`,
+      '}from"./c06cf64bb-DitpWflo.js";',
+      ',__claudexHasActionableCodeQueueEntry}from"./c06cf64bb-DitpWflo.js";',
     ],
     [
-      `  let o = r?.drawsForms?.() === !0 ? Jv(t) : void 0;`,
-      `  let o = r?.drawsForms?.() === !0
-    ? Jv(t, __claudexHostedCodeCursor(e) && t.serverName === "claudex_workflow")
-    : void 0;`,
+      "let o=r?.drawsForms?.()===!0?wm(t):void 0;",
+      'let o=r?.drawsForms?.()===!0?wm(t,__claudexHostedCodeCursor(e)&&t.serverName==="claudex_workflow"):void 0;',
     ],
     [
-      `var J_ = new Map();
-function Y_(e, t, n = 1 / 0) {
-  t > n || (t > (J_.get(e) ?? 0) && J_.set(e, t));
-}`,
-      `var J_ = new Map();
-function __claudexHostedCodeCursor(e) {
-  return typeof window < "u" && !!window.__claudexOfficialAccountContext &&
-    /^(?:session|cse)_[a-f0-9]{32}$/.test(e);
-}
-function __claudexCodeResumeHeaders(e, cursor) {
-  if (!__claudexHostedCodeCursor(e) || !cursor) return {};
-  if (cursor.sequence === 0) return { "Last-Event-ID": "0" };
-  if (cursor.eventId) return { "Last-Event-ID": cursor.sequence + ":" + cursor.eventId };
-  return {};
-}
-function Y_(e, t, n = 1 / 0, eventId) {
-  if (t > n || t <= (J_.get(e)?.sequence ?? 0)) return;
-  if (__claudexHostedCodeCursor(e) &&
-      (typeof eventId !== "string" || !/^evt_[a-f0-9]{64}$/.test(eventId))) return;
-  J_.set(e, { sequence: t, eventId });
-}`,
+      "var aH=new Map;function oH(e,t,n=1/0){t>n||t>(aH.get(e)??0)&&aH.set(e,t)}",
+      `var aH=new Map;function __claudexHostedCodeCursor(e){return typeof window<"u"&&!!window.__claudexOfficialAccountContext&&/^(?:session|cse)_[a-f0-9]{32}$/.test(e)}function __claudexCodeResumeHeaders(e,cursor){if(!__claudexHostedCodeCursor(e)||!cursor)return{};if(cursor.sequence===0)return{"Last-Event-ID":"0"};if(cursor.eventId)return{"Last-Event-ID":cursor.sequence+":"+cursor.eventId};return{}}function oH(e,t,n=1/0,eventId){if(t>n||t<=(aH.get(e)?.sequence??0))return;if(__claudexHostedCodeCursor(e)&&(typeof eventId!="string"||!/^evt_[a-f0-9]{64}$/.test(eventId)))return;aH.set(e,{sequence:t,eventId})}`,
     ],
     [
-      `  a > 0 && Y_(e, a);`,
-      `  if (a > 0 && __claudexHostedCodeCursor(e)) {
-    for (const row of t) {
-      const sequence = Ao(row);
-      if (sequence !== void 0) Y_(e, sequence, a, row.ccr_event?.event_id);
-    }
-  } else if (a > 0) Y_(e, a);`,
+      "let n=sH.get(e)??new Map,r=new Set,i=aH.get(e)??0;",
+      "let n=sH.get(e)??new Map,r=new Set,i=aH.get(e)?.sequence??0;",
     ],
     [
-      `        onCatchUpTruncated() {
-          n.aborted || t({ kind: "tail_stale" }, "sse_catch_up_truncated_emit");
-        },`,
-      `        onCatchUpTruncated(claudexReset) {
-          if (n.aborted) return;
-          if (claudexReset === true && __claudexHostedCodeCursor(e)) {
-            J_.set(e, { sequence: 0 });
-            Z_.delete(e);
-            av.delete(e);
-            r.clear();
-            i.clear();
-            a.clear();
-            o.length = 0;
-            clearTimeout(c);
-            s = false;
-            t({ kind: "cleared" }, "sse_host_transcript_reset");
-            return;
-          }
-          t({ kind: "tail_stale" }, "sse_catch_up_truncated_emit");
-        },`,
+      "a>0&&oH(e,Math.min(a,lH(e,t)-1));",
+      "if(a>0&&__claudexHostedCodeCursor(e)){const cap=Math.min(a,lH(e,t)-1);for(const row of t){const sequence=Pd(row);if(sequence!==void 0)oH(e,sequence,cap,row.ccr_event?.event_id)}}else if(a>0)oH(e,Math.min(a,lH(e,t)-1));",
     ],
     [
-      `          Y_(e, o.sequence_num, a),`,
-      `          Y_(e, o.sequence_num, a, o.event_id),`,
+      "IH(e,t,aH.get(e)??0)",
+      "IH(e,t,aH.get(e)?.sequence??0)",
     ],
     [
-      `    return (cv(e, Ts(n).data, await y(e)), J_.get(e) ?? 0);`,
-      `    return (cv(e, Ts(n).data, await y(e)), J_.get(e) ?? { sequence: 0 });`,
+      "onCatchUpTruncated(){n.aborted||t({kind:\"tail_stale\"},\"sse_catch_up_truncated_emit\")}",
+      'onCatchUpTruncated(claudexReset){if(n.aborted)return;if(claudexReset===!0&&__claudexHostedCodeCursor(e)){aH.set(e,{sequence:0});fH.delete(e);sH.delete(e);a.clear();o.clear();s.clear();c.length=0;clearTimeout(u);l=!1;t({kind:"cleared"},"sse_host_transcript_reset");return}t({kind:"tail_stale"},"sse_catch_up_truncated_emit")}',
     ],
     [
-      `              let he = b ? (J_.get(e) ?? (await se(e))) : void 0;`,
-      `              const resume = b ? (J_.get(e) ?? (await se(e))) : void 0;
-              let he = resume?.sequence;`,
+      "oH(e,s.sequence_num,o),",
+      "oH(e,s.sequence_num,o,s.event_id),",
     ],
     [
-      `                Pe = { ...Ss(e, he), headers: Object.assign(K_(), x), ...Ne },`,
-      `                Pe = { ...Ss(e, he), headers: Object.assign(K_(), x, __claudexCodeResumeHeaders(e, resume)), ...Ne },`,
+      "return E(e,bq(r).data,await ee(e)),aH.get(e)??0}",
+      "return E(e,bq(r).data,await ee(e)),aH.get(e)??{sequence:0}}",
     ],
     [
-      `    async getContextUsage(e, t) {
-      let n = await Ge(e);`,
-      `    async getContextUsage(e, t) {
-      if (window.__claudexOfficialAccountContext && /^(?:session|cse)_[a-f0-9]{32}$/.test(e)) {
-        const response = await b("/v1/code/sessions/" + Xa(e), { headers: x });
-        if (!response.ok) return null;
-        return (await response.json()).session?.claudex_context_usage ?? null;
-      }
-      let n = await Ge(e);`,
+      "let H=P?aH.get(e)??await Xe(e):void 0,",
+      "const resume=P?aH.get(e)??await Xe(e):void 0;let H=resume?.sequence,",
     ],
     [
-      `    let i = await r.json(),
-      a = Ts(i);
-    n?.settle !== !1`,
-      `    let i = await r.json(),
-      a = Ts(i);
-    if (t === void 0 && window.__claudexOfficialAccountContext && Array.isArray(i.claudex_commands))
-      Tk(e, { slash_commands: i.claudex_commands }, "live");
-    n?.settle !== !1`,
+      "onCatchUpTruncated(){we.inOrder(()=>ft.onCatchUpTruncated())}",
+      "onCatchUpTruncated(claudexReset){we.inOrder(()=>ft.onCatchUpTruncated(claudexReset))}",
     ],
     [
-      `      { rows: a.data.slice().reverse(), next: s, hasWorkerReset: o }`,
-      `      { rows: [
-          ...a.data.slice().reverse(),
-          ...(t === void 0 && window.__claudexOfficialAccountContext && Array.isArray(i.claudex_task_updates)
-            ? i.claudex_task_updates : []),
-        ], next: s, hasWorkerReset: o }`,
+      "headers:Object.assign(nH(),te,mt?bj():void 0),",
+      "headers:Object.assign(nH(),te,mt?bj():void 0,__claudexCodeResumeHeaders(e,resume)),",
     ],
     [
-      `  iO as ct,\n  j0 as We,`,
-      `  iO as ct,\n  j0 as We,\n  __claudexWebCodeNavigation,`,
+      "async getContextUsage(e,t){let n=await pn(e);",
+      'async getContextUsage(e,t){if(window.__claudexOfficialAccountContext&&/^(?:session|cse)_[a-f0-9]{32}$/.test(e)){const response=await O("/v1/code/sessions/"+e,{headers:te});if(!response.ok)return null;return(await response.json()).session?.claudex_context_usage??null}let n=await pn(e);',
     ],
     [
-      `  return { kindKnown: !!e, remoteKind: e?.remote?.kind, isOwnedRemote: !!e && !e.isShared };`,
-      `  return { kindKnown: !!e, remoteKind: e?.remote?.kind, isOwnedRemote: !!e && !e.isShared, isArchived: e?.isArchived === true };`,
+      "{rows:o.data.slice().reverse(),next:c,hasWorkerReset:s}",
+      '{rows:[...o.data.slice().reverse(),...(t===void 0&&window.__claudexOfficialAccountContext&&Array.isArray(i.claudex_task_updates)?i.claudex_task_updates:[])],next:c,hasWorkerReset:s}',
     ],
     [
-      `      isOwnedRemote: c,
-    } = nR(J1($, 0, e) ? K1($, 0, e, Lu(e)) : $[1], t),`,
-      `      isOwnedRemote: c,
-      isArchived: archived,
-    } = nR(J1($, 0, e) ? K1($, 0, e, Lu(e)) : $[1], t),`,
+      "function j6(e){return{kindKnown:!!e,remoteKind:e?.remote?.kind,isOwnedRemote:!!e&&!e.isShared,isCloudRun:e?.isCloudRun}}",
+      "function j6(e){return{kindKnown:!!e,remoteKind:e?.remote?.kind,isOwnedRemote:!!e&&!e.isShared,isCloudRun:e?.isCloudRun,isArchived:e?.isArchived===!0}}",
     ],
     [
-      `    l = B("ccr_cardboard_truck"),`,
-      `    l = B("ccr_cardboard_truck"),
-    auth = Lr(),
-    hosted = __claudexWebCodeNavigation(auth),`,
+      '{kindKnown:o,remoteKind:s,isOwnedRemote:c}=I6(J1($,0,e)?K1($,0,e,h_(e)):$[1],t),l=nt("ccr_cardboard_truck"),',
+      '{kindKnown:o,remoteKind:s,isOwnedRemote:c,isArchived:archived}=I6(J1($,0,e)?K1($,0,e,h_(e)):$[1],t),l=nt("ccr_cardboard_truck"),auth=__claudexUseAccount(),hosted=__claudexWebCodeNavigation(auth),',
     ],
     [
-      `    if (u !== "remote" || !d || !l || p) {`,
-      `    if (u !== "remote" || !d || (!l && !hosted) || p) {`,
+      'if(u!=="remote"||!d||!l||p){m=void 0;break bb0}if(!c){m=void 0;break bb0}m=J1($,2,d)?K1($,2,d,Rk(d)):$[3]',
+      'if(u!=="remote"||!d||(!l&&!hosted)||p){m=void 0;break bb0}if(!c){m=void 0;break bb0}m=hosted?!archived&&auth.account.claudex_web_code.terminal_available===!0?window.__claudexOfficialAccountContext.codeTerminal?.forSession(d):void 0:J1($,2,d)?K1($,2,d,Rk(d)):$[3]',
     ],
     [
-      `    m = J1($, 2, d) ? K1($, 2, d, Ju(d)) : $[3];`,
-      `    m = hosted
-      ? !archived && auth.account.claudex_web_code.terminal_available === true
-        ? window.__claudexOfficialAccountContext.codeTerminal?.forSession(d)
-        : void 0
-      : J1($, 2, d) ? K1($, 2, d, Ju(d)) : $[3];`,
+      "async cancelQueued(e,t){if(!VZ(e))return!1;",
+      'async cancelQueued(e,t){const hostedQueue=__claudexHasActionableCodeQueueEntry(e,t);if(hostedQueue){const answer=await Qt(e,[{type:"control_request",request_id:"cancel_async_message-"+crypto.randomUUID(),request:{subtype:"cancel_async_message",message_uuid:t}}]);const cancelled=answer.ok&&(await answer.json()).cancelled===!0;if(cancelled)lp(e);return cancelled}if(!VZ(e))return!1;',
     ],
     [
-      `  zn as Lf,\n} from "./c06cf64bb-CcaN03HG.js";`,
-      `  zn as Lf,\n  __claudexHasActionableCodeQueueEntry,\n} from "./c06cf64bb-CcaN03HG.js";`,
+      'request:{subtype:"interrupt",...i&&{cancel_queued:!0},...l&&{spare_background_tasks:!0}}}',
+      'request:{subtype:"interrupt",...i&&{cancel_queued:!0},...l&&{spare_background_tasks:!0},...t?.queuedMessageUuid&&{queued_message_uuid:t.queuedMessageUuid},...t?.turnTarget&&{turn_target:t.turnTarget},...t?.startingInputUuid&&{starting_input_uuid:t.startingInputUuid}}}',
     ],
     [
-      `    async cancelQueued(e, t) {
-      if (!tO(e)) return !1;
-      let n = await Ge(e);
-      if (!n) return !1;
-      let r;
-      try {`,
-      `    async cancelQueued(e, t) {
-      const hostedQueue = __claudexHasActionableCodeQueueEntry(e, t);
-      if (!hostedQueue && !tO(e)) return !1;
-      let r;
-      try {
-        if (hostedQueue) {
-          const answer = await Pe(e, [{
-            type: "control_request",
-            request_id: "cancel_async_message-" + crypto.randomUUID(),
-            request: { subtype: "cancel_async_message", message_uuid: t },
-          }]);
-          const cancelled = answer.ok && (await answer.json()).cancelled === !0;
-          if (cancelled) bt(e);
-          return cancelled;
-        }
-        let n = await Ge(e);
-        if (!n) return !1;`,
+      'await $t(e,n,s?{...u,request:{...u.request,spare_background_tasks:!0}}:u,"stop",c,s?u:void 0),Bj(e,"acted")',
+      'const hostedStop=t?.runner===!0;if(hostedStop){const stopRes=await Qt(e,[u],{replayable:!1});if(!stopRes.ok)throw new X("stop",stopRes.status);Bj(e,"acted");return u.request.starting_input_uuid?(await stopRes.json()).cancelled_start:void 0}await $t(e,n,s?{...u,request:{...u.request,spare_background_tasks:!0}}:u,"stop",c,s?u:void 0),Bj(e,"acted")',
     ],
     [
-      `      let a = !i && !r && mo() ? f?.(e) : void 0,`,
-      `      let hosted = t?.runner === !0,
-        a = !hosted && !i && !r && mo() ? f?.(e) : void 0,`,
+      "function WX(e){return Sk()&&UX(e)}function GX(e){return Gj()&&UX(e)}",
+      `function __claudexHostedCodeWorkspace(session){const bridge=typeof window<"u"&&window.__claudexCodeWorkspace;return bridge?.matches(session)?bridge:null}async function __claudexHostedWorkspaceChanges(session){try{const result=await __claudexHostedCodeWorkspace(session)?.changes(session);return result?.status==="ok"?{status:"ok",diff:result.diff}:result?.status==="no_repo"?result:{status:"unavailable"}}catch{return{status:"unavailable"}}}export{__claudexHostedCodeWorkspace,__claudexHostedWorkspaceChanges};function __claudexRunnerElicitation(e){return typeof window<"u"&&!!window.__claudexOfficialAccountContext&&/^(?:session|cse)_[a-f0-9]{32}$/.test(e)&&zY.has(e)&&BX(e)&&!IY.has(e)&&!pq.has(e)}function WX(e){return Sk()&&UX(e)||__claudexRunnerElicitation(e)}function GX(e){return Gj()&&UX(e)||__claudexRunnerElicitation(e)}`,
     ],
     [
-      `          request: { subtype: "interrupt", ...(i && { cancel_queued: !0 }) },`,
-      `          request: {
-            subtype: "interrupt",
-            ...(i && { cancel_queued: !0 }),
-            ...(t?.queuedMessageUuid && { queued_message_uuid: t.queuedMessageUuid }),
-            ...(t?.turnTarget && { turn_target: t.turnTarget }),
-            ...(t?.startingInputUuid && { starting_input_uuid: t.startingInputUuid }),
-          },`,
+      'async function Hn(e,t,n){if(!aY(e)||dZ(e)||MJ.has(e))return{status:"unsupported"};',
+      'async function Hn(e,t,n){const hosted=__claudexHostedCodeWorkspace(e);if(hosted){if(!ZW(t))return{status:"denied",code:"invalid_path"};try{const entries=await hosted.list(e,t,{signal:n?.signal});return Array.isArray(entries)?{status:"ok",root:"/workspace",entries}:{status:"denied",code:entries?.status??"invalid_path"}}catch{return{status:"unavailable"}}}if(!aY(e)||dZ(e)||MJ.has(e))return{status:"unsupported"};',
     ],
     [
-      `        let r = await Pe(e, [c], t > 1 ? { replayable: !1 } : void 0).finally(() => {`,
-      `        let r = await Pe(e, [c], hosted || t > 1 ? { replayable: !1 } : void 0).finally(() => {`,
+      "async function Jn(e,t,n){let r=(e,t,r)=>(r?n?.onNullReason?.(e,t,r):t?n?.onNullReason?.(e,t):n?.onNullReason?.(e),null);",
+      'async function Jn(e,t,n){let r=(e,t,r)=>(r?n?.onNullReason?.(e,t,r):t?n?.onNullReason?.(e,t):n?.onNullReason?.(e),null);const hosted=__claudexHostedCodeWorkspace(e);if(hosted&&!n?.taskOutput){try{if(n?.encoding==="base64"){const result=await hosted.download(e,t);const size=Math.floor(result.content.length*3/4)-(result.content.endsWith("==")?2:result.content.endsWith("=")?1:0);return n.maxBytes!==void 0&&size>n.maxBytes?r("truncated"):{contents:result.content,encoding:"base64",fileSize:size}}const result=await hosted.read(e,t);if(result.status==="ok")return result.file;const reason={notFound:"cli_not_found",tooLarge:"truncated",outsideSessionFolders:"client_outside_roots"};return r(reason[result.status]??"cli_error")}catch{return r("cli_error")}}',
     ],
     [
-      `          i && bt(e);
-        });
-        if (r.ok) return;`,
-      `          i && bt(e);
-        });
-        if (r.ok) {
-          if (hosted && c.request.starting_input_uuid)
-            return (await r.json()).cancelled_start;
-          return;
-        }`,
+      "async getFileSuggestions(e,t){if(dZ(e))return[];",
+      "async getFileSuggestions(e,t){const hosted=__claudexHostedCodeWorkspace(e);if(hosted)return hosted.suggestions(e,t).catch(()=>[]);if(dZ(e))return[];",
     ],
     [
-      'function pE(e) {\n  return !Iw.has(e)',
-      `function __claudexHostedCodeWorkspace(session) {
-  const bridge = typeof window < "u" && window.__claudexCodeWorkspace;
-  return bridge?.matches(session) ? bridge : null;
-}
-async function __claudexHostedWorkspaceChanges(session) {
-  try {
-    const result = await __claudexHostedCodeWorkspace(session)?.changes(session);
-    return result?.status === "ok" ? BO({ diff: result.diff }, session)
-      : result?.status === "no_repo" ? result : { status: "unavailable" };
-  } catch {
-    return { status: "unavailable" };
-  }
-}
-export { __claudexHostedCodeWorkspace, __claudexHostedWorkspaceChanges };
-function pE(e) {
-  return !Iw.has(e)`,
+      "getWorkspaceRoot(e){let t=wn(e);",
+      'getWorkspaceRoot(e){if(__claudexHostedCodeWorkspace(e))return Promise.resolve("/workspace");let t=wn(e);',
     ],
     [
-      `function nD(e) {
-  return Rv() && tD(e);
-}
-function rD(e) {
-  return Zv() && tD(e);
-}`,
-      `function __claudexRunnerElicitation(e) {
-  return typeof window < "u" && !!window.__claudexOfficialAccountContext &&
-    /^(?:session|cse)_[a-f0-9]{32}$/.test(e) && KE.has(e) &&
-    $E(e) && !WE.has(e) && !Iw.has(e);
-}
-function nD(e) {
-  return Rv() && tD(e) || __claudexRunnerElicitation(e);
-}
-function rD(e) {
-  return Zv() && tD(e) || __claudexRunnerElicitation(e);
-}`,
-    ],
-    [
-      `  async function at(e, t, n) {
-    if (!pE(e) || dD(e) || UT.has(e)) return { status: "unsupported" };`,
-      `  async function at(e, t, n) {
-    const hosted = __claudexHostedCodeWorkspace(e);
-    if (hosted) {
-      if (!sC(t)) return { status: "denied", code: "invalid_path" };
-      try {
-        const entries = await hosted.list(e, t, { signal: n?.signal });
-        return Array.isArray(entries) ? { status: "ok", root: "/workspace", entries }
-          : { status: "denied", code: entries?.status ?? "invalid_path" };
-      } catch {
-        return { status: "unavailable" };
-      }
-    }
-    if (!pE(e) || dD(e) || UT.has(e)) return { status: "unsupported" };`,
-    ],
-    [
-      `  async function st(e, t, n) {
-    let r = (e, t) => (t ? n?.onNullReason?.(e, t) : n?.onNullReason?.(e), null);`,
-      `  async function st(e, t, n) {
-    let r = (e, t) => (t ? n?.onNullReason?.(e, t) : n?.onNullReason?.(e), null);
-    const hosted = __claudexHostedCodeWorkspace(e);
-    if (hosted && !n?.taskOutput) {
-      try {
-        if (n?.encoding === "base64") {
-          const result = await hosted.download(e, t);
-          const size = Math.floor(result.content.length * 3 / 4) -
-            (result.content.endsWith("==") ? 2 : result.content.endsWith("=") ? 1 : 0);
-          return n.maxBytes !== void 0 && size > n.maxBytes ? r("truncated") : {
-            contents: result.content, encoding: "base64", fileSize: size,
-          };
-        }
-        const result = await hosted.read(e, t);
-        if (result.status === "ok") return result.file;
-        const reason = { notFound: "cli_not_found", tooLarge: "truncated", outsideSessionFolders: "client_outside_roots" };
-        return r(reason[result.status] ?? "cli_error");
-      } catch {
-        return r("cli_error");
-      }
-    }`,
-    ],
-    [
-      `    async getFileSuggestions(e, t) {
-      if (dD(e)) return [];`,
-      `    async getFileSuggestions(e, t) {
-      const hosted = __claudexHostedCodeWorkspace(e);
-      if (hosted) return hosted.suggestions(e, t).catch(() => []);
-      if (dD(e)) return [];`,
-    ],
-    [
-      `    getWorkspaceRoot(e) {
-      let t = $e(e);`,
-      `    getWorkspaceRoot(e) {
-      if (__claudexHostedCodeWorkspace(e)) return Promise.resolve("/workspace");
-      let t = $e(e);`,
-    ],
-    [
-      `  let u = () => {
-    (c.resolve({ decision: "deny" }), Y.getState().detachPromiseResolvers(e, t, c), Oy(e));
-  };`,
-      `  let u = () => {
-    if (__claudexRunnerElicitation(e)) {
-      c.resolve({ decision: "deny", respondedOutOfBand: true });
-      Y.getState().removeRequest(e, t);
-      Oy(e);
-      return;
-    }
-    (c.resolve({ decision: "deny" }), Y.getState().detachPromiseResolvers(e, t, c), Oy(e));
-  };`,
-    ],
-    [
-      `          (t.resolve({ decision: "deny", aborted: !0 }),
-            Y.getState().detachPromiseResolvers(e, s.toolUseID, t));`,
-      `          t.resolve({ decision: "deny", aborted: !0 });
-          if (__claudexRunnerElicitation(e)) Y.getState().removeRequest(e, s.toolUseID);
-          else Y.getState().detachPromiseResolvers(e, s.toolUseID, t);`,
+      'let u=()=>{c.resolve({decision:"deny"}),Z.getState().detachPromiseResolvers(e,t,c),Uj(e)};',
+      'let u=()=>{if(__claudexRunnerElicitation(e)){c.resolve({decision:"deny",respondedOutOfBand:!0});Z.getState().removeRequest(e,t);Uj(e);return}c.resolve({decision:"deny"}),Z.getState().detachPromiseResolvers(e,t,c),Uj(e)};',
     ],
   ],
-  "assets/v1/cfac349aa-ZhAJxSLC.js": [
+
+  // 27. Workspace panel enables hosted remote Code sessions
+  [officialWebAccountTargets.codeWorkspacePanel]: [
     [
-      '} from "./c5da7eb42-BOzerWAp.js";',
-      '} from "./c5da7eb42-BOzerWAp.js";\nimport { __claudexHostedCodeWorkspace } from "./c5da7eb42-BOzerWAp.js";',
+      '}from"./c5da7eb42-DzKBD6rO.js";',
+      ',__claudexHostedCodeWorkspace}from"./c5da7eb42-DzKBD6rO.js";',
     ],
     [
-      '  return n.length > 0 || (i && r) || a || o || s || c || l !== null;',
-      '  return (e?.type === "remote" && !!__claudexHostedCodeWorkspace(e.id)) || n.length > 0 || (i && r) || a || o || s || c || l !== null;',
-    ],
-    [
-      '  return t && (!n || r) && !i && !a && !o;',
-      '  return (e?.type === "remote" && !!__claudexHostedCodeWorkspace(e.id)) || (t && (!n || r) && !i && !a && !o);',
-    ],
-    [
-      '  return V && ((n && t) || i || (a !== null && !o));',
-      '  return (e?.type === "remote" && !!__claudexHostedCodeWorkspace(e.id)) || (V && ((n && t) || i || (a !== null && !o)));',
+      "return H&&(n&&t||i||a!==null&&!o)}",
+      'return(e?.type==="remote"&&!!__claudexHostedCodeWorkspace(e.id))||H&&(n&&t||i||a!==null&&!o)}',
     ],
   ],
-  "assets/v1/cd2efac6e-DHz2EyWB.js": [
+
+  // 28. File panel enables hosted remote workspace root & tree
+  [officialWebAccountTargets.codeFilePanel]: [
     [
-      '} from "./shared-1-B16QIYNI.js";',
-      '} from "./shared-1-B16QIYNI.js";\nimport { ue as __claudexWorkspaceBytes } from "./shared-1-B16QIYNI.js";',
+      '}from"./c5da7eb42-DzKBD6rO.js";',
+      ',__claudexHostedCodeWorkspace}from"./c5da7eb42-DzKBD6rO.js";',
     ],
     [
-      '} from "./c5da7eb42-BOzerWAp.js";',
-      '} from "./c5da7eb42-BOzerWAp.js";\nimport { __claudexHostedCodeWorkspace } from "./c5da7eb42-BOzerWAp.js";',
+      't=e?.type==="remote"?e.id:null,{data:n,isPending:r}=qr(e),i=n?.isRunning===!0||n?.isConnected===!0,a=Ts(t,i),',
+      't=e?.type==="remote"?e.id:null,hosted=!!__claudexHostedCodeWorkspace(t),{data:n,isPending:r}=qr(e),i=n?.isRunning===!0||n?.isConnected===!0,a=Ts(hosted?null:t,i),',
     ],
     [
-      '    ...(r === "cloud" ? Tc : void 0),',
-      '    ...(r === "cloud" ? Tc : void 0),\n    ...(r === "cloud" && __claudexHostedCodeWorkspace(n) ? { refetchInterval: 5e3 } : void 0),',
-    ],
-    [
-      `    t = e?.type === "remote" ? e.id : null,
-    { data: n, isPending: r } = wi(e),
-    i = n?.isRunning === !0 || n?.isConnected === !0,
-    a = Ro(t, i),`,
-      `    t = e?.type === "remote" ? e.id : null,
-    hosted = !!__claudexHostedCodeWorkspace(t),
-    { data: n, isPending: r } = wi(e),
-    i = n?.isRunning === !0 || n?.isConnected === !0,
-    a = Ro(hosted ? null : t, i),`,
-    ],
-    [
-      '    p = t !== null && n !== void 0,\n    m = J1($, 6, t)',
-      '    p = t !== null && (hosted || n !== void 0),\n    m = J1($, 6, t)',
-    ],
-    [
-      '    S = y !== null && i,',
-      '    S = y !== null && (hosted || i),',
-    ],
-    [
-      '    M = T && C === void 0,',
-      '    M = T && C === void 0 && !__claudexHostedCodeWorkspace(e?.id),',
-    ],
-    [
-      '        if (e && Rt(e.type)) {\n          j(i);',
-      '        if (e && Rt(e.type)) {\n          if (!__claudexHostedCodeWorkspace(e.id)) j(i);',
-    ],
-    [
-      '  let I = n.kind === "session" ? n.sessionRef : null,\n    mt =',
-      '  let I = n.kind === "session" ? n.sessionRef : null,\n    hostedWorkspace = I?.type === "remote" ? __claudexHostedCodeWorkspace(I.id) : null,\n    hostedDocument = hostedWorkspace ? uf(r, !0) : null,\n    mt =',
-    ],
-    [
-      '  let Lc = (z || Tc) && m !== "filePaneOnly" ? uf(r, Za || wr) : null,',
-      '  let Lc = hostedDocument ?? ((z || Tc) && m !== "filePaneOnly" ? uf(r, Za || wr) : null),',
-    ],
-    [
-      '    Vc = Bc && Tc,',
-      '    Vc = hostedDocument !== null || (Bc && Tc),',
-    ],
-    [
-      `    Zc =
-      (U || Bc) &&
-      (Qa !== null || Vc || (z && Jt !== void 0)) &&`,
-      `    Zc =
-      (U || Bc) &&
-      (hostedWorkspace || Qa !== null || Vc || (z && Jt !== void 0)) &&`,
-    ],
-    [
-      `        let { signal: t, queryKey: n, meta: i } = e;
-        if (R !== null && Jt !== void 0) {`,
-      `        let { signal: t, queryKey: n, meta: i } = e;
-        if (hostedWorkspace) {
-          const mime = hostedDocument ?? nn(r);
-          if (!mime) return { unavailable: "unsupported" };
-          try {
-            const { content } = await hostedWorkspace.download(I.id, r, { signal: t });
-            const bytes = __claudexWorkspaceBytes(content);
-            return hostedDocument ? bytes.buffer : ed(gn.getQueryData(n), bytes, mime);
-          } catch (error) {
-            if (t.aborted) throw error;
-            return { unavailable: "load_failed" };
-          }
-        }
-        if (R !== null && Jt !== void 0) {`,
-    ],
-    [
-      '    Op = Ei(I) || G !== null,',
-      '    Op = Ei(I) || G !== null || !!hostedWorkspace,',
-    ],
-    [
-      '    n_ = !z && ',
-      '    n_ = !z && hostedWorkspace\n      ? Y != null || typeof q.data === "string" || q.data instanceof Blob || q.data instanceof ArrayBuffer\n      : !z && ',
+      "p=t!==null&&n!==void 0,",
+      "p=t!==null&&(hosted||n!==void 0),",
     ],
   ],
-  "assets/v1/c9bd7af9c-B1XHjRXl.js": [
+
+  // 29. Code file search uses hosted workspace search
+  [officialWebAccountTargets.codeSearch]: [
     [
-      `    ue = Pt(),
-    de = m(ue),`,
-      `    ue = Pt() && window.__claudexOfficialAccountContext?.codePreviewAvailable !== true,
-    de = m(ue),`,
+      '}from"./c5da7eb42-DzKBD6rO.js";',
+      ',__claudexHostedCodeWorkspace}from"./c5da7eb42-DzKBD6rO.js";',
     ],
     [
-      `    Ct = J1($, 120, xt) ? K1($, 120, xt, xt && !Vt()) : $[121],`,
-      `    Ct = J1($, 120, xt)
-      ? K1($, 120, xt, xt && !Vt() && window.__claudexOfficialAccountContext?.codePreviewAvailable !== true)
-      : $[121],`,
-    ],
-    [
-      '} from "./c5da7eb42-BOzerWAp.js";',
-      '} from "./c5da7eb42-BOzerWAp.js";\nimport { __claudexHostedCodeWorkspace } from "./c5da7eb42-BOzerWAp.js";',
-    ],
-    [
-      `    i = r.data;
-  return n && gb(r)`,
-      `    i = r.data;
-  if (e.sessionRef?.type === "remote" && __claudexHostedCodeWorkspace(e.sessionRef.id))
-    return A(JE, e);
-  return n && gb(r)`,
-    ],
-    [
-      '    d = n?.id ?? "landing",\n    { data: f, isLoading: h, isPending: _ } = Wu(n),',
-      '    d = n?.id ?? "landing",\n    hosted = n?.type === "remote" && !!__claudexHostedCodeWorkspace(d),\n    { data: f, isLoading: h, isPending: _ } = Wu(n),',
-    ],
-    [
-      'var JE = j((t) => {\n  let $ = J9(287),',
-      'var JE = j((t) => {\n  let $ = J9(298),',
-    ],
-    [
-      '    B = _b && !y && (R === void 0 || (R === "wsl" && N)),',
-      '    B = hosted || (_b && !y && (R === void 0 || (R === "wsl" && N))),',
-    ],
-    [
-      '    ge = xp() && Cb,',
-      '    ge = hosted || (xp() && Cb),',
-    ],
-    [
-      '    Ue = S || (y && Oe !== ""),',
-      '    Ue = !Me && (S || (y && Oe !== "")),',
-    ],
-    [
-      `    Tt = J3($, 111, Fe, H, Ie) ? K3($, 111, Fe, H, Ie, [cm, H, Fe, Ie]) : $[114],
-    Et = Me && Fe.length > 0 && H.length > 0 && !Ve && !We,
-    Ot = J2($, 115, Fe, Ie)
-      ? K2($, 115, Fe, Ie, async () => {
-          let e = Ie
-            ? await rt?.searchFileContentsWithOptions?.({ query: Fe, options: Ie, maxResults: ME })
-            : { matches: await rt?.searchFileContents?.(Fe, ME), patternRefused: !1 };`,
-      `    Tt = J5($, 287, Fe, H, Ie, d, hosted)
-      ? K5($, 287, Fe, H, Ie, d, hosted, [cm, H, Fe, Ie, ...(hosted ? [d] : [])])
-      : $[292],
-    Et = Me && Fe.length > 0 && H.length > 0 && !Ve && !We,
-    Ot = J4($, 293, Fe, Ie, d, hosted)
-      ? K4($, 293, Fe, Ie, d, hosted, async () => {
-          const workspace = hosted && __claudexHostedCodeWorkspace(d);
-          let e = workspace ? await workspace.search(d, { query: Fe, options: Ie, maxResults: ME })
-            : Ie
-              ? await rt?.searchFileContentsWithOptions?.({ query: Fe, options: Ie, maxResults: ME })
-              : { matches: await rt?.searchFileContents?.(Fe, ME), patternRefused: !1 };`,
-    ],
-    [
-      `            : CD(e?.matches ?? [], ME, AE, jE);
-        })
-      : $[117],
-    kt =`,
-      `            : CD(e?.matches ?? [], ME, AE, jE);
-        })
-      : $[297],
-    kt =`,
-    ],
-    [
-      '    zt = y && !oe && (S || Pe !== ""),',
-      '    zt = y && !oe && !Me && (S || Pe !== ""),',
-    ],
-    [
-      '          Ft(`${ne}\\u0000${Pe}`);',
-      '          if (!__claudexHostedCodeWorkspace(d)) Ft(`${ne}\\u0000${Pe}`);',
+      "async function vL(e,t,n){if(Y?.searchContents)",
+      "async function vL(e,t,n){const workspace=n&&__claudexHostedCodeWorkspace(n);if(workspace)return workspace.search(n,{query:e,options:t,maxResults:241});if(Y?.searchContents)",
     ],
   ],
-  "assets/v1/cb61be3a2-CHkCCkPy.js": [
+
+  // 30. Code diff pane mode enables pane view for hosted Code workspace
+  [officialWebAccountTargets.codeFilePaneMode]: [
     [
-      '} from "./c5da7eb42-BOzerWAp.js";',
-      '} from "./c5da7eb42-BOzerWAp.js";\nimport { __claudexHostedCodeWorkspace } from "./c5da7eb42-BOzerWAp.js";',
+      '}from"./c5da7eb42-DzKBD6rO.js";',
+      ',__claudexHostedCodeWorkspace}from"./c5da7eb42-DzKBD6rO.js";',
     ],
     [
-      '((B = Ze(e?.type, Ee, b, gt, C.overridden)),',
-      '((B = e?.type === "remote" && __claudexHostedCodeWorkspace(e.id) ? "pane" : Ze(e?.type, Ee, b, gt, C.overridden)),',
-    ],
-  ],
-  "assets/v1/c4f16e4f0-Bzds_lWM.js": [
-    [
-      `function Cr(e) {`,
-      `function __claudexCoworkHistory(session, account) {
-  const host = window.__claudexOfficialAccountContext;
-  const capability = account?.claudex_web_cowork_history;
-  return O(session) === "ccr" && !!host && account?.uuid === host.accountUuid &&
-    capability?.account_uuid === host.accountUuid && capability?.organization_uuid === host.orgUuid;
-}
-function __claudexCoworkWritable(session, account) {
-  return __claudexCoworkHistory(session, account) && account?.claudex_web_cowork_history?.followup_available === true;
-}
-function Cr(e) {`,
-    ],
-    [
-      '    d = et(s, c, l.served),',
-      '    runnerCowork = __claudexCoworkHistory(t, Y().account),\n    runnerCoworkWritable = __claudexCoworkWritable(t, Y().account),\n    d = runnerCowork ? runnerCoworkWritable : et(s, c, l.served),',
-    ],
-    [
-      '    m = V(p.flagServed),',
-      '    m = V(p.flagServed) && !runnerCowork,',
-    ],
-    [
-      '  let T = h && C && !x,\n    E = !T && (te || (h && v && !x)),',
-      '  let T = h && C && !x && !runnerCowork,\n    E = runnerCowork ? !runnerCoworkWritable : (!T && (te || (h && v && !x))),',
-    ],
-    [
-      'function Yr(e, n) {\n  let $ = J9(15),',
-      'function Yr(e, n) {\n  const runnerCowork = __claudexCoworkHistory(e, Y().account);\n  n = n || runnerCowork;\n  let $ = J9(15),',
+      "se=bi(e?.type,A,g,oe,C.overridden),",
+      'se=e?.type==="remote"&&__claudexHostedCodeWorkspace(e.id)?"pane":bi(e?.type,A,g,oe,C.overridden),',
     ],
   ],
-  "assets/v1/c56477982-BKCIDeJR.js": [
+
+  // 31. Cowork history read/write capability gate
+  [officialWebAccountTargets.coworkHistory]: [
+    accountHookImport,
     [
-      'import { xB as g } from "./shared-m-4-CbJwwS_m.js";',
-      'import { HL as decodeWorkspaceFile, xB as g } from "./shared-m-4-CbJwwS_m.js";',
+      "function Yi(e){",
+      `function __claudexCoworkHistory(session,account){const host=window.__claudexOfficialAccountContext;const capability=account?.claudex_web_cowork_history;return L(session)==="ccr"&&!!host&&account?.uuid===host.accountUuid&&capability?.account_uuid===host.accountUuid&&capability?.organization_uuid===host.orgUuid}function Yi(e){`,
     ],
     [
-      "async function F(e, t) {",
-      `export function __claudexCloudWorkspaceSession() {
-  return window.__claudexOfficialAccountContext &&
-    /^\\/code\\/((?:session|cse)_[a-f0-9]{32})$/.exec(window.location.pathname)?.[1];
-}
-async function __claudexReadWorkspaceFile(session, file) {
-  const account = window.__claudexOfficialAccountContext;
-  const response = await fetch(\`/v1/code/sessions/\${session}/file?\${new URLSearchParams({ path: file })}\`, {
-    headers: { "x-organization-uuid": account.orgUuid },
-  });
-  if (response.status === 404) return { cause: "missing" };
-  if (response.status === 400 && (await response.json()).error?.reason === "session_file_too_large")
-    return { cause: "too_large" };
-  if (!response.ok) return { cause: "read_error" };
-  const { content } = await response.json();
-  return { bytes: decodeWorkspaceFile(content) };
-}
-async function F(e, t) {`,
+      "p=pn(c,u,d.served),",
+      "runnerAccount=__claudexUseAccount().account,runnerCowork=__claudexCoworkHistory(t,runnerAccount),p=runnerCowork?runnerAccount.claudex_web_cowork_history.followup_available===!0:pn(c,u,d.served),",
     ],
     [
-      "    L = localSessionId ?? (P === null ? null : I),",
-      "    cloud = __claudexCloudWorkspaceSession(),\n    L = cloud ?? localSessionId ?? (P === null ? null : I),",
+      "_=tn(g.flagServed),",
+      "_=tn(g.flagServed)&&!runnerCowork,",
     ],
     [
-      "    reader = P ?? localSessionId ?? null,",
-      "    reader = P ?? cloud ?? localSessionId ?? null,",
-    ],
-    [
-      `            a = await (j(e) ? Y(e) : X(e)).catch((e) => ({`,
-      `            a = await (cloud ? __claudexReadWorkspaceFile(cloud, e) : j(e) ? Y(e) : X(e)).catch((e) => ({`,
+      "let j=v&&k&&!E,M=!j&&(D||!!w||v&&x&&!E),",
+      "let j=!runnerCowork&&v&&k&&!E,M=runnerCowork?!p:!j&&(D||!!w||v&&x&&!E),",
     ],
   ],
-  "assets/v1/cb6930dae-D_Z01Onq.js": [
+
+  // 32. Generated files multi-download batch bridge
+  [officialWebAccountTargets.generatedFileBatch]: [
     [
-      'import { n as Os, r as ks, t as As } from "./c56477982-BKCIDeJR.js";',
-      'import { __claudexCloudWorkspaceSession, n as Os, r as ks, t as As } from "./c56477982-BKCIDeJR.js";',
-    ],
-    [
-      '    a = i === "ssh" || i === "wsl",\n    o = fa() !== null,',
-      '    cloud = !!__claudexCloudWorkspaceSession(),\n    a = cloud || i === "ssh" || i === "wsl",\n    o = fa() !== null || cloud,',
-    ],
-    [
-      `                children: v(n, {
-                  onDownload: () => void c(t.path, he(t.path), !1),
-                  downloadBusy: s,
-                }),`,
-      `                children: __claudexCloudWorkspaceSession() && n.props.onOpen === void 0
-                  ? v(n, { onOpen: () => void c(t.path, he(t.path), !1), busy: s })
-                  : v(n, { onDownload: () => void c(t.path, he(t.path), !1), downloadBusy: s }),`,
+      "return r&&U?.writeFileDownload?i:null}",
+      'return(typeof window<"u"&&window.__claudexGeneratedFileBatch?async files=>{if(files.length>1&&files.every(f=>f.fileUuid&&!f.isShared)){try{await window.__claudexGeneratedFileBatch(files)}catch(err){if(err?.name!=="AbortError")t(dn)}return}return i(files)}:r&&U?.writeFileDownload?i:null)}',
     ],
   ],
-  "assets/v1/ce5658dc8-DnpnXkcR.js": [
-    ["    a = Nt(),\n    o = Pt(),\n    [s, c] = Ke(t, ps),", "    a = Nt(),\n    o = Pt(!0),\n    [s, c] = Ke(t, ps),"],
-  ],
-  "assets/v1/shared-40-nCKOLypK.js": [
-    ["    v = $9(),\n    y = J1($, 0, n)", "    v = $9(!o),\n    y = J1($, 0, n)"],
-  ],
-  "assets/v1/shared-120-CuvT_xum.js": [
-    ["      ge = $9(),\n      _e = AU(),", "      ge = $9(!0),\n      _e = AU(),"],
-  ],
-  "assets/v1/shared-6-abVJ5RR0.js": [
+
+  // 33. Compact project instructions rail honors claudex_can_edit_instructions
+  [officialWebAccountTargets.compactInstructions]: [
     [
-      `function EQ() {
-  let $ = J9(3),
-    { track: e } = JE(),
-    t = rR(),
-    n = sz(),
-    r = J2($, 0, t, e)
-      ? K2($, 0, t, e, async (n) => {
-          let r = [];`,
-      `function EQ(generatedFiles) {
-  let $ = J9(5),
-    { track: e } = JE(),
-    t = rR(),
-    n = sz(),
-    { addError } = Re(),
-    batch = generatedFiles ? window.__claudexGeneratedFileBatch : void 0,
-    r = J4($, 0, t, e, batch, addError)
-      ? K4($, 0, t, e, batch, addError, async (n) => {
-          if (batch && n.length > 1 && n.every(file => file.fileUuid && !file.isShared)) {
-            try {
-              await batch(n);
-            } catch (error) {
-              if (error?.name !== "AbortError") addError({ defaultMessage: "Failed to download files", id: "ZqhXQG" });
-            }
-            return;
-          }
-          let r = [];`,
-    ],
-    [
-      "      : $[2];\n  return n && AP?.writeFileDownload ? r : null;",
-      "      : $[4];\n  return batch || (n && AP?.writeFileDownload) ? r : null;",
+      "e.canEditKnowledgeBase?d(vg,{...e}):null",
+      "(e.project?.claudex_can_edit_instructions??e.canEditKnowledgeBase)?d(vg,{...e}):null",
     ],
   ],
-  "assets/v1/cfe1b8ada-3ZQn_bW7.js": [
+
+  // 34. Sidebar Code feed decision (spa:sidebarNoCodePlan) & opensNewestRun Cowork alias
+  [officialWebAccountTargets.codeChrome]: [
     [
-      "    { project: t, canEditKnowledgeBase: r, instructionsPending: o, hideWhenEmpty: c } = e,",
-      "    { project: t, canEditKnowledgeBase, instructionsPending: o, hideWhenEmpty: c } = e,\n    r = t.claudex_can_edit_instructions ?? canEditKnowledgeBase,",
+      '}from"./shared-3-BSvr9NdN.js";',
+      ',__claudexWebCodeNavigation}from"./shared-3-BSvr9NdN.js";',
+    ],
+    [
+      'function bhn(e){return e.source.kind==="scheduled-task"&&e.source.data.opensNewestRun',
+      'function bhn(e){const sessionId=e.source.kind==="chat"&&e.source.data.claudex_cowork_session;if(window.__claudexOfficialAccountContext&&sessionId&&/^session_[a-f0-9]{32}$/.test(sessionId))return{kind:"cowork",id:sessionId};return e.source.kind==="scheduled-task"&&e.source.data.opensNewestRun',
+    ],
+    [
+      "function Jun(e){let{activeOrganization:t}=vl(),n=Pre(),",
+      "function Jun(e){let auth=vl(),{activeOrganization:t}=auth,original=Pre(),n=original||__claudexWebCodeNavigation(auth),",
     ],
   ],
-  "assets/v1/cdeaafbfc-Bs8B_xOb.js": [
+
+  // 35. BrowserSSETransport resume cursor & transcript reset
+  [officialWebAccountTargets.sseTransport]: [
     [
-      `  let g = t.prompt_template,
-    _ = J3($, 23, r, g, u)
-      ? K3(
-          $,
-          23,
-          r,
-          g,
-          u,
-          r
-            ? h(j, {`,
-      `  let g = t.prompt_template,
-    canEditInstructions = t.claudex_can_edit_instructions ?? r,
-    _ = J3($, 23, canEditInstructions, g, u)
-      ? K3(
-          $,
-          23,
-          canEditInstructions,
-          g,
-          u,
-          canEditInstructions
-            ? h(j, {`,
+      "deliveredSequenceNum=0;expectedControlResponseIds=new Set;",
+      "deliveredSequenceNum=0;claudexResumeId;expectedControlResponseIds=new Set;",
     ],
     [
-      `    w = !r,
-    T = J4($, 45, l, d, t, w)
-      ? K4(
-          $,
-          45,
-          l,
-          d,
-          t,
-          w,
-          h(
-            Jt,
-            {
-              currentView: d,
-              setCurrentView: f,
-              onClose: C,
-              project: t,
-              viewOnly: w,
-              hideRecommendedTools: l,
-`,
-      `    w = d === "instructions" ? !canEditInstructions : !r,
-    hideTools = l || (d === "instructions" && canEditInstructions && !r),
-    T = J4($, 45, hideTools, d, t, w)
-      ? K4(
-          $,
-          45,
-          hideTools,
-          d,
-          t,
-          w,
-          h(
-            Jt,
-            {
-              currentView: d,
-              setCurrentView: f,
-              onClose: C,
-              project: t,
-              viewOnly: w,
-              hideRecommendedTools: hideTools,
-`,
+      'this.lastSequenceNum>0&&(t["Last-Event-ID"]=String(this.lastSequenceNum));',
+      'if(this.claudexResumeId!==void 0)t["Last-Event-ID"]=this.claudexResumeId;else this.lastSequenceNum>0&&(t["Last-Event-ID"]=String(this.lastSequenceNum));',
+    ],
+    [
+      'this.logDrop("catch_up_truncated","[BrowserSSETransport] catch_up_truncated \\u2014 events after the resume cursor were not all replayed","warn");try{this.options.onCatchUpTruncated?.()}',
+      'const claudexReset=typeof window<"u"&&!!window.__claudexOfficialAccountContext&&e.id==="0"&&e.data===\'{"claudex_transcript_reset":true}\';if(claudexReset){this.lastSequenceNum=0;this.deliveredSequenceNum=0;this.claudexResumeId="0"}else{this.logDrop("catch_up_truncated","[BrowserSSETransport] catch_up_truncated \\u2014 events after the resume cursor were not all replayed","warn")}try{this.options.onCatchUpTruncated?.(claudexReset)}',
+    ],
+    [
+      'e.event==="client_event"&&t===void 0&&(t=rM(n.sequence_num),this.advanceCursor(t));',
+      'e.event==="client_event"&&t===void 0&&(t=rM(n.sequence_num),this.advanceCursor(t));if(e.event==="client_event"&&t===this.lastSequenceNum&&typeof window<"u"&&!!window.__claudexOfficialAccountContext&&/^(?:session|cse)_[a-f0-9]{32}$/.test(this.options.sessionId)&&typeof n.event_id=="string"&&/^evt_[a-f0-9]{64}$/.test(n.event_id))this.claudexResumeId=t+":"+n.event_id;',
     ],
   ],
-  "assets/v1/shared-22-Ciy9U3_0.js": [
+
+  // 36. Live Cowork approvals are unsequenced client events, separate from history.
+  [officialWebAccountTargets.sseParser]: [
     [
-      'function wc(e) {\n  return e.source.kind === "scheduled-task" && e.source.data.opensNewestRun',
-      `function wc(e) {
-  const sessionId = e.source.kind === "chat" && e.source.data.claudex_cowork_session;
-  if (window.__claudexOfficialAccountContext && sessionId && /^session_[a-f0-9]{32}$/.test(sessionId))
-    return { kind: "cowork", id: sessionId };
-  return e.source.kind === "scheduled-task" && e.source.data.opensNewestRun`,
+      'e.event==="catch_up_truncated"){i?.onCatchUpTruncated?.();return}',
+      'e.event==="catch_up_truncated"){i?.onCatchUpTruncated?.(e.data===\'{"claudex_transcript_reset":true}\');return}',
     ],
     [
-      'var Dk = ET,',
-      `import { __claudexWebCodeNavigation } from "./shared-l-p-m-w-3-B5uNmf7O.js";
-var Dk = ET,`,
+      'S as xe,fi as Se}from"./shared-22-C1otpUHd.js";',
+      'S as xe,fi as Se,__claudexRunnerCowork}from"./shared-22-C1otpUHd.js";',
     ],
-    // Yu persists the Code feed decision across authenticated Web documents.
     [
-      `function Yu(e) {
-  let $ = J9(9),
-    { activeOrganization: t } = E_(),
-    n = W1(),`,
-      `function Yu(e) {
-  let $ = J9(9),
-    auth = E_(),
-    { activeOrganization: t } = auth,
-    original = W1(),
-    n = original || __claudexWebCodeNavigation(auth),`,
+      'a=G(e.rawFetch,e.orgUuid,t,t=>{if(i)return;Se(e,t);let a=xe(t,"ccr_v2");',
+      'const hosted=__claudexRunnerCowork(t);a=G(e.rawFetch,e.orgUuid,t,t=>{if(i)return;Se(e,t);if(hosted&&t.source==="worker"&&t.payload?.type==="claudex_cowork_approvals"&&Array.isArray(t.payload.controls)){n({kind:"claudex_cowork_approvals",requests:t.payload.controls.flatMap(payload=>{const event=xe({source:"worker",payload},"ccr_v2");return event?.kind==="permission_request"||event?.kind==="connect_request"?[{...event,request:{...event.request,claudexCoworkApproval:!0}}]:[]})});return}let a=xe(t,"ccr_v2");',
     ],
   ],
-  "assets/v1/shared-39-BVbIfnmZ.js": [
+
+  // 37. Cowork set-project PATCH conflict mapping
+  [officialWebAccountTargets.coworkProjectPatch]: [
     [
-      '      for (let e of X) (!c && e.isArchived) || r.push(PF(e, ve, void 0, be, xe, Se, Ce));\n      let i = Object.values(fe);',
-      `      for (let e of X) (!c && e.isArchived) || r.push(PF(e, ve, void 0, be, xe, Se, Ce));
-      if (typeof window < "u" && window.__claudexOfficialAccountContext) {
-        const coworkIds = new Set(r.filter(row => row.source.kind === "cowork").map(row => row.ref.id));
-        r = r.filter(row => row.source.kind !== "chat" || !coworkIds.has(row.source.data.claudex_cowork_session));
-      }
-      let i = Object.values(fe);`,
+      'new T("setRemoteCoworkSessionProject",i.status)',
+      '(typeof window<"u"&&!!window.__claudexOfficialAccountContext&&/^(?:session|cse)_[a-f0-9]{32}$/.test(n)&&i.status===409?Error("setRemoteCoworkSessionProject: unconfirmed"):new T("setRemoteCoworkSessionProject",i.status))',
     ],
   ],
-  "assets/v1/shared-m-2-DfdOu-fU.js": [
+
+  // 38. Cowork session project move hook & project_uuid preference
+  [officialWebAccountTargets.coworkProjectHook]: [
     [
-      'function Xu(e) {\n  if (typeof window > "u") return;',
-      `function __claudexClearSentCodeDraft(e) {
-  if (typeof window > "u" || !window.__claudexTakeConfirmedCodeDraft?.(e)) return false;
-  XV(e);
-  Jn(e, true)?.catch(() => {});
-  return true;
-}
-function Xu(e) {
-  if (typeof window > "u" || __claudexClearSentCodeDraft(e)) return;`,
+      "function Hx(e){",
+      `export function __claudexCoworkProjectMove(account,organization){const host=typeof window<"u"?window.__claudexOfficialAccountContext:void 0;if(!host)return void 0;const capability=account?.claudex_web_cowork_history;return account?.uuid===host.accountUuid&&organization===host.orgUuid&&capability?.account_uuid===host.accountUuid&&capability.organization_uuid===host.orgUuid&&capability.project_move===!0}function __claudexIsRunnerCowork(session){return typeof window<"u"&&!!window.__claudexOfficialAccountContext&&/^(?:session|cse)_[a-f0-9]{32}$/.test(session)}function Hx(e){`,
     ],
     [
-      'async function b4(e) {\n  if (typeof window > "u" || DO.has(e)) return [];',
-      'async function b4(e) {\n  if (typeof window > "u" || __claudexClearSentCodeDraft(e) || DO.has(e)) return [];',
-    ],
-  ],
-  "assets/v1/c30db9bec-DHyXESL4.js": [
-    [
-      `    deliveredSequenceNum = 0;
-    expectedControlResponseIds = new Set();`,
-      `    deliveredSequenceNum = 0;
-    claudexResumeId;
-    expectedControlResponseIds = new Set();`,
+      'o=Yc("claude_proj",e.chat_project_id),',
+      'o=(__claudexIsRunnerCowork(e.id)?e.project?.uuid:void 0)??Yc("claude_proj",e.chat_project_id),',
     ],
     [
-      `      this.lastSequenceNum > 0 && (t["Last-Event-ID"] = String(this.lastSequenceNum));`,
-      `      if (this.claudexResumeId !== void 0) t["Last-Event-ID"] = this.claudexResumeId;
-      else this.lastSequenceNum > 0 && (t["Last-Event-ID"] = String(this.lastSequenceNum));`,
+      "...Bi().sessions.names_desktop_project?{hostSpaceId:o}:{projectUuid:o},",
+      "...(Bi().sessions.names_desktop_project&&!__claudexIsRunnerCowork(e.id))?{hostSpaceId:o}:{projectUuid:o},",
     ],
     [
-      String.raw`                this.logDrop(
-                  "catch_up_truncated",
-                  "[BrowserSSETransport] catch_up_truncated \u2014 events after the resume cursor were not all replayed",
-                  "warn",
-                );
-                try {
-                  this.options.onCatchUpTruncated?.();`,
-      String.raw`                const claudexReset = typeof window < "u" && !!window.__claudexOfficialAccountContext &&
-                  e.id === "0" && e.data === '{"claudex_transcript_reset":true}';
-                if (claudexReset) {
-                  this.lastSequenceNum = 0;
-                  this.deliveredSequenceNum = 0;
-                  this.claudexResumeId = "0";
-                } else {
-                  this.logDrop(
-                    "catch_up_truncated",
-                    "[BrowserSSETransport] catch_up_truncated \u2014 events after the resume cursor were not all replayed",
-                    "warn",
-                  );
-                }
-                try {
-                  this.options.onCatchUpTruncated?.(claudexReset);`,
+      "function lW(){let $=J9(72),",
+      "function lW(){let $=J9(72),{account:__claudexAccount}=on(),",
     ],
     [
-      `                  if (e.event === "ephemeral_event") {`,
-      `                  if (e.event === "client_event" && t === this.lastSequenceNum &&
-                      typeof window < "u" && !!window.__claudexOfficialAccountContext &&
-                      /^(?:session|cse)_[a-f0-9]{32}$/.test(this.options.sessionId) &&
-                      typeof n.event_id === "string" && /^evt_[a-f0-9]{64}$/.test(n.event_id))
-                    this.claudexResumeId = t + ":" + n.event_id;
-                  if (e.event === "ephemeral_event") {`,
+      "let A=N2($,48,!1,!1,e=>(Pt(e),!1)),j;bb4:{j=void 0;break bb4}",
+      'const __claudexProjectMoveOk=__claudexCoworkProjectMove(__claudexAccount,o);let A=N2($,48,__claudexProjectMoveOk,o,e=>Pt(e)==="ccr"&&__claudexProjectMoveOk===!0&&__claudexIsRunnerCowork(e)&&!!o),j;bb4:{j=__claudexProjectMoveOk===!0&&o?async(sessionId,projectUuid)=>{if(!__claudexIsRunnerCowork(sessionId))throw Error("Session set-project unavailable");const res=await n(`/api/organizations/${o}/cowork/sessions/${encodeURIComponent(sessionId)}/project`,{method:"PATCH",body:JSON.stringify({project_uuid:projectUuid})});if(!res.ok)throw res.status===409?Error("setRemoteCoworkSessionProject: unconfirmed"):Error("setRemoteCoworkSessionProject: "+res.status);return!0}:void 0;break bb4}',
     ],
   ],
-  "assets/v1/shared-m-4-CbJwwS_m.js": [
+
+  // 40. Cowork pending permission filters (3 route chunks in 18.35363.2)
+  [officialWebAccountTargets.coworkPermissionsA]: coworkPermissionRules("p", "t", "d"),
+  [officialWebAccountTargets.coworkPermissionsB]: [
     [
-      `                i?.onCatchUpTruncated?.();
-                return;`,
-      `                i?.onCatchUpTruncated?.(e.data === '{"claudex_transcript_reset":true}');
-                return;`,
-    ],
-    [
-      `  return { ...oC(t ?? {}), type: "internal_session" };
-}
-function BX(e, t) {`,
-      `  const session = oC(t ?? {}), { mcp_config: mcpConfig, cwd } = t?.session_context ?? {};
-  if (typeof window < "u" && window.__claudexOfficialAccountContext &&
-      /^session_[a-f0-9]{32}$/.test(session.id)) {
-    if (mcpConfig !== void 0) session.session_context.mcp_config = mcpConfig;
-    if (typeof cwd === "string") session.session_context.cwd = cwd;
-    if (t?.project) session.project = t.project;
-  }
-  return { ...session, type: "internal_session" };
-}
-function BX(e, t) {`,
+      'if(d.kind==="permission_request"||d.kind==="connect_request"&&t){',
+      'if(d.kind==="permission_request"||d.kind==="connect_request"&&(t||d.request.claudexCoworkApproval===!0)){',
     ],
   ],
-  "assets/v1/shared-2-CuvP2TaI.js": [
+  [officialWebAccountTargets.coworkPermissionsC]: coworkPermissionRules("d", "t", "l"),
+
+  // 41. Cowork HTTPS URL approval card for hosted Runner requests
+  [officialWebAccountTargets.coworkPermissionCards]: [
     [
-      `function ts(e, t, n, r) {
-  let i = !1,`,
-      `function ts(e, t, n, r) {
-  const sessionId = t;
-  let i = !1,`,
-    ],
-    [
-      `          let a = _d(t);
-          a && n(a);
-          let o = Number(t.sequence_num ?? 0);`,
-      `          if (__claudexRunnerCowork(sessionId) && t.source === "worker" &&
-              t.payload?.type === "claudex_cowork_approvals" && Array.isArray(t.payload.controls)) {
-            n({ kind: "claudex_cowork_approvals", requests: t.payload.controls.flatMap(payload => {
-              const event = _d({ source: "worker", payload });
-              return event?.kind === "permission_request" || event?.kind === "connect_request"
-                ? [{ ...event, request: { ...event.request, claudexCoworkApproval: true } }] : [];
-            }) });
-            return;
-          }
-          let a = _d(t);
-          a && n(a);
-          let o = Number(t.sequence_num ?? 0);`,
-    ],
-    [
-      `    ingest(n, r, i) {
-      if (!t().logs[n]) return;`,
-      `    ingest(n, r, i) {
-      if (!t().logs[n]) return;
-      const snapshot = __claudexRunnerCowork(n) && r.find(event => event.kind === "claudex_cowork_approvals");
-      if (snapshot) return e(state => __claudexApplyCoworkApprovals(state, n, snapshot.requests));`,
-    ],
-    [
-      "function ja() {",
-      `export function __claudexRunnerCowork(session) {
-  return typeof window < "u" && !!window.__claudexOfficialAccountContext &&
-    /^(?:session|cse)_[a-f0-9]{32}$/.test(session);
-}
-function __claudexApplyCoworkApprovals(state, session, requests) {
-  const log = state.logs[session];
-  if (!log) return state;
-  const retained = log.events.filter(event => event.request?.claudexCoworkApproval !== true);
-  const requestIds = new Set(requests.map(event => event.request.requestId));
-  const inFlight = new Set(log.inFlightRespondToolUseIds);
-  const responding = new Map(log.inFlightRespondRequestIdByToolUseId);
-  for (const event of log.events) {
-    const request = event.request;
-    if (!request?.claudexCoworkApproval || requestIds.has(request.requestId)) continue;
-    const key = request.toolUseId ?? request.requestId;
-    if (responding.get(key) !== request.requestId) continue;
-    responding.delete(key);
-    inFlight.delete(key);
-  }
-  return { logs: Fd(state, session, {
-    events: [...retained, ...requests],
-    inFlightRespondToolUseIds: inFlight,
-    inFlightRespondRequestIdByToolUseId: responding,
-  }) };
-}
-function __claudexCoworkProjectMove(account, organization) {
-  const host = typeof window < "u" ? window.__claudexOfficialAccountContext : void 0;
-  if (!host) return void 0;
-  const capability = account?.claudex_web_cowork_history;
-  return account?.uuid === host.accountUuid && organization === host.orgUuid &&
-    capability?.account_uuid === host.accountUuid && capability.organization_uuid === host.orgUuid &&
-    capability.project_move === true;
-}
-function ja() {`,
-    ],
-    [
-      '    { activeOrganization: a } = ce(),\n    o = a?.uuid,\n    { listed: s, writable: c } = _7(),',
-      '    { account: __claudexAccount, activeOrganization: a } = ce(),\n    o = a?.uuid,\n    { listed: s, writable: c } = _7(),',
-    ],
-    [
-      '    E = l && T,\n    D = nc(),',
-      '    E = __claudexCoworkProjectMove(__claudexAccount, o) ?? (l && T),\n    D = nc(),',
-    ],
-    [
-      '    k = J2($, 36, O, E) ? K2($, 36, O, E, (e) => (OL(e) === "ccr" ? E : O)) : $[38],',
-      '    k = J2($, 36, O, E) ? K2($, 36, O, E, (e) => OL(e) === "ccr"\n      ? E && (typeof window > "u" || !window.__claudexOfficialAccountContext || __claudexRunnerCowork(e))\n      : O) : $[38],',
-    ],
-    [
-      '              if (!E || !o)\n                throw ZR(\n                  Error("Session set-project unavailable"),',
-      '              if (!E || !o || (typeof window < "u" && window.__claudexOfficialAccountContext && !__claudexRunnerCowork(n)))\n                throw ZR(\n                  Error("Session set-project unavailable"),',
-    ],
-    [
-      '    l = Yo("claude_proj", r.chat_project_id),',
-      '    l = (__claudexRunnerCowork(e.id) ? e.project?.uuid : void 0) ?? Yo("claude_proj", r.chat_project_id),',
-    ],
-    [
-      '    u = pD().sessions.names_desktop_project;',
-      '    u = pD().sessions.names_desktop_project && !__claudexRunnerCowork(e.id);',
-    ],
-    [
-      '    u = Yo("claude_proj", e.chat_project_id),',
-      '    u = (__claudexRunnerCowork(e.id) ? e.project?.uuid : void 0) ?? Yo("claude_proj", e.chat_project_id),',
-    ],
-    [
-      '    d = pD().sessions.names_desktop_project,',
-      '    d = pD().sessions.names_desktop_project && !__claudexRunnerCowork(e.id),',
-    ],
-    [
-      '      new xT("setRemoteCoworkSessionProject", r.status),',
-      '      __claudexRunnerCowork(t) && r.status === 409\n        ? Error("setRemoteCoworkSessionProject: unconfirmed")\n        : new xT("setRemoteCoworkSessionProject", r.status),',
+      "if(e.connectAsk!==void 0)return d(Fm,",
+      'if(e._rawRemoteRequest?.claudexCoworkApproval===!0&&e.connectAsk&&e.respond){let url;try{url=new URL(e.connectAsk.url)}catch{}if(url?.protocol==="https:"&&!url.username&&!url.password){const ask={href:url.href,host:url.host,message:e.connectAsk.message??""};const decide=(decision,_input,details)=>Promise.resolve().then(()=>e.respond(decision,e.input)).then(()=>details?.onAnswered?.(!0),()=>details?.onAnswered?.(!1));return d(__claudexSuspense,{fallback:null,children:d(claudexElicitationLink,{armKey:e.toolUseId,serverName:e.connectAsk.serverName??e.toolName,ask,decide})},e.toolUseId)}}if(e.connectAsk!==void 0)return d(Fm,',
     ],
   ],
-  "assets/v1/shared-3-f8anTwq9.js": [
+
+  // 42. Sidebar & header keep full Web layout inside authenticated host iframe
+  [officialWebAccountTargets.layout]: [
     [
-      `    if (l.kind === "permission_request" || (l.kind === "connect_request" && t)) {`,
-      `    if (l.kind === "permission_request" || (l.kind === "connect_request" && (t || l.request.claudexCoworkApproval === true))) {`,
-    ],
-    [
-      `    if (t <= s) {
-      (d.add(e.requestId), e.toolUseId && f.add(e.toolUseId));`,
-      `    if (e.claudexCoworkApproval !== true && t <= s) {
-      (d.add(e.requestId), e.toolUseId && f.add(e.toolUseId));`,
+      "function oC(e){return e.isInIframe}",
+      'function oC(e){return e.isInIframe&&!(typeof window<"u"&&window.__claudexOfficialAccountContext)}',
     ],
   ],
-  "assets/v1/ca44d5dae-Duwp3Ivb.js": [
+  [officialWebAccountTargets.desktopFrameLayout]: [
     [
-      `      if (e.connectAsk !== void 0)
-        return S(`,
-      `      if (e._rawRemoteRequest?.claudexCoworkApproval === true && e.connectAsk && e.respond &&
-          typeof claudexElicitationLink === "function") {
-        let url;
-        try { url = new URL(e.connectAsk.url); } catch {}
-        if (url?.protocol === "https:" && !url.username && !url.password) {
-          const ask = { href: url.href, host: url.host, message: e.connectAsk.message ?? "" };
-          const decide = (decision, _input, details) => Promise.resolve()
-            .then(() => e.respond(decision, e.input))
-            .then(() => details?.onAnswered?.(!0), () => details?.onAnswered?.(!1));
-          return S(claudexElicitationLink, {
-            armKey: e.toolUseId, serverName: e.connectAsk.serverName ?? e.toolName, ask, decide,
-          }, e.toolUseId);
-        }
-      }
-      if (e.connectAsk !== void 0)
-        return S(`,
+      "function Jl(e){return e.isInIframe}",
+      'function Jl(e){return e.isInIframe&&!(typeof window<"u"&&window.__claudexOfficialAccountContext)}',
     ],
   ],
-  "assets/v1/cc18d27d7-D3efb-Mh.js": [
+
+  [officialWebAccountTargets.sidebarRecents]: [
     [
-      'import { S_ as f, ja as p } from "./shared-2-CuvP2TaI.js";',
-      'import { S_ as f, ja as p, __claudexRunnerCowork } from "./shared-2-CuvP2TaI.js";',
-    ],
-    [
-      "  if (!v || !p) return a ?? i;",
-      "  if (!p || (!v && !(__claudexRunnerCowork(m) && n?.canSetProject?.(m)))) return a ?? i;",
+      "for(let e of D)!l&&e.isArchived||r.push(qD(e,re,void 0,ae,oe,W,se));let i=Object.values(V);",
+      'for(let e of D)!l&&e.isArchived||r.push(qD(e,re,void 0,ae,oe,W,se));if(typeof window<"u"&&window.__claudexOfficialAccountContext){const __claudexNorm=id=>typeof id=="string"?id.replace(/^(?:session_|cse_)/,""):"";const __claudexCoworkIds=new Set(r.filter(row=>row.source.kind==="cowork").map(row=>__claudexNorm(row.ref.id)).filter(Boolean));r=r.filter(row=>row.source.kind!=="chat"||!__claudexCoworkIds.has(__claudexNorm(row.source.data.claudex_cowork_session)))}let i=Object.values(V);',
     ],
   ],
-  "assets/v1/shared-23-xVessQLu.js": [
+
+  [officialWebAccountTargets.chorusChatEngine]: [
     [
-      "function LJ(e) {\n  return e.isInIframe;\n}",
-      `function LJ(e) {
-  return e.isInIframe && !(typeof window < "u" && window.__claudexOfficialAccountContext);
-}`,
+      'var vP={cowork:{engine:"cowork",session:"new"},chat:{engine:"cowork",session:"new"},code:{engine:"code",session:"new"}},yP=vP.chat.engine==="cowork";',
+      'var __claudexWebChatOnly=typeof window<"u"&&!!window.__claudexOfficialAccountContext,vP={cowork:{engine:"cowork",session:"new"},chat:__claudexWebChatOnly?{engine:"chat",session:"none"}:{engine:"cowork",session:"new"},code:{engine:"code",session:"new"}},yP=vP.chat.engine==="cowork";',
     ],
   ],
-  "assets/v1/shared-140-D6FnSjbS.js": [
+
+  // 43. Chat move menu accepts claudex_can_move_conversation targets
+  [officialWebAccountTargets.chatActionsMenu]: [
     [
-      '  ja as XO,',
-      '  ja as XO,\n  __claudexRunnerCowork,',
-    ],
-    [
-      "!e.is_harmony_project && (e.uuid === i || bD(e))",
-      "!e.is_harmony_project && (e.uuid === i || e.claudex_can_move_conversation === true || bD(e))",
-    ],
-    [
-      '    Pe = ke && Me && !Ne,',
-      '    Pe = ke && Me && !Ne && !__claudexRunnerCowork(m),',
-    ],
-    [
-      '    Ie = Fe && (_e || !!y),',
-      '    __claudexWebProject = __claudexRunnerCowork(m) && Fe,\n    Ie = Fe && (_e || !!y),',
-    ],
-    [
-      '      (he ? (ke ? Fe || (xe && Pe) || Ne : xe || Ie) : xe && (!ke || Pe))',
-      '      (__claudexRunnerCowork(m) ? __claudexWebProject : he ? (ke ? Fe || (xe && Pe) || Ne : xe || Ie) : xe && (!ke || Pe))',
-    ],
-    [
-      '                            atriumEnabled: he,',
-      '                            atriumEnabled: he || __claudexWebProject,',
-    ],
-    [
-      '    N = J1($, 5, c) ? K1($, 5, c, (e) => !e.is_harmony_project && (e.uuid === c || bD(e))) : $[6],',
-      '    N = J1($, 5, c) ? K1($, 5, c, (e) => !e.is_harmony_project && (e.uuid === c ||\n      (typeof window < "u" && window.__claudexOfficialAccountContext ? e.claudex_can_move_conversation === true : bD(e)))) : $[6],',
-    ],
-    [
-      '            : i && d\n              ? gl(V9, {',
-      '            : i && d && !__claudexRunnerCowork(d)\n              ? gl(V9, {',
+      'e=>!e.is_harmony_project&&(e.uuid===t||(a==="task"?h(e):l(e)))',
+      'e=>!e.is_harmony_project&&(e.uuid===t||e.claudex_can_move_conversation===!0||(a==="task"?h(e):l(e)))',
     ],
   ],
-  "assets/v1/c752b32f8-CkH0gFtn.js": [
+
+  // 44. Move dialog accepts claudex_can_move_conversation targets
+  [officialWebAccountTargets.moveDialog]: [
     [
-      "K1($, 14, n, (e) => !e.is_harmony_project && (e.uuid === n || Ge(e)))",
-      "K1($, 14, n, (e) => !e.is_harmony_project && (e.uuid === n || e.claudex_can_move_conversation === true || Ge(e)))",
-    ],
-    [
-      "!e.is_harmony_project && (e.uuid === n || Ge(e)) && !A.some((t) => t.uuid === e.uuid)",
-      "!e.is_harmony_project && (e.uuid === n || e.claudex_can_move_conversation === true || Ge(e)) && !A.some((t) => t.uuid === e.uuid)",
-    ],
-  ],
-  "assets/v1/c9d22852b-C4-qsx4Y.js": [
-    [
-      "!e.is_harmony_project && e.uuid !== c && oe(e)",
-      "!e.is_harmony_project && e.uuid !== c && (e.claudex_can_move_conversation === true || oe(e))",
-    ],
-  ],
-  "assets/v1/shared-l-p-m-w-0-C_nAiu5o.js": [
-    [
-      "function dP(e, t = va(e)) {\n",
-      `function dP(e, t = va(e)) {
-  const marker = typeof window < "u" ? window.__claudexOfficialAccountContext?.sessionMarker : undefined;
-  if (typeof marker === "string" && marker) return { value: marker, source: "lc" };
-`,
-    ],
-    [
-      "function Yt(e, t, n) {\n",
-      `function __claudexWebChatOrganization(key) {
-  return key === P0.LAST_ACTIVE_ORG && typeof window < "u"
-    ? window.__claudexOfficialAccountContext?.orgUuid
-    : void 0;
-}
-function Yt(e, t, n) {
-  const organization = __claudexWebChatOrganization(t);
-  if (organization !== void 0) return organization;
-`,
-    ],
-    [
-      "function dz(e, t, n = !0) {\n",
-      `function dz(e, t, n = !0) {
-  const organization = __claudexWebChatOrganization(t);
-  if (organization !== void 0) return organization;
-`,
-    ],
-    [
-      "    set: (e, t, n = {}) => {\n",
-      "    set: (e, t, n = {}) => {\n      if (__claudexWebChatOrganization(e) !== void 0) return;\n",
-    ],
-    [
-      "    delete: (e, t) => {\n      (ts.delete(e), ya(e, t));",
-      "    delete: (e, t) => {\n      if (__claudexWebChatOrganization(e) !== void 0) return;\n      (ts.delete(e), ya(e, t));",
-    ],
-  ],
-  "assets/v1/shared-l-p-m-w-2-BMCa56Vr.js": [
-    [
-      'function R2() {\n  if (typeof window > "u") return { orgUuid: void 0, accountUuid: void 0 };\n',
-      `function R2() {
-  if (typeof window > "u") return { orgUuid: void 0, accountUuid: void 0 };
-  if (window.__claudexOfficialAccountContext) return window.__claudexOfficialAccountContext;
-`,
-    ],
-    [
-      "    if (e.accountUuid)\n      try {\n        window.localStorage.setItem(Ht, e.accountUuid);",
-      "    if (e.accountUuid && !window.__claudexOfficialAccountContext)\n      try {\n        window.localStorage.setItem(Ht, e.accountUuid);",
-    ],
-  ],
-  "assets/v1/shared-l-p-m-w-3-B5uNmf7O.js": [
-    [
-      'var nX = EF({',
-      `export function __claudexWebCodeNavigation({ account, activeOrganization }) {
-  const host = typeof window < "u" ? window.__claudexOfficialAccountContext : void 0;
-  const capability = account?.claudex_web_code;
-  return !!(
-    host && capability?.version === 1 && capability.available === true &&
-    account.uuid === host.accountUuid && capability.account_uuid === host.accountUuid &&
-    activeOrganization?.uuid === host.orgUuid && capability.organization_uuid === host.orgUuid
-  );
-}
-var nX = EF({`,
-    ],
-    [
-      `  Ul = () => {
-    let e = l9();
-    return aO("bad_moon_rising") && e;
-  },`,
-      `  Ul = () => {
-    const original = l9(), flag = aO("bad_moon_rising"), auth = LO();
-    return (flag && original) || __claudexWebCodeNavigation(auth);
-  },`,
-    ],
-    [
-      `    claude_code_web: EF({
-      feature: "claude_code_web",
-      useClientSideGate: () => {
-        let e = aO("bad_moon_rising");
-        return EUM() && e;
-      },
-    }),`,
-      `    claude_code_web: EF({
-      feature: "claude_code_web",
-      useClientSideGate: () => {
-        const flag = aO("bad_moon_rising"), surface = EUM(), auth = LO();
-        return (surface && flag) || __claudexWebCodeNavigation(auth);
-      },
-    }),`,
-    ],
-    [
-      "function nq(e) {\n  return document.cookie",
-      `function nq(e) {
-  const marker = e === "sessionKeyLC" && typeof window < "u"
-    ? window.__claudexOfficialAccountContext?.sessionMarker : void 0;
-  if (marker !== undefined) return [e + "=" + marker];
-  const organization = e === "lastActiveOrg" && typeof window < "u"
-    ? window.__claudexOfficialAccountContext?.orgUuid : void 0;
-  if (organization !== void 0) return [e + "=" + organization];
-  return document.cookie`,
+      "e=>!e.is_harmony_project&&e.uuid!==h&&re(e)",
+      "e=>!e.is_harmony_project&&e.uuid!==h&&(e.claudex_can_move_conversation===!0||re(e))",
     ],
   ],
 };
 
+function normalizeAssetKey(assetPath) {
+  const normalized = String(assetPath).replace(/\\/g, "/");
+  return normalized.startsWith("assets/v1/")
+    ? normalized
+    : normalized.includes("/")
+      ? normalized
+      : `assets/v1/${normalized}`;
+}
+
 /** Applies the authenticated Web document's context to already verified module bytes. */
 export function deriveOfficialWebAccountModule(assetPath, bytes) {
-  if (!Object.hasOwn(rules, assetPath)) return undefined;
-  let source = bytes.toString("utf8");
-  for (const [before, after] of rules[assetPath]) {
+  const key = normalizeAssetKey(assetPath);
+  if (!Object.hasOwn(officialWebAccountRules, key)) return undefined;
+  let source = Buffer.isBuffer(bytes) ? bytes.toString("utf8") : String(bytes);
+  for (const [before, after] of officialWebAccountRules[key]) {
     const start = source.indexOf(before);
-    if (start === -1 || source.indexOf(before, start + before.length) !== -1)
-      throw Error("Official Web account context anchor mismatch: " + assetPath);
+    if (start === -1 || source.indexOf(before, start + before.length) !== -1) {
+      throw Error("Official Web account context anchor mismatch: " + key);
+    }
     source = source.slice(0, start) + after + source.slice(start + before.length);
   }
   return Buffer.from(source);
+}
+
+/** Applies all Web account-context transforms to a ChunkIndex or assets/v1 directory. */
+export function applyOfficialWebAccountContext(dirOrIndex) {
+  const isDir = typeof dirOrIndex === "string";
+  const directory = isDir ? fs.realpathSync(dirOrIndex) : null;
+  const applied = [];
+  for (const key of Object.keys(officialWebAccountRules)) {
+    const fileName = path.basename(key);
+    const input = isDir
+      ? fs.readFileSync(path.join(directory, fileName))
+      : Buffer.from(dirOrIndex.get(fileName) ?? "", "utf8");
+    const output = deriveOfficialWebAccountModule(key, input);
+    if (!output) continue;
+    const text = output.toString("utf8");
+    if (isDir) fs.writeFileSync(path.join(directory, fileName), text);
+    else dirOrIndex.set(fileName, text);
+    applied.push(fileName);
+  }
+  return { files: applied };
 }

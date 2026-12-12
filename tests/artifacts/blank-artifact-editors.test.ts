@@ -50,11 +50,12 @@ function backend(t: { after(fn: () => unknown): unknown }) {
       handlers.get("saveBlankArtifact")!(input),
   };
   const create = async (
-    kind: "docs" | "slides" | "design" | "dashboard" = "docs",
+    kind: "docs" | "slides" | "design" | "dashboard" | "whiteboard" = "docs",
   ) =>
     (await bridge.createBlankArtifact({
       requestId: randomUUID(),
-      kind,
+      kind: kind === "whiteboard" ? "design" : kind,
+      ...(kind === "whiteboard" && { frameType: kind }),
       name: "Untitled",
       providerId: "default",
       model: "model",
@@ -63,12 +64,13 @@ function backend(t: { after(fn: () => unknown): unknown }) {
 }
 async function mounted(
   t: { after(fn: () => unknown): unknown },
-  kind: "docs" | "slides" | "design" | "dashboard" = "docs",
+  kind: "docs" | "slides" | "design" | "dashboard" | "whiteboard" = "docs",
 ) {
   const b = backend(t),
     pair = await b.create(kind),
     env = await routineDom(b.bridge, { jsdom: true });
   const globals = {
+    CSS: env.window.CSS,
     DOMParser: env.window.DOMParser,
     XMLSerializer: env.window.XMLSerializer,
     CustomEvent: env.window.CustomEvent,
@@ -312,6 +314,40 @@ test("Docs toolbar performs real edits and a concurrent agent write yields confl
     /Agent latest/,
   );
 });
+test("standalone Frame slides save HTML and reopen in the presentation editor", async t => {
+  const e = await mounted(t, "slides");
+  await e.renderDesign();
+  await saved(e, "the standalone slides read");
+  const add = [...e.document.querySelectorAll("button")].find(button => button.textContent === "Add slide")!;
+  await e.event(add, "click");
+  const editor = e.document.querySelector<HTMLElement>('[aria-label="Slide content"]')!;
+  editor.innerHTML = "<p>Quarterly results</p>";
+  await e.event(editor, "input");
+  await saved(e, "the standalone slides save");
+  assert.match(fs.readFileSync(e.file(), "utf8"), /Quarterly results/);
+  await e.render("remount");
+  await e.renderDesign();
+  await saved(e, "the reopened slides");
+  assert.equal(e.document.querySelector('[aria-label="Slide content"]')?.textContent, "Quarterly results");
+});
+
+test("standalone whiteboards store notes and arrows directly on the shared SVG canvas", async t => {
+  const e = await mounted(t, "whiteboard");
+  await e.renderDesign();
+  await saved(e, "the standalone whiteboard read");
+  assert.ok(e.document.querySelector('[data-blank-kind="whiteboard"]'));
+  assert.equal(e.document.querySelector('[aria-label="Artboard"]'), null);
+  await e.click('[aria-label="Note"]');
+  assert.ok(e.document.querySelector(".blank-properties input"));
+  await e.click('[aria-label="Arrow"]');
+  await saved(e, "the whiteboard SVG save");
+  const svg = fs.readFileSync(e.file(), "utf8");
+  assert.match(svg, /data-claudex-whiteboard/);
+  assert.match(svg, />Note<\/text>/);
+  assert.match(svg, /<path /);
+  assert.doesNotMatch(svg, /data-artboard/);
+});
+
 test("Slides Add slide and text edit persist in the same paired source instead of generating a pretend response", async (t) => {
   const e = await mounted(t, "slides");
   assert.match(e.document.body.textContent!, /no slides yet/);

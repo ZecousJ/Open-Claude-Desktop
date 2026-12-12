@@ -1,10 +1,19 @@
-import { spawn } from "node:child_process";
+import {
+  spawn,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
 import net from "node:net";
 import { StringDecoder } from "node:string_decoder";
 import {
   mcpStdioCaptureEnvironment,
   type McpStdioDescriptor,
 } from "../shared/mcp-stdio-logs";
+import {
+  deleteSpawnEnvKey,
+  mergeSpawnEnv,
+  prepareCrossPlatformSpawn,
+  setSpawnEnvKey,
+} from "../shared/win32-spawn";
 import {
   mcpSecrets,
   redactMcpText,
@@ -76,12 +85,17 @@ async function run() {
   )
     throw Error("Invalid private MCP capture launch.");
   const store = new McpPrivateLogStore(spec);
-  const environment = { ...process.env, ...spec.environment };
-  delete environment[mcpStdioCaptureEnvironment];
+  const environment = mergeSpawnEnv(process.env, spec.environment);
+  deleteSpawnEnvKey(environment, mcpStdioCaptureEnvironment);
   if (spec.restoreRunAsNode) {
     if (spec.restoreRunAsNode.value === undefined)
-      delete environment.ELECTRON_RUN_AS_NODE;
-    else environment.ELECTRON_RUN_AS_NODE = spec.restoreRunAsNode.value;
+      deleteSpawnEnvKey(environment, "ELECTRON_RUN_AS_NODE");
+    else
+      setSpawnEnvKey(
+        environment,
+        "ELECTRON_RUN_AS_NODE",
+        spec.restoreRunAsNode.value,
+      );
   }
   const scrubInputs = [...spec.secrets, ...mcpSecrets({ env: environment })];
   const scrubAvailable = scrubInputs.every((value) => value.length <= 65536);
@@ -103,12 +117,26 @@ async function run() {
         .filter(Boolean),
     ),
   ].sort((a, b) => b.length - a.length);
-  const child = spawn(spec.command, spec.args, {
-    env: environment,
-    cwd: spec.cwd,
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-  });
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    const prepared = prepareCrossPlatformSpawn(spec.command, spec.args, {
+      cwd: spec.cwd,
+      env: environment,
+    });
+    child = spawn(prepared.command, prepared.args, {
+      env: prepared.env,
+      cwd: prepared.cwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: prepared.windowsHide,
+      shell: prepared.shell,
+      ...(prepared.windowsVerbatimArguments
+        ? { windowsVerbatimArguments: true }
+        : {}),
+    });
+  } catch (error) {
+    captureState(spec, "spawn-failed");
+    throw error;
+  }
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let suppress = false;

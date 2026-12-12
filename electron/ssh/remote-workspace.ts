@@ -19,6 +19,9 @@
  * fails inside it), and without the gateway token or API keys in their
  * environment.
  */
+import { randomBytes } from "node:crypto";
+import fsp from "node:fs/promises";
+import path from "node:path";
 import type { MentionFile } from "../../shared/composer-api";
 import type { WorkspaceGit } from "../../shared/code-usage-api";
 import type {
@@ -523,7 +526,258 @@ export class RemoteWorkspace implements WorkspaceFs {
       await this.run({ argv: ["rm", "-f", "--", temporary] }).catch(() => {});
     }
   }
+
+  /**
+   * Safe single-level folder listing for `LocalSessions.listSSHFolderEntries`.
+   * Uses `checkHostPath` and positional shell parameters (`$1`) to avoid any
+   * shell injection or path traversal.
+   */
+  async listFolderEntries(folder: string): Promise<SshFolderEntriesResult> {
+    let checked: string;
+    try {
+      checked = checkHostPath(folder);
+    } catch {
+      return { kind: "error", folder, message: "Invalid remote folder path." };
+    }
+    const script = [
+      'target="$1"',
+      '[ -e "$target" ] || exit 3',
+      '[ -d "$target" ] || exit 4',
+      '[ -r "$target" ] || exit 5',
+      'real=$(cd -- "$target" && pwd -P) || exit 5',
+      'printf "ROOT\\t%s\\n" "$real"',
+      'count=0',
+      'for entry in "$real"/* "$real"/.[!.]* "$real"/..?*; do',
+      '  [ -e "$entry" ] || [ -L "$entry" ] || continue',
+      '  name=$(basename -- "$entry")',
+      '  if [ -L "$entry" ]; then kind="symlink"; elif [ -d "$entry" ]; then kind="directory"; else kind="file"; fi',
+      '  git="0"',
+      '  if [ "$kind" = "directory" ] && [ -e "$entry/.git" ]; then git="1"; fi',
+      '  printf "ENTRY\\t%s\\t%s\\t%s\\n" "$kind" "$git" "$name"',
+      '  count=$((count + 1))',
+      '  [ "$count" -ge 500 ] && break',
+      'done',
+    ].join("\n");
+    const result = await this.run({
+      argv: shell(script, [checked]),
+      timeoutMs: 20_000,
+      maxOutput: 262_144,
+    });
+    if (result.code === 3) return { kind: "not_found", folder: checked };
+    if (result.code === 4) return { kind: "not_directory", folder: checked };
+    if (result.code === 5) return { kind: "permission_denied", folder: checked };
+    if (result.code !== 0) {
+      return {
+        kind: "error",
+        folder: checked,
+        message: result.stderr.trim() || "Could not list remote folder.",
+      };
+    }
+    let resolvedRoot = checked;
+    const entries: SshFolderEntry[] = [];
+    for (const line of result.stdout.split(/\r?\n/)) {
+      if (!line) continue;
+      if (line.startsWith("ROOT\t")) {
+        resolvedRoot = line.slice(5) || checked;
+        continue;
+      }
+      if (!line.startsWith("ENTRY\t")) continue;
+      const parts = line.split("\t");
+      const kind = parts[1];
+      const isGitRepo = parts[2] === "1";
+      const name = parts.slice(3).join("\t");
+      if (
+        !name ||
+        name === "." ||
+        name === ".." ||
+        name.includes("/") ||
+        name.includes("\0")
+      )
+        continue;
+      if (kind !== "directory" && kind !== "file" && kind !== "symlink")
+        continue;
+      const entryPath = resolvedRoot === "/" ? `/${name}` : `${resolvedRoot}/${name}`;
+      entries.push({
+        name,
+        path: entryPath,
+        kind,
+        ...(isGitRepo ? { isGitRepo: true } : {}),
+      });
+    }
+    entries.sort((a, b) => {
+      if (a.kind === "directory" && b.kind !== "directory") return -1;
+      if (a.kind !== "directory" && b.kind === "directory") return 1;
+      return a.name.localeCompare(b.name);
+    });
+    return { kind: "ok", folder: resolvedRoot, entries };
+  }
+
+  /**
+   * Bounded remote-to-local file download for `LocalSessions.startRemoteFileDownload`.
+   * Honors `remoteFileDownloads` policy (`"all" | "limited" | "none"`), validates
+   * remote paths, supports `AbortSignal`, and writes atomically (cleaning up any
+   * partial temp file on error/cancel).
+   */
+  async downloadRemoteFile(
+    cwd: string,
+    remoteFile: string,
+    destinationPath: string,
+    options: {
+      maxBytes?: number;
+      policy?: RemoteFileDownloadPolicy;
+      signal?: AbortSignal;
+      authorize?: () => void;
+    } = {},
+  ): Promise<RemoteFileDownloadOutcome> {
+    const policy = options.policy ?? "limited";
+    if (policy === "none") {
+      return { status: "refused", reason: "policy_disabled" };
+    }
+    try {
+      checkHostPath(cwd);
+      checkHostPath(remoteFile);
+    } catch {
+      return { status: "refused", reason: "invalid_path" };
+    }
+    const ext = path.posix.extname(remoteFile).toLowerCase();
+    if (BLOCKED_DOWNLOAD_EXTENSIONS.has(ext)) {
+      return { status: "refused", reason: "blocked_file_type" };
+    }
+    if (policy === "limited" && ext && !LIMITED_DOWNLOAD_EXTENSIONS.has(ext)) {
+      return { status: "refused", reason: "restricted_by_policy" };
+    }
+    if (options.signal?.aborted) {
+      return { status: "cancelled" };
+    }
+    const maxBytes = options.maxBytes ?? (policy === "limited" ? 16 * 1024 * 1024 : 64 * 1024 * 1024);
+    let data: Buffer;
+    try {
+      if (options.signal?.aborted) return { status: "cancelled" };
+      options.authorize?.();
+      data = await this.readFileInside(cwd, remoteFile, maxBytes);
+      if (options.signal?.aborted) return { status: "cancelled" };
+      options.authorize?.();
+    } catch (error) {
+      if (options.signal?.aborted) return { status: "cancelled" };
+      const message = error instanceof Error ? error.message : String(error);
+      if (/too large/i.test(message)) return { status: "refused", reason: "too_large" };
+      if (/outside|symbolic link/i.test(message)) return { status: "refused", reason: "outside_session_folders" };
+      return { status: "failed", error: message };
+    }
+    if (options.signal?.aborted) {
+      return { status: "cancelled" };
+    }
+    const dir = path.dirname(destinationPath);
+    const tmp = `${destinationPath}.${randomBytes(6).toString("hex")}.part`;
+    try {
+      await fsp.mkdir(dir, { recursive: true });
+      await fsp.writeFile(tmp, data, { mode: 0o644 });
+      if (options.signal?.aborted) {
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+        return { status: "cancelled" };
+      }
+      await fsp.rename(tmp, destinationPath);
+      return { status: "completed", path: destinationPath, bytes: data.length };
+    } catch (error) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      return {
+        status: "failed",
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
 }
+
+export type RemoteFileDownloadPolicy = "all" | "limited" | "none";
+
+export interface SshFolderEntry {
+  name: string;
+  path: string;
+  kind: "directory" | "file" | "symlink";
+  isGitRepo?: boolean;
+}
+
+export interface SshFolderEntriesResult {
+  kind: "ok" | "not_found" | "not_directory" | "permission_denied" | "error";
+  folder: string;
+  entries?: SshFolderEntry[];
+  message?: string;
+}
+
+export type RemoteFileDownloadOutcome =
+  | { status: "completed"; path: string; bytes: number }
+  | { status: "cancelled" }
+  | {
+      status: "refused";
+      reason:
+        | "policy_disabled"
+        | "invalid_path"
+        | "blocked_file_type"
+        | "restricted_by_policy"
+        | "too_large"
+        | "outside_session_folders";
+    }
+  | { status: "failed"; error: string };
+
+const BLOCKED_DOWNLOAD_EXTENSIONS = new Set([
+  ".exe",
+  ".dll",
+  ".bat",
+  ".cmd",
+  ".com",
+  ".msi",
+  ".ps1",
+  ".vbs",
+  ".app",
+  ".dmg",
+  ".pkg",
+  ".command",
+  ".scr",
+  ".jar",
+  ".sh",
+]);
+
+const LIMITED_DOWNLOAD_EXTENSIONS = new Set([
+  ".txt",
+  ".md",
+  ".json",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".csv",
+  ".tsv",
+  ".log",
+  ".xml",
+  ".html",
+  ".css",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".py",
+  ".rs",
+  ".go",
+  ".java",
+  ".c",
+  ".h",
+  ".cpp",
+  ".pdf",
+  ".docx",
+  ".xlsx",
+  ".pptx",
+  ".rtf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".svg",
+  ".bmp",
+  ".ico",
+  ".zip",
+  ".tar",
+  ".gz",
+]);
 
 /** Where to find the account's engines and SSH connections. */
 export interface RemoteSources {

@@ -7,6 +7,11 @@ import type { AppContext, IpcHandle } from "../app/app-context";
 import type { EngineExtension } from "../engine/engine-extensions";
 
 const id = z.string().min(1).max(500);
+const launchOptions = z.strictObject({
+  newConversationId: z.string().uuid().optional(),
+  worktree: z.boolean().optional(),
+  officialCodeEventId: id.optional(),
+});
 const suggestionInput = z
   .object({
     title: z.string().optional(),
@@ -91,8 +96,11 @@ export function registerTaskBacklogHandlers(
   handle("popBackgroundTaskSuggestionById", (raw, taskId, launched) =>
     pop(raw, id.parse(taskId), launched),
   );
-  handle("launchBackgroundTaskSuggestion", async (raw, taskId) => {
+  handle("launchBackgroundTaskSuggestion", async (raw, taskId, options) => {
     const value = conversation(raw);
+    const target = launchOptions.optional().parse(options);
+    if (target?.newConversationId && ctx.store.conversations.some(c => c.id === target.newConversationId))
+      throw Error("This session already exists. Reopen it before continuing.");
     const suggestion = value.backgroundTaskSuggestions?.find(
       (entry) => entry.id === id.parse(taskId),
     );
@@ -112,6 +120,7 @@ export function registerTaskBacklogHandlers(
     launching.add(key);
     try {
       const child = await ctx.engine.send({
+        ...(target && { ...target, parentSessionId: value.id }),
         text: suggestion.prompt,
         mode: "code",
         cwd: suggestion.cwd,

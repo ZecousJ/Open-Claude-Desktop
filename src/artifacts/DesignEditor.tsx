@@ -1,5 +1,7 @@
 import { useState } from "react";
 import {
+  ArrowRight,
+  FileText,
   Hand,
   MousePointer2,
   Plus,
@@ -28,6 +30,7 @@ export function DesignEditor({
     root = parsed.documentElement;
   const valid =
       root.localName === "svg" && !parsed.querySelector("parsererror"),
+    whiteboard = root.hasAttribute("data-claudex-whiteboard"),
     boards = valid
       ? [...root.querySelectorAll<SVGGElement>("g[data-artboard]")]
       : [];
@@ -37,12 +40,16 @@ export function DesignEditor({
     [selected, setSelected] = useState<string>();
   const save = () =>
     onChange(new XMLSerializer().serializeToString(root) + "\n");
-  const add = (kind: string) => {
+  const add = (kind: "artboard" | "text" | "rect" | "arrow" | "note") => {
     if (readOnly || !valid) return;
-    const element = parsed.createElementNS(
-      "http://www.w3.org/2000/svg",
-      kind === "artboard" ? "g" : kind === "text" ? "text" : "rect",
-    );
+    const tag = {
+      artboard: "g",
+      text: "text",
+      rect: "rect",
+      arrow: "path",
+      note: "g",
+    }[kind];
+    const element = parsed.createElementNS("http://www.w3.org/2000/svg", tag);
     const id = crypto.randomUUID();
     element.setAttribute("data-element-id", id);
     if (kind === "artboard") {
@@ -53,25 +60,42 @@ export function DesignEditor({
       );
       element.innerHTML = '<rect width="800" height="600" fill="#fff"/>';
     } else {
-      if (!boards.length) return;
-      element.setAttribute("x", "80");
-      element.setAttribute("y", "100");
+      if (!whiteboard && !boards.length) return;
+      const offset =
+        40 * (root.querySelectorAll("[data-element-id]").length % 9);
+      element.setAttribute(
+        "transform",
+        `translate(${80 + offset} ${100 + offset})`,
+      );
       element.setAttribute("fill", kind === "text" ? "#202020" : "#c96442");
       if (kind === "text") {
         element.setAttribute("font-size", "28");
-        element.textContent = "Text";
+        element.textContent = t("Text");
+      } else if (kind === "arrow") {
+        element.setAttribute("d", "M0 10 H152 V0 L180 16 L152 32 V22 H0 Z");
+      } else if (kind === "note") {
+        element.setAttribute("fill", "#ffe589");
+        element.innerHTML =
+          '<rect width="220" height="160" rx="6"/><text x="18" y="40" font-size="24" fill="#202020"/>';
+        element.querySelector("text")!.textContent = t("Note");
       } else {
         element.setAttribute("width", "200");
         element.setAttribute("height", "120");
       }
     }
-    (kind === "artboard" ? root : boards[0]).append(element);
+    (kind === "artboard" || whiteboard ? root : boards[0]).append(element);
+    setTool("select");
+    if (kind === "text" || kind === "note") setProperties(true);
     setSelected(id);
     save();
   };
   const selectedElement = selected
-    ? root.querySelector(`[data-element-id="${selected}"]`)
+    ? root.querySelector(`[data-element-id="${CSS.escape(selected)}"]`)
     : null;
+  const textElement =
+    selectedElement?.localName === "text"
+      ? selectedElement
+      : selectedElement?.querySelector(":scope > text");
   if (!valid)
     return (
       <div className="blank-editor-error">
@@ -103,21 +127,40 @@ export function DesignEditor({
           </Tool>
           <Tool
             label="Text"
-            disabled={readOnly || !boards.length}
+            disabled={readOnly || (!whiteboard && !boards.length)}
             onClick={() => add("text")}
           >
             <Type size={14} />
           </Tool>
-          <Tool
-            label="Artboard"
-            disabled={readOnly}
-            onClick={() => add("artboard")}
-          >
-            <Plus size={14} />
-          </Tool>
+          {whiteboard ? (
+            <>
+              <Tool
+                label="Note"
+                disabled={readOnly}
+                onClick={() => add("note")}
+              >
+                <FileText size={14} />
+              </Tool>
+              <Tool
+                label="Arrow"
+                disabled={readOnly}
+                onClick={() => add("arrow")}
+              >
+                <ArrowRight size={14} />
+              </Tool>
+            </>
+          ) : (
+            <Tool
+              label="Artboard"
+              disabled={readOnly}
+              onClick={() => add("artboard")}
+            >
+              <Plus size={14} />
+            </Tool>
+          )}
           <Tool
             label="Rectangle"
-            disabled={readOnly || !boards.length}
+            disabled={readOnly || (!whiteboard && !boards.length)}
             onClick={() => add("rect")}
           >
             <Square size={14} />
@@ -145,7 +188,7 @@ export function DesignEditor({
           </select>
         </div>
       </div>
-      {!boards.length ? (
+      {!whiteboard && !boards.length ? (
         <div className="blank-canvas-empty">
           <p>
             {t(
@@ -162,36 +205,69 @@ export function DesignEditor({
             className="blank-design-canvas"
             style={{ cursor: tool === "hand" ? "grab" : "default" }}
             onPointerDown={(event) => {
-              if (tool !== "hand") return;
               const node = event.currentTarget,
                 startX = event.clientX,
                 startY = event.clientY,
                 left = node.scrollLeft,
                 top = node.scrollTop;
+              if (tool === "select") {
+                const item = (
+                  event.target as Element
+                ).closest<SVGGraphicsElement>("[data-element-id]");
+                const id = item?.getAttribute("data-element-id");
+                setSelected(id ?? undefined);
+                if (!id || readOnly || !item) return;
+                if (!(item.parentElement instanceof SVGGraphicsElement)) return;
+                const inverse = item.parentElement.getScreenCTM()?.inverse();
+                const source = root.querySelector(
+                  `[data-element-id="${CSS.escape(id)}"]`,
+                );
+                if (!source || !inverse) return;
+                const start = new DOMPoint(startX, startY).matrixTransform(
+                  inverse,
+                );
+                const original = item.getAttribute("transform") ?? "";
+                node.setPointerCapture(event.pointerId);
+                node.onpointermove = (e) => {
+                  const point = new DOMPoint(
+                    e.clientX,
+                    e.clientY,
+                  ).matrixTransform(inverse);
+                  item.setAttribute(
+                    "transform",
+                    `translate(${point.x - start.x} ${point.y - start.y}) ${original}`,
+                  );
+                };
+                node.onlostpointercapture = () => {
+                  node.onpointermove = node.onlostpointercapture = null;
+                  if ((item.getAttribute("transform") ?? "") === original)
+                    return;
+                  const position = item.transform.baseVal.consolidate()?.matrix;
+                  if (position) {
+                    source.setAttribute(
+                      "transform",
+                      `matrix(${position.a} ${position.b} ${position.c} ${position.d} ${position.e} ${position.f})`,
+                    );
+                    save();
+                  }
+                };
+                return;
+              }
               node.setPointerCapture(event.pointerId);
               node.onpointermove = (e) => {
                 node.scrollLeft = left - (e.clientX - startX);
                 node.scrollTop = top - (e.clientY - startY);
               };
-              node.onpointerup = () => {
-                node.onpointermove = null;
-                node.releasePointerCapture(event.pointerId);
+              node.onlostpointercapture = () => {
+                node.onpointermove = node.onlostpointercapture = null;
               };
-            }}
-            onClick={(event) => {
-              if (tool !== "select") return;
-              const element = (event.target as Element).closest(
-                "[data-element-id]",
-              );
-              setSelected(
-                element?.getAttribute("data-element-id") ?? undefined,
-              );
             }}
           >
             <div
               style={{
-                width: `${(1600 * zoom) / 100}px`,
-                height: `${(1200 * zoom) / 100}px`,
+                width: `${((whiteboard ? 2400 : 1600) * zoom) / 100}px`,
+                height: `${((whiteboard ? 1600 : 1200) * zoom) / 100}px`,
+                background: whiteboard ? "#fff" : undefined,
               }}
               dangerouslySetInnerHTML={{ __html: editorMarkup(content) }}
             />
@@ -215,14 +291,14 @@ export function DesignEditor({
                       }}
                     />
                   </label>
-                  {selectedElement.localName === "text" && (
+                  {textElement && (
                     <label>
                       {t("Text")}
                       <input
-                        value={selectedElement.textContent ?? ""}
+                        value={textElement.textContent ?? ""}
                         disabled={readOnly}
                         onChange={(event) => {
-                          selectedElement.textContent = event.target.value;
+                          textElement.textContent = event.target.value;
                           save();
                         }}
                       />

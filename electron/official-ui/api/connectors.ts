@@ -1,10 +1,12 @@
 import { officialCapabilityPreferences, saveOfficialCapabilityPreference } from "./capability-preferences";
+import { saveOfficialUiAccountPrefs } from "./account-ui-settings";
+import { parseOfficialUiAccountPrefs } from "../../../shared/official-ui-account-prefs";
 import { hasOfficialCapabilityPreference } from "../../../shared/official-capability-preferences";
 import { officialConnectorLifecycleTarget } from "../../../shared/official-ui-web";
 import { approvedConnectorDirectory } from "./directory-read";
 import { connectorConfigurationError } from "../../../shared/connector-url-configuration";
 import { parseOfficialToolPreferences } from "../../../shared/official-connector-preferences";
-import { parseOfficialCodeSettings } from "../../../shared/official-code-settings";
+import { codeSettingsUpdate, parseOfficialCodeSettings } from "../../../shared/official-code-settings";
 import { widgetToolMetadata } from "../../../shared/widget";
 import { officialLocalServerName } from "../../connectors/extension-identity";
 import { parseOfficialModelFallback } from "../../../shared/official-model-fallback";
@@ -849,6 +851,10 @@ export async function connectorsRoute(
     p === "/api/account/settings" &&
     method === "PATCH" &&
     !!ctx.authorizeConnectorPreferences;
+  const uiAccountPrefsCandidate =
+    p === "/api/account/settings" &&
+    method === "PATCH" &&
+    !!ctx.authorizeUiAccountPrefs;
   const customKind =
     !org || method !== "POST"
       ? undefined
@@ -868,6 +874,7 @@ export async function connectorsRoute(
     !readOperation &&
     !appearanceCandidate &&
     !connectorCandidate &&
+    !uiAccountPrefsCandidate &&
     !customCandidate &&
     !lifecycleCandidate
   )
@@ -975,8 +982,13 @@ export async function connectorsRoute(
           return errorReply(409, "The account activation changed. Reopen settings.");
         try {
           current();
-          if (!(await ctx.saveOfficialCodeSettings?.(codeSettings.patch)))
-            await ctx.localCall("saveSettings", { ...ctx.settings(), ...codeSettings.patch });
+          if (!(await ctx.saveOfficialCodeSettings?.(codeSettings.patch))) {
+            const settings = ctx.settings();
+            await ctx.localCall("saveSettings", {
+              ...settings,
+              ...codeSettingsUpdate(settings, codeSettings.patch),
+            });
+          }
         } catch (error) {
           if (error instanceof ConnectorRouteError) throw error;
           return errorReply(503, "The Code settings could not be saved.");
@@ -1019,6 +1031,16 @@ export async function connectorsRoute(
       }
       if (Object.hasOwn(body, "chat_font")) {
         const result = await saveOfficialChatFont(ctx, body);
+        return reply(res, result.body, result.status);
+      }
+      let uiPrefs;
+      try {
+        uiPrefs = parseOfficialUiAccountPrefs(body);
+      } catch (error) {
+        return refused(error);
+      }
+      if (uiPrefs) {
+        const result = await saveOfficialUiAccountPrefs(ctx, uiPrefs);
         return reply(res, result.body, result.status);
       }
       if (ctx.readOnly && !ctx.authorizeConnectorPreferences)

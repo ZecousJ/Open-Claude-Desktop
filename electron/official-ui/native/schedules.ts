@@ -107,7 +107,11 @@ function scheduleRule(value: StoredRoutine) {
   return { cronExpression: `${prefix} ${suffix}` };
 }
 
-function storedRoutines(input: unknown, mode: StoredRoutine["mode"]) {
+function storedRoutines(
+  input: unknown,
+  mode: StoredRoutine["mode"],
+  filterUnsupported = false,
+) {
   const all = z
     .array(routine)
     .max(mode === "code" ? 1000 : 500)
@@ -123,6 +127,14 @@ function storedRoutines(input: unknown, mode: StoredRoutine["mode"]) {
     const localScheduleOnly =
       !row.triggers || scheduleOnly.safeParse(row.triggers).success;
     if (mode === "code") return onThisComputer && localScheduleOnly;
+    if (filterUnsupported) {
+      return (
+        onThisComputer &&
+        !row.connectionHold &&
+        localScheduleOnly &&
+        row.repeat?.kind !== "manual"
+      );
+    }
     if (!onThisComputer || row.connectionHold)
       throw Error(
         "This schedule execution location or connection hold is not supported by the official local task list.",
@@ -200,8 +212,13 @@ function nativeTask(row: StoredRoutine) {
 export function localScheduledTaskRows(
   input: unknown,
   mode: StoredRoutine["mode"],
+  options?: { filterUnsupported?: boolean },
 ) {
-  const rows = storedRoutines(input, mode).map(nativeTask);
+  const rows = storedRoutines(
+    input,
+    mode,
+    options?.filterUnsupported === true,
+  ).map(nativeTask);
   if (
     mode === "cowork" &&
     Buffer.byteLength(JSON.stringify(rows)) > 4 * 1024 * 1024
@@ -250,6 +267,19 @@ const createLocal = z
     description: editFields.description,
     cwd: editFields.cwd,
   })
+  .refine(oneRule, "Choose one schedule rule.");
+
+const createCoworkLocal = z
+  .strictObject(editFields)
+  .partial()
+  .extend({
+    name: z.string().max(120).trim().min(1).optional(),
+    prompt: editFields.prompt,
+  })
+  .refine(
+    (value) => Boolean(value.displayName || value.name),
+    "Provide a scheduled task name.",
+  )
   .refine(oneRule, "Choose one schedule rule.");
 
 function codePermissionPatch(mode: z.infer<typeof permissionMode> | undefined) {
@@ -304,9 +334,11 @@ export function registerLocalScheduleReads(host: NativeHost) {
   const inFlight = new Map<string | symbol, symbol>();
   const createKey = Symbol("create-local");
   const visibleCode = new Map<string, NativeTask>();
+  const visibleCowork = new Map<string, NativeTask>();
   const account = sessionAccountScope(ctx, () => {
     inFlight.clear();
     visibleCode.clear();
+    visibleCowork.clear();
   });
   const emit = (
     domain: string,
@@ -335,8 +367,9 @@ export function registerLocalScheduleReads(host: NativeHost) {
     ["CoworkScheduledTasks", "cowork"],
     [codeDomain, "code"],
   ] as const) {
+    const visibleMap = mode === "code" ? visibleCode : visibleCowork;
     const find = async (id: string) =>
-      storedRoutines(await call("listSchedules"), mode).find(
+      storedRoutines(await call("listSchedules"), mode, true).find(
         (row) => row.id === id,
       );
     const existing = async (id: string) => {
@@ -346,10 +379,8 @@ export function registerLocalScheduleReads(host: NativeHost) {
     };
     const publish = (type: ScheduleEvent, row: NativeTask) => {
       check();
-      if (mode === "code") {
-        if (type === "scheduled_task_deleted") visibleCode.delete(row.id);
-        else visibleCode.set(row.id, row);
-      }
+      if (type === "scheduled_task_deleted") visibleMap.delete(row.id);
+      else visibleMap.set(row.id, row);
       emit(domain, type, row);
     };
     const mutate = (id: string | symbol, operation: () => Promise<unknown>) =>
@@ -366,111 +397,124 @@ export function registerLocalScheduleReads(host: NativeHost) {
           if (inFlight.get(key) === lease) inFlight.delete(key);
         }
       });
-    if (mode === "code") {
-      for (const [method, accepted] of [
-        ["markListenerReady", true],
-        ["setEventAckSupported", true],
-        ["setHostRunsSupported", false],
-      ] as const) {
-        host.on(`${domain}.${method}`, (...args: unknown[]) => {
-          z.tuple([]).parse(args);
-          return accepted;
-        });
-      }
-      host.on(`${domain}.createScheduledTask`, (...args: unknown[]) => {
-        if (args.length !== 1)
-          throw Error("Invalid local scheduled task creation.");
-        const input = createLocal.parse(args[0]);
-        return mutate(createKey, async () => {
-          const previous = storedRoutines(await call("listSchedules"), mode);
-          await assertCodeSchedulingAllowed();
-          const repeat = validRepeat(
-            input.cronExpression !== undefined
-              ? { kind: "cron", expression: input.cronExpression }
-              : input.fireAt !== undefined
-                ? { kind: "once", at: input.fireAt }
-                : { kind: "manual" },
-          );
-          const fields = {
-            name: input.displayName ?? input.name,
-            prompt: input.prompt,
-            description: input.description,
-            cwd: input.cwd,
-            ...modelChoice(ctx.settings(), input.model),
-            ...codePermissionPatch(input.permissionMode),
-            useWorktree: input.useWorktree || undefined,
-            sourceBranch: input.sourceBranch,
-            disableJitter: input.disableJitter ?? false,
-            enabled: true,
-          } satisfies Partial<RoutineInput>;
-          const saved = routine.parse(
-            await call("saveSchedule", {
-              ...fields,
-              mode: "code",
-              repeat,
-              frequency: frequencyFor(repeat),
-              nextRunAt: Date.now(),
-            }),
-          );
-          if (
-            previous.some((row) => row.id === saved.id) ||
-            saved.mode !== "code" ||
-            Object.entries({ ...fields, repeat }).some(
-              ([key, value]) =>
-                JSON.stringify(saved[key]) !== JSON.stringify(value),
-            )
-          )
-            throw Error(
-              "Local scheduled task creation could not be confirmed; refresh before trying again.",
-            );
-          const row = nativeTask(saved);
-          publish("scheduled_task_created", row);
-          return row;
-        });
-      });
-      host.on(`${domain}.getScheduledTaskFileContent`, (...args: unknown[]) =>
-        account.run(async () => {
-          const [id] = z.tuple([taskId]).parse(args);
-          const row = await find(id);
-          return row ? taskFile(row) : null;
-        }),
-      );
-      host.on(`${domain}.getWatcherHistory`, (...args: unknown[]) =>
-        account.run(() => {
-          z.tuple([taskId]).parse(args);
-          check();
-          // This endpoint records watcher script activity. Runs use the Code session roster.
-          return [];
-        }),
-      );
-      host.on(`${domain}.removeApprovedPermission`, (...args: unknown[]) => {
-        const [id, tool, rule] = z
-          .tuple([
-            taskId,
-            z.string().min(1).max(200),
-            z.string().max(2000).optional(),
-          ])
-          .parse(args);
-        return mutate(id, async () => {
-          const before = await find(id);
-          const entry = before?.alwaysAllowed?.find(
-            (entry) =>
-              entry.tool === tool &&
-              (rule === undefined || entry.pattern === rule),
-          );
-          if (!entry) return false;
-          if (
-            (await call("removeRoutineApproval", id, {
-              ...entry,
-              pattern: rule,
-            })) !== true
-          )
-            return false;
-          publish("scheduled_task_updated", nativeTask(await existing(id)));
-          return true;
-        });
+    for (const [method, accepted] of [
+      ["markListenerReady", true],
+      ["setEventAckSupported", true],
+      ...(mode === "code" ? ([["setHostRunsSupported", false]] as const) : []),
+    ] as const) {
+      host.on(`${domain}.${method}`, (...args: unknown[]) => {
+        z.tuple([]).parse(args);
+        return accepted;
       });
     }
+    for (const method of ["ackEvent", "releaseDispatchClaim"] as const) {
+      host.on(`${domain}.${method}`, () => undefined);
+    }
+    host.on(`${domain}.createScheduledTask`, (...args: unknown[]) => {
+      if (args.length !== 1)
+        throw Error("Invalid local scheduled task creation.");
+      const input =
+        mode === "code"
+          ? createLocal.parse(args[0])
+          : createCoworkLocal.parse(args[0]);
+      return mutate(createKey, async () => {
+        const previous = storedRoutines(
+          await call("listSchedules"),
+          mode,
+          true,
+        );
+        if (mode === "code") await assertCodeSchedulingAllowed();
+        const repeat = validRepeat(
+          input.cronExpression !== undefined
+            ? { kind: "cron", expression: input.cronExpression }
+            : input.fireAt !== undefined
+              ? { kind: "once", at: input.fireAt }
+              : { kind: "manual" },
+        );
+        const fields: Partial<RoutineInput> = {
+          name: (input.displayName ?? input.name)!,
+          prompt: input.prompt,
+          ...(input.description !== undefined
+            ? { description: input.description }
+            : {}),
+          ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+          ...modelChoice(ctx.settings(), input.model),
+          ...(mode === "code"
+            ? {
+                ...codePermissionPatch(input.permissionMode),
+                useWorktree: input.useWorktree || undefined,
+                sourceBranch: input.sourceBranch,
+                disableJitter: input.disableJitter ?? false,
+              }
+            : {}),
+          enabled: true,
+        };
+        const saved = routine.parse(
+          await call("saveSchedule", {
+            ...fields,
+            mode,
+            repeat,
+            frequency: frequencyFor(repeat),
+            nextRunAt: Date.now(),
+          }),
+        );
+        if (
+          previous.some((row) => row.id === saved.id) ||
+          saved.mode !== mode ||
+          Object.entries({ ...fields, repeat }).some(
+            ([key, value]) =>
+              JSON.stringify(saved[key]) !== JSON.stringify(value),
+          )
+        )
+          throw Error(
+            "Local scheduled task creation could not be confirmed; refresh before trying again.",
+          );
+        const row = nativeTask(saved);
+        publish("scheduled_task_created", row);
+        return row;
+      });
+    });
+    host.on(`${domain}.getScheduledTaskFileContent`, (...args: unknown[]) =>
+      account.run(async () => {
+        const [id] = z.tuple([taskId]).parse(args);
+        const row = await find(id);
+        return row ? taskFile(row) : null;
+      }),
+    );
+    host.on(`${domain}.getWatcherHistory`, (...args: unknown[]) =>
+      account.run(() => {
+        z.tuple([taskId]).parse(args);
+        check();
+        return [];
+      }),
+    );
+    host.on(`${domain}.removeApprovedPermission`, (...args: unknown[]) => {
+      const [id, tool, rule] = z
+        .tuple([
+          taskId,
+          z.string().min(1).max(200),
+          z.string().max(2000).optional(),
+        ])
+        .parse(args);
+      return mutate(id, async () => {
+        const before = await find(id);
+        const entry = before?.alwaysAllowed?.find(
+          (entry) =>
+            entry.tool === tool &&
+            (rule === undefined || entry.pattern === rule),
+        );
+        if (!entry) return false;
+        if (
+          (await call("removeRoutineApproval", id, {
+            ...entry,
+            pattern: rule,
+          })) !== true
+        )
+          return false;
+        publish("scheduled_task_updated", nativeTask(await existing(id)));
+        return true;
+      });
+    });
     host.on(`${domain}.getAllScheduledTasks`, (...args: unknown[]) =>
       account.run(async () => {
         if (args.length) throw Error("This schedule read takes no arguments.");
@@ -479,11 +523,10 @@ export function registerLocalScheduleReads(host: NativeHost) {
             mode === "code" ? "officialCodeRoutineSnapshot" : "listSchedules",
           ),
           mode,
+          { filterUnsupported: true },
         );
-        if (mode === "code") {
-          visibleCode.clear();
-          for (const row of rows) visibleCode.set(row.id, row);
-        }
+        visibleMap.clear();
+        for (const row of rows) visibleMap.set(row.id, row);
         return rows;
       }),
     );
@@ -495,12 +538,10 @@ export function registerLocalScheduleReads(host: NativeHost) {
           z.boolean().optional(),
         ])
         .parse(args);
-      if (mode === "cowork" && removeFiles !== undefined)
+      if (mode === "cowork" && status !== "deleted" && removeFiles !== undefined)
         throw Error("File removal is not supported for a status change.");
-      if (mode === "cowork" && status === "deleted")
-        throw Error("Deletion is unavailable for Cowork scheduled tasks.");
       return mutate(id, async () => {
-        if (mode === "code" && status === "deleted") {
+        if (status === "deleted") {
           const before = await find(id);
           if (!before) return false;
           await call("deleteSchedule", id);
@@ -649,36 +690,44 @@ export function registerLocalScheduleReads(host: NativeHost) {
       account.sync();
       if (!ctx.account()?.id || ctx.readOnly || ctx.isCurrent?.() === false)
         return;
-      const rows = new Map(
-        storedRoutines(event.schedules, "code").map((row) => [
-          row.id,
-          nativeTask(row),
-        ]),
-      );
-      for (const [id, before] of visibleCode) {
-        if (inFlight.has(`code:${id}`)) continue;
-        const row = rows.get(id);
-        if (!row) {
-          visibleCode.delete(id);
-          emit(codeDomain, "scheduled_task_deleted", before);
-        } else if (
-          JSON.stringify({ ...before, missedRuns: undefined }) !==
-          JSON.stringify(row)
-        ) {
-          visibleCode.set(id, row);
-          emit(codeDomain, "scheduled_task_updated", row);
+      const syncDomain = (
+        domain: string,
+        mode: StoredRoutine["mode"],
+        visibleMap: Map<string, NativeTask>,
+      ) => {
+        const rows = new Map(
+          storedRoutines(event.schedules, mode, true).map((row) => [
+            row.id,
+            nativeTask(row),
+          ]),
+        );
+        for (const [id, before] of visibleMap) {
+          if (inFlight.has(`${mode}:${id}`)) continue;
+          const row = rows.get(id);
+          if (!row) {
+            visibleMap.delete(id);
+            emit(domain, "scheduled_task_deleted", before);
+          } else if (
+            JSON.stringify({ ...before, missedRuns: undefined }) !==
+            JSON.stringify(row)
+          ) {
+            visibleMap.set(id, row);
+            emit(domain, "scheduled_task_updated", row);
+          }
         }
-      }
-      for (const [id, row] of rows) {
-        if (
-          visibleCode.has(id) ||
-          inFlight.has(`code:${id}`) ||
-          inFlight.has(createKey)
-        )
-          continue;
-        visibleCode.set(id, row);
-        emit(codeDomain, "scheduled_task_created", row);
-      }
+        for (const [id, row] of rows) {
+          if (
+            visibleMap.has(id) ||
+            inFlight.has(`${mode}:${id}`) ||
+            inFlight.has(createKey)
+          )
+            continue;
+          visibleMap.set(id, row);
+          emit(domain, "scheduled_task_created", row);
+        }
+      };
+      syncDomain(codeDomain, "code", visibleCode);
+      syncDomain("CoworkScheduledTasks", "cowork", visibleCowork);
     }) ?? (() => {})
   );
 }

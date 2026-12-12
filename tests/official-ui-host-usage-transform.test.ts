@@ -4,11 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   deriveOfficialUiHostUsageModule,
-  hostUsageInputHashes,
+  hostUsageOriginalHashes,
+  hostUsageRules,
   // @ts-expect-error Build-time pinned JavaScript helper intentionally has no declaration file.
 } from "../scripts/official-ui-host-usage.mjs";
 // @ts-expect-error Build-time pinned JavaScript helper intentionally has no declaration file.
 import { deriveOfficialUiHostAuthModule } from "../scripts/official-ui-host-auth.mjs";
+// @ts-expect-error Build-time pinned JavaScript helper intentionally has no declaration file.
+import { resolveOfficial18Root } from "../scripts/official-ui-packaged-resources.mjs";
 import { brandedModule } from "../scripts/official-web-assets.mjs";
 import { cost } from "../src/settings/usage-activity/format";
 const root = process.cwd();
@@ -70,6 +73,7 @@ function panel(overrides: any = {}) {
     useState: () => [null, () => {}],
     useEffect: () => {},
     useRef: () => ({ current: 0 }),
+    Fragment: "Fragment",
     jsx: (tag: any, props: any) => ({ tag, props }),
     jsxs: (tag: any, props: any) => ({ tag, props }),
     fetch: () => {
@@ -82,7 +86,7 @@ function panel(overrides: any = {}) {
     source
       .replace(/^import \{[^}]*\} from "\.\/[^"]+\.js";$/gm, "")
       .replace(/export (?=(?:async )?function)/g, "") +
-      "\nreturn {hasHostUsage,HostUsagePanel,validateUsageSummary,readUsageSummary};",
+      "\nreturn {hasHostUsage,HostUsagePanel,HostBillingPanel,ContextPopoverBalance,AccountBalanceRecharge,validateUsageSummary,readUsageSummary};",
   )(...Object.values(hooks));
 }
 const account = {
@@ -119,27 +123,22 @@ test("capability is separately authenticated and exactly account/org bound", () 
     assert.equal(hasHostUsage(a, organization), false);
   assert.equal(hasHostUsage(account, { uuid: "other" }), false);
 });
-test("pinned modules derive with exact pane/nav scope and fail on changed input", () => {
-  for (const name of Object.keys(hostUsageInputHashes)) {
+test("pinned modules derive with exact pane/nav scope and fail on changed anchor", () => {
+  const official18V1 = path.join(resolveOfficial18Root(root), "ion-dist/assets/v1");
+  for (const name of Object.keys(hostUsageOriginalHashes)) {
     const input = brandedModule(
       deriveOfficialUiHostAuthModule(
         name,
-        fs.readFileSync(
-          path.join(
-            root,
-            ".restore/archive-extracted/claude-frontend-4.4212.0/dist/assets/v1",
-            name,
-          ),
-          "utf8",
-        ),
+        fs.readFileSync(path.join(official18V1, name), "utf8"),
       ),
     );
     const output = deriveOfficialUiHostUsageModule(name, input);
     assert.match(output, /claudex-host-usage\.js/);
     assert.notEqual(input, output);
+    const firstRule = hostUsageRules.find((r: any) => r.file === name);
     assert.throws(
-      () => deriveOfficialUiHostUsageModule(name, input + " "),
-      /checksum/,
+      () => deriveOfficialUiHostUsageModule(name, input.replace(firstRule.before, "MUTATED")),
+      /anchor mismatch/,
     );
   }
   assert.equal(
@@ -147,6 +146,243 @@ test("pinned modules derive with exact pane/nav scope and fail on changed input"
     "original",
   );
 });
+test("the recharge button displays the balance and opens checkout from the clicked control", async () => {
+  const button = {};
+  let clicked: unknown;
+  const { AccountBalanceRecharge } = panel({
+    globalThis: { __claudexTopUp: async (trigger: unknown) => { clicked = trigger; return true; } },
+  });
+  const row = AccountBalanceRecharge({ amount: "$12.34", locale: { text: (text: string) => text } });
+  const [amount, recharge] = row.props.children[0].props.children;
+  assert.equal(amount.props.children, "$12.34");
+  assert.equal(recharge.props.children, "Add funds");
+  await recharge.props.onClick({ currentTarget: button });
+  assert.equal(clicked, button);
+});
+
+test("context popover balance renders Skeleton while loading, displays balance, and hides when unavailable", async () => {
+  let state: any;
+  let effect: (() => () => void) | undefined;
+  const setState = (next: any) => {
+    state = typeof next === "function" ? next(state) : next;
+  };
+  const { ContextPopoverBalance: WebBalance } = panel({
+    globalThis: { __claudexReadBalance: async () => 42.5 },
+    useState: (init: any) => {
+      if (state === undefined) state = typeof init === "function" ? init() : init;
+      return [state, setState];
+    },
+    useEffect: (fn: () => () => void) => {
+      effect = fn;
+    },
+  });
+  const loading = WebBalance({ standalone: true, ruled: true });
+  assert.equal(loading.tag, "Fragment");
+  assert.match(JSON.stringify(loading), /OriginalSkeleton/);
+  const cleanupWeb = effect!();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(state.status, "ready");
+  assert.equal(state.value, 42.5);
+  const inline = WebBalance();
+  assert.equal(inline.tag, "span");
+  assert.equal(inline.props["data-claudex-context-balance"], "");
+  assert.match(JSON.stringify(inline), /Balance/);
+  assert.match(JSON.stringify(inline), /\$42\.50/);
+  const ruled = WebBalance({ standalone: true, ruled: true });
+  assert.equal(ruled.tag, "Fragment");
+  assert.equal(ruled.props.children[0].props.className.includes("h-px"), true);
+  assert.match(JSON.stringify(ruled.props.children[1]), /\$42\.50/);
+  cleanupWeb();
+
+  let desktopState: any;
+  let desktopEffect: (() => () => void) | undefined;
+  let fetchedUrl = "";
+  let aborted = false;
+  const { ContextPopoverBalance: DesktopBalance } = panel({
+    globalThis: { __claudexInlineBilling: true },
+    useState: (init: any) => {
+      if (desktopState === undefined)
+        desktopState = typeof init === "function" ? init() : init;
+      return [
+        desktopState,
+        (next: any) =>
+          (desktopState = typeof next === "function" ? next(desktopState) : next),
+      ];
+    },
+    useEffect: (fn: () => () => void) => {
+      desktopEffect = fn;
+    },
+    fetch: async (url: string, options: { signal: AbortSignal }) => {
+      fetchedUrl = url;
+      options.signal.addEventListener("abort", () => {
+        aborted = true;
+      });
+      return Response.json({ balance: 0 });
+    },
+  });
+  assert.match(JSON.stringify(DesktopBalance()), /OriginalSkeleton/);
+  const cleanupDesktop = desktopEffect!();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(fetchedUrl, "/api/__claudex/billing-panel/balance");
+  assert.equal(desktopState.value, 0);
+  assert.match(JSON.stringify(DesktopBalance()), /\$0\.00/);
+  cleanupDesktop();
+  assert.equal(aborted, true);
+
+  let unavailableState: any;
+  const { ContextPopoverBalance: UnsupportedBalance } = panel({
+    globalThis: {},
+    useState: (init: any) => {
+      if (unavailableState === undefined)
+        unavailableState = typeof init === "function" ? init() : init;
+      return [unavailableState, () => {}];
+    },
+  });
+  assert.equal(UnsupportedBalance({ standalone: true, ruled: true }), null);
+
+  // Shared owner-scoped warm cache renders immediately without Skeleton flash.
+  let warmState: any;
+  let warmEffect: (() => () => void) | undefined;
+  const sharedGlobal: any = {
+    __claudexReadBalance: async () => 55.25,
+    __claudexBalanceCache: { owner: "owner-1", value: 42.5 },
+  };
+  const { ContextPopoverBalance: WarmBalance } = panel({
+    globalThis: sharedGlobal,
+    useState: (init: any) => {
+      if (warmState === undefined)
+        warmState = typeof init === "function" ? init() : init;
+      return [
+        warmState,
+        (next: any) =>
+          (warmState = typeof next === "function" ? next(warmState) : next),
+      ];
+    },
+    useEffect: (fn: () => () => void) => {
+      warmEffect = fn;
+    },
+  });
+  const firstFrame = WarmBalance();
+  assert.doesNotMatch(JSON.stringify(firstFrame), /OriginalSkeleton/);
+  assert.match(JSON.stringify(firstFrame), /\$42\.50/);
+  const cleanupWarm = warmEffect!();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(warmState.value, 55.25);
+  assert.equal(sharedGlobal.__claudexBalanceCache.value, 55.25);
+  cleanupWarm();
+
+  // Cleared/switched owner cache never flashes the previous owner's balance.
+  let resetState: any;
+  const { ContextPopoverBalance: ResetBalance } = panel({
+    globalThis: {
+      __claudexReadBalance: async () => 9.99,
+      __claudexBalanceCache: { owner: "owner-2", value: null },
+    },
+    useState: (init: any) => {
+      if (resetState === undefined)
+        resetState = typeof init === "function" ? init() : init;
+      return [resetState, () => {}];
+    },
+  });
+  assert.match(JSON.stringify(ResetBalance()), /OriginalSkeleton/);
+});
+
+test("account menu balance item renders Skeleton while loading, caches per owner, and opens billing settings", async () => {
+  // @ts-expect-error Build-time pinned JavaScript helper intentionally has no declaration file.
+  const { hostApiRules } = await import("../scripts/official-ui-host-api.mjs");
+  const rule = hostApiRules.find((r: any) => r.name === "account-menu-balance-item");
+  assert.ok(rule);
+  const body = rule.after.replace(/\nfunction sG\(e\)\{$/, "");
+  let state: any;
+  let effect: (() => () => void) | undefined;
+  let openedModal: unknown[] = [];
+  let owner = "owner";
+  const makeRunner = (overrides: Record<string, unknown> = {}) => {
+    const scope: Record<string, unknown> = {
+      Mn: () => ({ account: { uuid: owner } }),
+      Z: () => ({ locale: "zh-CN" }),
+      xl: () => true,
+      eb: (tab: string) => ({ "data-settings-tab": tab }),
+      jy: (...args: unknown[]) => (openedModal = args),
+      __claudexUseState: (init: any) => {
+        if (state === undefined) state = typeof init === "function" ? init() : init;
+        return [state, (next: any) => (state = typeof next === "function" ? next(state) : next)];
+      },
+      __claudexUseEffect: (fn: () => () => void) => (effect = fn),
+      __claudexJsx: (tag: unknown, props: unknown) => ({ tag, props }),
+      __claudexMenu: { Item: "MenuItem" },
+      __claudexSkeleton: "OriginalSkeleton",
+      globalThis: { __claudexReadBalance: async () => 18.75 },
+      ...overrides,
+    };
+    return new Function(...Object.keys(scope), body + "\nreturn __claudexBalanceMenuItem;")(
+      ...Object.values(scope),
+    );
+  };
+  const render = makeRunner();
+  const loading: any = render();
+  assert.equal(loading.tag, "MenuItem");
+  assert.equal(loading.props["data-testid"], "user-menu-balance");
+  assert.equal(loading.props.children, "余额");
+  assert.equal(loading.props.trailing.tag, "OriginalSkeleton");
+  const cleanup = effect!();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(state.status, "ready");
+  assert.equal(state.value, 18.75);
+  const item: any = render();
+  assert.equal(item.tag, "MenuItem");
+  assert.equal(item.props.icon, "CreditCard");
+  assert.equal(item.props.children, "余额");
+  assert.equal(item.props.trailing.props.children, "$18.75");
+  assert.equal(item.props["data-settings-tab"], "billing");
+  item.props.onClick("evt");
+  assert.deepEqual(openedModal, ["user_menu_billing", "billing", "evt"]);
+  cleanup();
+
+  // Re-opening for same owner reads warm cache immediately without skeleton flash.
+  state = undefined;
+  const reopened: any = render();
+  assert.equal(reopened.props.trailing.props.children, "$18.75");
+
+  // Switching account never flashes previous owner's cached balance.
+  owner = "second-owner";
+  state = undefined;
+  const switched: any = render();
+  assert.equal(switched.props.trailing.tag, "OriginalSkeleton");
+
+  owner = "owner";
+  state = { owner: "owner", status: "ready", value: 18.75 };
+  const routeItem: any = makeRunner({ xl: () => false })();
+  assert.equal(routeItem.props.href, "/settings/billing");
+});
+
+test("billing reserves no visible frame until content supplies its height", () => {
+  let height = 0;
+  let resize: (event: { origin: string; source: object; data: object }) => void;
+  const contents = {};
+  const { HostBillingPanel } = panel({
+    globalThis: { __claudexInlineBilling: true },
+    location: { origin: "http://localhost:5678" },
+    window: {
+      addEventListener: (_type: string, handler: typeof resize) => { resize = handler; },
+      removeEventListener: () => {},
+    },
+    useRef: () => ({ current: { contentWindow: contents } }),
+    useState: () => [height, (value: number) => { height = value; }],
+    useEffect: (effect: () => void) => effect(),
+  });
+  const frame = () => HostBillingPanel({ account, organization }).props.children[1];
+  assert.equal(frame().props.style.visibility, "hidden");
+  assert.equal(frame().props.style.height, 0);
+  resize!({
+    origin: "http://localhost:5678",
+    source: contents,
+    data: { type: "claudex-billing-size", height: 340 },
+  });
+  assert.equal(frame().props.style.visibility, "visible");
+  assert.equal(frame().props.style.height, 340);
+});
+
 test("owner mismatch cannot flash earlier account balances", () => {
   let index = 0;
   const { HostUsagePanel } = panel({
@@ -250,15 +486,15 @@ test('pane wrappers keep unmarked vendor component and route only marked host to
   // @ts-expect-error Build-time pinned JavaScript helper intentionally has no declaration file.
   const {hostUsageRules}=await import('../scripts/official-ui-host-usage.mjs');
   const usage=hostUsageRules.find((r:any)=>r.name==='host-readonly-usage-pane')!.after;
-  const billing=hostUsageRules.find((r:any)=>r.name==='host-readonly-billing-pane')!.after.split('\nvar Ng')[0];
+  const billing=hostUsageRules.find((r:any)=>r.name==='host-readonly-billing-pane')!.after.split('\nvar Z_')[0];
   const {hasHostUsage}=panel();
   for(const marked of [false,true]){
     const state={account:marked?account:{uuid:'owner'},activeOrganization:organization};
     const jsx=(tag:any,props:any)=>({tag,props});
-    const readUsage=new Function('Ne','g','hs','__claudexHasUsage','__claudexUsagePanel',usage+'\nreturn gs();');
-    assert.equal(readUsage(()=>state,jsx,'original-usage',hasHostUsage,'host-readonly').tag,marked?'host-readonly':'original-usage');
+    const readUsage=new Function('N','c','jr','fa','da','__claudexHasUsage','__claudexUsagePanel',usage+'\nreturn pa();');
+    assert.equal(readUsage(()=>state,jsx,'original-usage',{Component:'Pace'},'Plan',hasHostUsage,'host-readonly').tag,marked?'host-readonly':'original-usage');
     const props={retained:'yes'};
-    const readBilling=new Function('Er','b','zg','jp','__claudexHasUsage','__claudexUsagePanel','props',billing+'\nreturn __claudexBillingPane(props);');
+    const readBilling=new Function('Ie','f','nv','Tt','__claudexHasUsage','__claudexBillingPanel','props',billing+'\nreturn __claudexBillingPane(props);');
     const row = () => null;
     const result=readBilling(()=>state,jsx,'original-billing',row,hasHostUsage,'host-readonly',props);
     assert.equal(result.tag,marked?'host-readonly':'original-billing');

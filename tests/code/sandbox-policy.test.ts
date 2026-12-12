@@ -32,10 +32,12 @@ test("stored Chat, Cowork and Code retain the sandbox selected for the actual pe
 });
 
 test("a task's permission mode picks its sandbox and who answers its requests", () => {
-  // Manual is the default (live claude.ai bundle: draftPermissionMode "default").
+  // Auto is the default unless explicitly switched to Manual or disallowed by policy.
   assert.equal(taskSandboxFor({}), "workspace-write");
-  assert.equal(approvalsReviewerFor("cowork", {}), "user");
-  assert.equal(approvalsReviewerFor("chat", {}), "user");
+  assert.equal(approvalsReviewerFor("cowork", {}), "auto_review");
+  assert.equal(approvalsReviewerFor("chat", {}), "auto_review");
+  assert.equal(approvalsReviewerFor("cowork", { taskPermission: "default" }), "user");
+  assert.equal(approvalsReviewerFor("chat", { taskPermission: "default" }), "user");
   assert.equal(
     approvalsReviewerFor("chat", { taskPermission: "auto" }),
     "auto_review",

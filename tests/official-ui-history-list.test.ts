@@ -85,11 +85,80 @@ test("actual list branch searches full prompt text, not title-only or unfiltered
 });
 test("desktop Cowork tasks do not also appear as selectable legacy Chat rows", async () => {
   const f = fixture();
+  f.setRows([
+    ...f.rows(),
+    {
+      ...f.rows()[2],
+      id: "cowork-mirrored",
+      cloudHosted: true,
+      environment: { kind: "space", spaceId: "space-1" },
+    },
+  ]);
   f.ctx.localListConversations = f.ctx.listConversations;
   f.ctx.localLoadConversation = async (id: string) => f.rows().find(row => row.id === id);
+  f.ctx.isCloudConversation = (id: string) => id === "cowork-mirrored";
   const result = await f.run();
   assert.equal(result.status, 200);
   assert.deepEqual(result.body.data.map((row: { uuid: string }) => row.uuid), ["first", "other"]);
+});
+test("conversation rows emit latest generated output file metadata for sidebar hover cards", async () => {
+  const f = fixture();
+  f.setRows([
+    {
+      ...f.rows()[0],
+      id: "with-xlsx",
+      turns: [
+        {
+          id: "t1",
+          createdAt: 1700000001000,
+          status: "completed",
+          items: [
+            {
+              id: "out-1",
+              type: "outputFiles",
+              generatedFiles: [
+                {
+                  id: "f1",
+                  name: "report.md",
+                  path: "/ws/report.md",
+                  language: "markdown",
+                  operation: "create",
+                  state: "ready",
+                  capturedAt: 1700000002000,
+                },
+                {
+                  id: "f2",
+                  name: "summary.xlsx",
+                  path: "/ws/summary.xlsx",
+                  language: "text",
+                  operation: "create",
+                  state: "ready",
+                  mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                  capturedAt: 1700000003000,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    f.rows()[1],
+  ]);
+  const result = await f.run();
+  assert.equal(result.status, 200);
+  const withFile = result.body.data.find((row: any) => row.uuid === "with-xlsx");
+  const plain = result.body.data.find((row: any) => row.uuid === "other");
+  assert.equal(withFile.has_assistant_outputs, true);
+  assert.equal(withFile.latest_assistant_output_kind, "spreadsheet");
+  assert.equal(withFile.latest_assistant_output_at, new Date(1700000003000).toISOString());
+  assert.deepEqual(withFile.claudex_latest_output, {
+    name: "summary.xlsx",
+    mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    kind: "file",
+    outputCount: 2,
+  });
+  assert.equal(plain.has_assistant_outputs, undefined);
+  assert.equal(plain.claudex_latest_output, undefined);
 });
 test("list pagination is deterministic and preserves archived/project/starred/incognito filters", async () => {
   const f = fixture();
@@ -258,4 +327,12 @@ test("legitimate no-match is empty and reply text participates in full-text sear
   assert.equal(empty.status, 200);
   assert.deepEqual(empty.body.data, []);
   assert.equal(empty.body.has_more, false);
+});
+test("18.35363.2 light_settings, short_summaries, and umber_sparrow_rows query flags are accepted", async () => {
+  const f = fixture();
+  const r = await f.run("?limit=30&offset=0&light_settings=true&short_summaries=true&umber_sparrow_rows=true");
+  assert.equal(r.status, 200);
+  assert.ok(Array.isArray(r.body.data) && r.body.data.length > 0);
+  const bad = await f.run("?light_settings=yes");
+  assert.equal(bad.status, 400);
 });

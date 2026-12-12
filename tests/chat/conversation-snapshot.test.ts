@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   activitySummary,
   buildArtifactSnapshot,
@@ -56,21 +59,12 @@ function conversation(turns: Turn[], extra: Partial<Conversation> = {}) {
   } satisfies Conversation;
 }
 
-test("a snapshot keeps prompts and reply text, and nothing else", () => {
-  const snapshot = buildConversationSnapshot(
+test("a snapshot keeps prompts and reply text, and nothing else", async () => {
+  const snapshot = await buildConversationSnapshot(
     conversation(
       [
         turn("t-1", {
           prompt: "Fix C:\\Users\\Bob\\site\\a.ts please",
-          attachments: [
-            {
-              id: "a",
-              name: "id.png",
-              path: "/Users/bob/id.png",
-              kind: "image",
-              size: 9,
-            },
-          ],
           items: [
             { id: "r", type: "reasoning", summary: ["secret thinking"] },
             {
@@ -144,8 +138,27 @@ test("a snapshot keeps prompts and reply text, and nothing else", () => {
     assert.ok(!json.includes(leaked), leaked);
 });
 
-test("files the replies wrote become artifacts under the reply that wrote them last", () => {
-  const snapshot = buildConversationSnapshot(
+test("an attachment-only message shares the owned file and never its local path", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "claudex-share-files-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "attachments");
+  mkdirSync(dir);
+  const path = join(dir, "note.txt");
+  const bytes = Buffer.from("Attachment contents");
+  writeFileSync(path, bytes);
+  const chat = conversation([turn("file", {
+    prompt: "",
+    items: [],
+    attachments: [{ id: "file", name: "note.txt", path, kind: "text", size: bytes.length }],
+  })]);
+  assert.deepEqual((await buildConversationSnapshot(chat, limits, { root, supported: true })).messages, [{
+    role: "user", text: "", attachments: [{ name: "note.txt", data: bytes.toString("base64") }],
+  }]);
+  await assert.rejects(() => buildConversationSnapshot(chat, limits, { root, supported: false }), /doesn't support sharing attachments/);
+});
+
+test("files the replies wrote become artifacts under the reply that wrote them last", async () => {
+  const snapshot = await buildConversationSnapshot(
     conversation([
       turn("t-1", {
         items: [
@@ -210,8 +223,8 @@ test("files the replies wrote become artifacts under the reply that wrote them l
   assert.deepEqual(snapshot.messages![3].artifacts, [1]);
 });
 
-test("incognito, empty and oversized chats are refused with a reason", () => {
-  assert.throws(
+test("incognito, empty and oversized chats are refused with a reason", async () => {
+  await assert.rejects(
     () =>
       buildConversationSnapshot(
         conversation([turn("t")], { incognito: true }),
@@ -219,11 +232,11 @@ test("incognito, empty and oversized chats are refused with a reason", () => {
       ),
     /Incognito chats can't be shared/,
   );
-  assert.throws(
+  await assert.rejects(
     () => buildConversationSnapshot(conversation([]), limits),
     /nothing in this chat to share/,
   );
-  assert.throws(
+  await assert.rejects(
     () =>
       buildConversationSnapshot(
         conversation([turn("t", { prompt: "x".repeat(100_001) })]),
@@ -234,9 +247,9 @@ test("incognito, empty and oversized chats are refused with a reason", () => {
   const long = conversation(
     Array.from({ length: 300 }, (_, index) => turn(`t-${index}`)),
   );
-  assert.throws(() => buildConversationSnapshot(long, limits), /too large/);
-  const small = buildConversationSnapshot(conversation([turn("t")]), limits);
-  assert.throws(
+  await assert.rejects(() => buildConversationSnapshot(long, limits), /too large/);
+  const small = await buildConversationSnapshot(conversation([turn("t")]), limits);
+  await assert.rejects(
     () =>
       buildConversationSnapshot(conversation([turn("t")]), {
         ...limits,
@@ -246,8 +259,8 @@ test("incognito, empty and oversized chats are refused with a reason", () => {
   );
 });
 
-test("only the current branch is shared", () => {
-  const snapshot = buildConversationSnapshot(
+test("only the current branch is shared", async () => {
+  const snapshot = await buildConversationSnapshot(
     conversation([turn("t-1")], {
       savedBranches: [
         {
@@ -324,7 +337,7 @@ test("an artifact snapshot publishes the artifact as it is", () => {
   });
 });
 
-test("files that usually hold secrets never go into a snapshot", () => {
+test("files that usually hold secrets never go into a snapshot", async () => {
   for (const name of [
     ".env",
     ".env.local",
@@ -336,7 +349,7 @@ test("files that usually hold secrets never go into a snapshot", () => {
     assert.ok(secretFileName(name), name);
   for (const name of ["page.html", "env.ts", "keys.md", "README.md"])
     assert.ok(!secretFileName(name), name);
-  const snapshot = buildConversationSnapshot(
+  const snapshot = await buildConversationSnapshot(
     conversation([
       turn("t-1", {
         items: [

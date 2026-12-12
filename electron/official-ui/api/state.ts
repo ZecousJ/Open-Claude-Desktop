@@ -117,6 +117,19 @@ export function flushState(key: string) {
   if (folder) flushPending(path.resolve(folder, `${key}.json`));
 }
 
+/** Finish each account's queued writes before its process exits. */
+export function flushPendingUiState() {
+  let failure: unknown;
+  for (const [file, job] of pending) {
+    try {
+      flushPending(file, job);
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (failure) throw failure;
+}
+
 /** Coalesce changes for half a second, retaining the original account scope. */
 export function writeState(key: string, value: () => unknown) {
   const folder = stateDirectory();

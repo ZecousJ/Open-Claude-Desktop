@@ -1,6 +1,10 @@
 import { bootstrapCatalogRevision, isBootstrapRead } from "../../shared/official-bootstrap-catalog";
-import { officialDesignArtifactKind, officialDesignCreateMaxBytes } from "../../shared/official-design-artifacts";
-import { createOfficialBlankDesign, type OfficialDesignCreationInput } from "../../electron/official-ui/design-creation";
+import {
+  officialDesignArtifactKind, officialFrameMetadata,
+  officialDesignCreateMaxBytes,
+} from "../../shared/official-design-artifacts";
+import type { FrameArtifactCreationInput } from "../../electron/official-ui/api/design-artifacts";
+import { createOfficialFrame } from "../../electron/official-ui/design-creation";
 import { organizationKnowledgeRequest } from "../../electron/official-ui/api/organization-projects";
 import { officialOrganizationProjectTarget } from "../../shared/official-project-organizations";
 import { parseOfficialCapabilityPreferenceRequest } from "../../shared/official-capability-preferences";
@@ -33,6 +37,9 @@ import { isWebTabId } from "../../shared/web-protocol";
 import { officialCodeFollowupPath, officialCodeReceiptPath, officialCodeUploadOrganization } from "../../shared/official-code-followup";
 import { modelFallbackWire, parseOfficialModelFallbackRequest } from "../../shared/official-model-fallback";
 import { codeSettingsWire, officialCodeSettingsPath, parseOfficialCodeSettingsRequest, savedCodeSettings } from "../../shared/official-code-settings";
+import { applyOfficialUiAccountPrefsPatch, isOfficialAccountSettingsPath, parseOfficialUiAccountPrefsRequest, type StoredOfficialUiAccountPrefs } from "../../shared/official-ui-account-prefs";
+import { inAdapterScope, newAdapterScope } from "../../electron/official-ui/api/scope";
+import { flushState, readState, writeState } from "../../electron/official-ui/api/state";
 import { isOfficialCodeUserSettingsChecksum, officialCodeUserSettingsChecksum, officialCodeUserSettingsMaxBytes, officialCodeUserSettingsOrganization, officialCodeUserSettingsWire, parseOfficialCodeUserSettingsWrite, type OfficialCodeUserSettings } from "../../shared/official-code-user-settings";
 import { LinkRequestError } from "./control-link";
 import { resumeOfficialCodeQueues, confirmOfficialCodeReceipt, officialCodeHeldInputs, officialCodeQueueInputs, readOfficialCodeQueueAttachment, submitOfficialCodeFollowup } from "./official-code-followup";
@@ -138,7 +145,7 @@ const connectorOAuthCallback = z.union([
 type SpendLimitMutation = NonNullable<AdapterContext["spendLimitMutation"]>;
 const spendLimitLeases = new WeakMap<object, Map<string, string>>();
 const adapters = new WeakMap<Dispatcher, WeakMap<WebAppContext, {
-  run(frame: CallFrame, request: OfficialUiReadRequest, shell: boolean, connector: OfficialConnectorPreference | undefined, edit?: { id: string; owner: MelangeEditOwner }, spendLimitMutation?: SpendLimitMutation): Promise<OfficialUiReadResponse>;
+  run(frame: CallFrame, request: OfficialUiReadRequest, shell: boolean, connector: OfficialConnectorPreference | undefined, edit?: { id: string; owner: MelangeEditOwner }, spendLimitMutation?: SpendLimitMutation, appearanceAction?: boolean): Promise<OfficialUiReadResponse>;
 }>>();
 const chatSessions = new WeakMap<Dispatcher, WeakMap<WebAppContext, ReturnType<typeof createStrictTextSession>>>();
 const appearanceAuthorities = new WeakMap<Dispatcher,WeakMap<WebAppContext,ReturnType<typeof createAppearanceAuthority>>>();
@@ -244,20 +251,39 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
   let codeSettings: ReturnType<typeof parseOfficialCodeSettingsRequest>;
   let modelFallback: ReturnType<typeof parseOfficialModelFallbackRequest>;
   let capabilityPreference: ReturnType<typeof parseOfficialCapabilityPreferenceRequest>;
+  let uiAccountPrefs: ReturnType<typeof parseOfficialUiAccountPrefsRequest>;
+  const accountSettingsPath = isOfficialAccountSettingsPath(request.path);
+  const normalizedAccountSettingsPath = accountSettingsPath ? "/api/account/settings" : request.path;
+  let parsedAccountSettingsBody: unknown;
   try {
-    const accountSettingsRequest = { method, path: request.path,
+    const accountSettingsRequest = { method, path: normalizedAccountSettingsPath,
       contentType: request.contentType as string | undefined,
       body: request.body instanceof Uint8Array ? request.body : undefined };
     connector = parseOfficialConnectorPreference(accountSettingsRequest);
     if (!connector) codeSettings = parseOfficialCodeSettingsRequest(accountSettingsRequest);
     if (!connector && !codeSettings) modelFallback = parseOfficialModelFallbackRequest(accountSettingsRequest);
     if (!connector && !codeSettings && !modelFallback) capabilityPreference = parseOfficialCapabilityPreferenceRequest(accountSettingsRequest);
+    if (!connector && !codeSettings && !modelFallback && !capabilityPreference) uiAccountPrefs = parseOfficialUiAccountPrefsRequest(accountSettingsRequest);
+    if (method === "PATCH" && accountSettingsPath && !connector && !codeSettings && !modelFallback && !capabilityPreference && !uiAccountPrefs &&
+        request.body instanceof Uint8Array && /^application\/json(?:\s*;.*)?$/i.test(String(request.contentType ?? ""))) {
+      if (request.body.byteLength > officialUiRequestLimit(method, normalizedAccountSettingsPath))
+        throw new Error("Settings request is too large.");
+      parsedAccountSettingsBody = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(request.body));
+    }
   } catch (error) {
     return reject(400, error instanceof Error ? error.message : "Invalid settings request.");
   }
   const spendLimitAction = officialSpendLimitActionOrganization(method, request.path);
   const spendLimitSummary = officialUsageSummaryOrganization(method, request.path);
-  const appearanceAction = !connector && !codeSettings && !modelFallback && !capabilityPreference && isOfficialAppearanceAction(method, request.path);
+  const appearanceBodyCandidate =
+    validAppearanceBody(parsedAccountSettingsBody) ||
+    (!!parsedAccountSettingsBody &&
+      typeof parsedAccountSettingsBody === "object" &&
+      !Array.isArray(parsedAccountSettingsBody) &&
+      Object.hasOwn(parsedAccountSettingsBody, "chat_font"));
+  const appearanceAction = !connector && !codeSettings && !modelFallback && !capabilityPreference && !uiAccountPrefs &&
+    (isOfficialLocaleAction(method, request.path) ||
+      (isOfficialAppearanceAction(method, normalizedAccountSettingsPath) && appearanceBodyCandidate));
   const memoryAction = officialMemoryAction(method, request.path);
   const melangeEdit = officialMelangeEditRequest(method, request.path);
   const modelPreference = isOfficialUiModelPreference(request.method as string, request.path);
@@ -268,6 +294,7 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
       segments.length > Math.ceil(segmentedLimit / knowledgeFileLimit)))
     throw Object.assign(Error("Invalid official Web request."), { code: webErrorCodes.badRequest });
   const designCreation = officialDesignArtifactKind(method, request.path) === "create";
+  const frameMetadata = officialFrameMetadata(method, request.path);
   const projectCreation = isOfficialUiProjectCreation(request.method as string, request.path);
   const skillCreation = isOfficialSkillCreation(method, request.path);
   const skillUpload = officialSkillUploadKind(method, request.path);
@@ -712,6 +739,33 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
     ctx.settingsChanged();
     return { status: 200, contentType: "application/json", body: Buffer.from(JSON.stringify(modelFallbackWire(modelFallback))) };
   }
+  if (uiAccountPrefs) {
+    if (chat.mode !== "engine-chat")
+      return reject(501, "Account preferences are unavailable on this host.");
+    const owner = ctx.activeAccount?.id;
+    const identity = ctx.officialSessionIdentity();
+    const store = ctx.store;
+    const current = () => !!owner && !ctx.accountRetiring && ctx.activeAccount?.id === owner &&
+      ctx.store === store && chat.current() && chat.accepts(request.capabilityLease) && !frame.signal?.aborted;
+    if (!current()) return reject(409, "A current authenticated capability lease is required.");
+    try {
+      const scope = newAdapterScope(owner!, store.root, identity);
+      const wire = inAdapterScope(scope, () => {
+        const existing = readState<StoredOfficialUiAccountPrefs>("account-ui-settings", {});
+        const { next, wire } = applyOfficialUiAccountPrefsPatch(existing, uiAccountPrefs!);
+        writeState("account-ui-settings", () => next);
+        flushState("account-ui-settings");
+        return wire;
+      });
+      if (!current()) return reject(409, "The account activation changed.");
+      ctx.settingsChanged();
+      return { status: 200, contentType: "application/json", body: Buffer.from(JSON.stringify(wire)) };
+    } catch {
+      return current()
+        ? reject(503, "The account setting could not be saved.")
+        : reject(409, "The account activation changed.");
+    }
+  }
   if (codeSettings) {
     if (chat.mode !== "engine-chat" || !dispatcher.guard.modes.includes("code"))
       return reject(501, "Cloud Code settings are unavailable on this host.");
@@ -891,6 +945,13 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
         return reject(501, "Cloud Cowork deletion is unavailable on this host.");
       return deleteOfficialCoworkSession(dispatcher, frame, ctx, codeMutation.key, request,
         () => !ctx.accountRetiring && chat.current() && chat.accepts(request.capabilityLease));
+    }
+    if (dispatcher.guard.modes.includes("cowork") && officialCoworkApprovalSession(ctx, codeMutation.key)) {
+      if (chat.mode !== "engine-chat")
+        return reject(501, "Cloud Cowork session changes are unavailable on this host.");
+      return mutateOfficialCodeSession(ctx, codeMutation, request,
+        () => !ctx.accountRetiring && chat.current() && chat.accepts(request.capabilityLease),
+        { mode: "cowork" });
     }
     if (chat.mode !== "engine-chat" || !dispatcher.guard.modes.includes("code"))
       return reject(501, "Cloud Code session changes are unavailable on this host.");
@@ -1108,11 +1169,15 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
         connectorLifecycle.kind === "refresh" && !ctx.mcpConfig.readCatalog)
       return reject(403, "Connector changes are unavailable.");
   }
-  if (designCreation && (ctx.accountRetiring || chat.mode !== "engine-chat" || !chat.accepts(request.capabilityLease)))
-    return reject(409, "A current authenticated capability lease is required to create a Design artifact.");
-  if (designCreation && (uploadedBody !== undefined || segments || !(request.body instanceof Uint8Array) ||
+  if ((designCreation || frameMetadata) && (ctx.accountRetiring || !dispatcher.guard.modes.includes("chat") ||
+      chat.mode !== "engine-chat" || !chat.accepts(request.capabilityLease)))
+    return reject(409, "A current authenticated capability lease is required to change an artifact.");
+  if (frameMetadata && frameMetadata.operation !== "retitle" &&
+      (uploadedBody !== undefined || segments || request.body instanceof Uint8Array && request.body.byteLength))
+    return reject(400, "This artifact action does not accept a body.");
+  if ((designCreation || frameMetadata?.operation === "retitle") && (uploadedBody !== undefined || segments || !(request.body instanceof Uint8Array) ||
       request.body.byteLength > officialDesignCreateMaxBytes || !/^application\/json(?:\s*;|$)/i.test(request.contentType ?? "")))
-    return reject(400, "Design creation requires an inline JSON body.");
+    return reject(400, "Artifact titles require an inline JSON body.");
   if (sideQuestionAction && (!action || chat.mode !== "engine-chat" || !chat.accepts(request.capabilityLease)))
     return reject(409, "A current authenticated Chat capability is required.");
   if ((publicationAction || sharingAction) && (!action || chat.mode !== "engine-chat" || !chat.accepts(request.capabilityLease)))
@@ -1131,9 +1196,12 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
     return reject(409, "A current authenticated capability lease is required.");
   if (chatAction && chat.mode === "strict-text") {
     const projectChatRoute = /^\/api\/organizations\/([^/]+)\/chat_conversations\/([^/]+)\/(?:completion|retry_completion2?|stop_response)$/.exec(url.pathname);
-    if (projectChatRoute && (projectChatRoute[1] !== organizationUuid(ctx.activeAccount?.id ?? "") ||
-        ctx.store.conversations.find(c => c.id === projectChatRoute[2])?.projectOrganizationId))
-      return reject(403, "Organization project chats require the standard Chat engine.");
+    if (projectChatRoute) {
+      if (projectChatRoute[1] !== organizationUuid(ctx.activeAccount?.id ?? ""))
+        return reject(404, "Organization not found.");
+      if (ctx.store.conversations?.find(c => c.id === projectChatRoute[2])?.projectOrganizationId)
+        return reject(403, "Organization project chats require the standard Chat engine.");
+    }
     if (isOfficialUiRetrySubmission(request.method as string, request.path as string))
       return reject(501, "Strict text mode does not support message retries.");
     if (!isOfficialUiCompletionSubmission(request.method as string, request.path as string) && officialUiConversationMutation(request.method as string, request.path as string) !== "stop")
@@ -1307,7 +1375,7 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
       const fileUpload = call?.chat?.mode === "engine-chat" && call.frame.method === "officialUiAction" &&
         method === "addAttachmentData" && (officialCodeUploadOrganization(call.request.method, call.request.path) ||
           officialChatUploadOrganization(call.request.method, call.request.path));
-      const isExistingTemporary = (id: string) => ctx.store.conversations.some(c => c.id === resolveConversationId(id) && !!c.incognito);
+      const isExistingTemporary = (id: string) => ctx.store.conversations?.some(c => c.id === resolveConversationId(id) && !!c.incognito) ?? false;
       const derivedUpload = call?.chat?.mode === "engine-chat" && call.frame.method === "officialUiAction" &&
         method === "addAttachmentData" && (matchesOfficialInlineUpload(call.request, root, originalArgs, isExistingTemporary) || matchesOfficialRestTextUpload(call.request, originalArgs, isExistingTemporary));
       const retry = method === "retryResponse" && call?.chat?.mode === "engine-chat" &&
@@ -1358,13 +1426,18 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
         (call.request.path === officialUiActionPath || !!officialReplyFeedbackTarget(call.request.method, call.request.path)) && call.chat?.mode === "engine-chat" &&
         call.chat.accepts(call.request.capabilityLease) &&
         (method === "setReplyFeedback" || method === "submitReplyFeedback");
+      const metadata = call && officialFrameMetadata(call.request.method, call.request.path);
+      const artifactWrite = metadata && call?.frame.method === "officialUiAction" &&
+        call.chat?.mode === "engine-chat" && call.chat.accepts(call.request.capabilityLease) &&
+        (metadata.operation === "favorite" && method === "pinArtifact" && originalArgs[0] === metadata.id ||
+          metadata.operation === "viewed" && method === "updateArtifactNote");
       const memoryAction = call?.memory?.action;
       const memoryWrite = memoryAction === "controls" && method === "replaceMemoryControls" ||
         memoryAction === "reset" && method === "resetMemory" ||
         memoryAction === "synthesize" && method === "synthesizeMemory" ||
         memoryAction === "settings" && (method === "resetMemory" || method === "setMemoryPrefs");
       if (!call || call.frame.user.id !== ctx.userId || !isCurrent(call.identity) ||
-          !(directoryOperation || researchReportRead || discard || replyFeedback || triggerOperation || connectorWrite || lifecycle || customConnectorProbe || customConnectorAdd || retry || edit || leafSelection || chatFork || skillWrite || skillUpload || skillChange || knowledgeWrite || fileUpload || derivedUpload || allowedInternal.has(method) || memoryWrite || call.frame.method === "officialUiAction" && dispatcher.options.officialUiActions &&
+          !(artifactWrite || directoryOperation || researchReportRead || discard || replyFeedback || triggerOperation || connectorWrite || lifecycle || customConnectorProbe || customConnectorAdd || retry || edit || leafSelection || chatFork || skillWrite || skillUpload || skillChange || knowledgeWrite || fileUpload || derivedUpload || allowedInternal.has(method) || memoryWrite || call.frame.method === "officialUiAction" && dispatcher.options.officialUiActions &&
             ["send", "setConversationWebSearch", "setConversationResearch", "updateConversation", "deleteConversation", "interrupt"].includes(method)))
         throw Object.assign(Error("The account or request changed."), { code: webErrorCodes.badRequest });
       if(call.appearance){
@@ -1611,11 +1684,11 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
     const host = {
       organizationPlugins,
       get organizationProjects() { return ctx.remote?.ready ? organizationProjects : undefined; },
-      webSearchAllowed: () => ctx.policy().webSearch,
+      webSearchAllowed: () => ctx.policy?.().webSearch ?? true,
       get spendLimitMutation() { return scope.getStore()?.spendLimitMutation; },
       melange: async (discover = true) => {
         const call = scope.getStore();
-        if (!call || ctx.accountRetiring || !isCurrent(call.identity) ||
+        if (!call || !ctx.services?.memory || ctx.accountRetiring || !isCurrent(call.identity) ||
             chatSessions.get(dispatcher)?.get(ctx)?.mode !== "engine-chat") return undefined;
         const service = discover ? await readyMelangeForAccount(ctx) : existingMelangeForAccount(ctx);
         return !ctx.accountRetiring && isCurrent(call.identity) ? service : undefined;
@@ -1631,7 +1704,7 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
       classicMelangeSources: () => classicSourcesForMelange(ctx),
       melangeSignal: () => scope.getStore()?.frame.signal,
       get chatPermissionModes() {
-        return currentChat() ? availableChatPermissionModes(ctx.policy()) : undefined;
+        return currentChat() && ctx.policy ? availableChatPermissionModes(ctx.policy()) : undefined;
       },
       get chatElicitation() {
         const call = currentChat();
@@ -1703,6 +1776,11 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
         return call?.frame.method === "officialUiAction" &&
           call.chat?.accepts(call.request.capabilityLease) === true;
       },
+      get allowCompletionWebSearch() {
+        const call = currentChat();
+        return call?.frame.method === "officialUiAction" &&
+          call.chat?.accepts(call.request.capabilityLease) === true;
+      },
       readModelPreference: (surface: string) => ctx.store.settings.officialModelPreferences?.[surface] ?? {},
       saveModelPreference: async (surface: string, patch: Parameters<NonNullable<import("../../electron/official-ui/api/context").AdapterContext["saveModelPreference"]>>[1]) => {
         const call = scope.getStore();
@@ -1733,7 +1811,7 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
       get updateProjectMetadata() {
         return chatSessions.get(dispatcher)?.get(ctx)?.mode === "engine-chat" ? updateProjectMetadata : undefined;
       },
-      get designArtifacts() {
+      get frameArtifacts() {
         const call = scope.getStore();
         const chat = chatSessions.get(dispatcher)?.get(ctx);
         const store = ctx.store;
@@ -1747,12 +1825,12 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
           isCurrent(call.identity) && ctx.store === store && chat.current();
         if (!current()) return undefined;
         return {
-          async create(input: OfficialDesignCreationInput) {
+          async create(input: FrameArtifactCreationInput) {
             if (!current() || call.frame.method !== "officialUiAction" ||
                 !chat.accepts(call.request.capabilityLease) ||
                 officialDesignArtifactKind(call.request.method, call.request.path) !== "create")
-              throw Error("Design creation is unavailable.");
-            const result = await createOfficialBlankDesign(input, [provider], (artifact) => dispatcher.run({
+              throw Error("Artifact creation is unavailable.");
+            const result = await createOfficialFrame(input, provider, artifact => dispatcher.run({
               ...call.frame,
               method: "createBlankArtifact",
               args: [artifact],
@@ -1777,7 +1855,8 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
       },
       saveAppearanceFont: async (font: import("../../shared/types").ChatFont) => {
         const call=scope.getStore();
-        if(!call?.appearance||call.frame.method!=="officialUiAction"||!isCurrent(call.identity)||!isOfficialAppearanceAction(call.request.method,call.request.path))throw Error("Appearance settings are unavailable.");
+        const normalizedPath = call && isOfficialAccountSettingsPath(call.request.path) ? "/api/account/settings" : call?.request.path ?? "";
+        if(!call?.appearance||call.frame.method!=="officialUiAction"||!isCurrent(call.identity)||!isOfficialAppearanceAction(call.request.method,normalizedPath))throw Error("Appearance settings are unavailable.");
         const requested=call.request.body && JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(call.request.body));
         if(!validAppearanceBody(requested)||requested.chat_font!==font)throw Error("Only the requested response font may change.");
         call.appearance.assertAppearance();
@@ -1786,7 +1865,8 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
       },
       authorizeAppearanceSettings: async () => {
         const call=scope.getStore();
-        if(!call?.appearance||call.frame.method!=="officialUiAction"||!isCurrent(call.identity)||!isOfficialAppearanceAction(call.request.method,call.request.path))throw Error("Appearance settings are unavailable.");
+        const normalizedPath = call && isOfficialAccountSettingsPath(call.request.path) ? "/api/account/settings" : call?.request.path ?? "";
+        if(!call?.appearance||call.frame.method!=="officialUiAction"||!isCurrent(call.identity)||!isOfficialAppearanceAction(call.request.method,normalizedPath))throw Error("Appearance settings are unavailable.");
         call.appearance.assertAppearance();
       },
       authorizeMemoryAction: (action: OfficialMemoryAction) => {
@@ -1798,14 +1878,18 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
       memoryResetAvailable: () => memoryAuthorities.get(dispatcher)?.get(ctx)?.canPause() === true,
       memoryGenerationAvailable: () => memoryAuthorities.get(dispatcher)?.get(ctx)?.ready("synthesize") === true,
       memoryPreferenceActions: () => memoryAuthorities.get(dispatcher)?.get(ctx)?.preferences(),
-      connectorAlwaysAllow: () => ctx.policy().approvalsAlwaysAllow,
-      knowledgeOffer: async () => {
-        const call = scope.getStore();
-        if (!call || !isCurrent(call.identity) || ctx.accountRetiring)
-          return undefined;
-        const offer = await loadKnowledgeOffer(ctx);
-        return offer && isCurrent(call.identity) && !ctx.accountRetiring &&
-          hiwonderKnowledgeAllowed(ctx.policy(), offer.baseUrl) ? offer : undefined;
+      connectorAlwaysAllow: () => ctx.policy?.().approvalsAlwaysAllow ?? true,
+      get knowledgeOffer() {
+        return ctx.remote?.ready && !ctx.accountRetiring
+          ? async () => {
+              const call = scope.getStore();
+              if (!call || !isCurrent(call.identity) || ctx.accountRetiring)
+                return undefined;
+              const offer = await loadKnowledgeOffer(ctx);
+              return offer && isCurrent(call.identity) && !ctx.accountRetiring &&
+                hiwonderKnowledgeAllowed(ctx.policy(), offer.baseUrl) ? offer : undefined;
+            }
+          : undefined;
       },
       remoteConnectorSkills: () => {
         const call = scope.getStore();
@@ -1987,7 +2071,7 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
           },
         };
       },
-      isIncognitoConversation: (id: string) => ctx.store.conversations.some(c => c.id === id && !!c.incognito),
+      isIncognitoConversation: (id: string) => ctx.store.conversations?.some(c => c.id === id && !!c.incognito) ?? false,
       officialCodeRoutineFireUrl: (id: string) => new URL(`/api/v1/claudex/routines/${encodeURIComponent(id)}/fire`, ctx.runtime.serviceUrl).href,
       documentRuntime: process.env.CLAUDEX_RUNNER_DOCUMENT_RUNTIME,
       get image() {
@@ -2025,9 +2109,9 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
       get allowAppearanceSettings() { return dispatcher.options.officialUiAppearanceSettings === true; },
     });
     entry = {
-      run(callFrame, input, shell, connector, edit, spendLimitMutation) {
+      run(callFrame, input, shell, connector, edit, spendLimitMutation, isAppearance = false) {
         const action = callFrame.method === "officialUiAction";
-        const appearance = action && !connector && isOfficialAppearanceAction(input.method, input.path);
+        const appearance = action && !connector && isAppearance;
         const memoryAction = action && officialMemoryAction(input.method, input.path);
         return scope.run({
           frame: callFrame, identity: ctx.officialSessionIdentity(), request: input, shell, connector, spendLimitMutation,
@@ -2051,14 +2135,18 @@ export async function officialUiRead(dispatcher: Dispatcher, frame: CallFrame) {
   const edit = melangeEdit?.kind === "start" && melangeOwner ? { id: melangeEdit.id, owner: melangeOwner } : undefined;
   const result = entry.run(frame, { method: request.method as OfficialUiReadRequest["method"],
     ...(request.objectTransfer === true ? { objectTransfer: true as const } : {}),
-    path: melangeEdit?.kind === "start" ? `/api/organizations/${melangeEdit.organization}/melange/edit` : request.path,
+    path: melangeEdit?.kind === "start"
+      ? `/api/organizations/${melangeEdit.organization}/melange/edit`
+      : accountSettingsPath
+        ? "/api/account/settings"
+        : request.path,
     ...(request.acceptEncoding === "gzip" ? { acceptEncoding: "gzip" as const } : {}),
     ...(typeof request.bootstrapCatalogRevision === "string" ? { bootstrapCatalogRevision: request.bootstrapCatalogRevision } : {}),
     ...(typeof request.codeOrganizationId === "string" ? { codeOrganizationId: request.codeOrganizationId } : {}),
     ...(typeof request.privacyOrganizationId === "string" ? { privacyOrganizationId: request.privacyOrganizationId } : {}),
     ...(typeof request.contentType === "string" ? { contentType: request.contentType } : {}),
     ...(typeof request.capabilityLease === "string" ? { capabilityLease: request.capabilityLease } : {}),
-    ...(request.body instanceof Uint8Array ? { body: request.body } : {}) }, shell, connector, edit, spendLimitMutation);
+    ...(request.body instanceof Uint8Array ? { body: request.body } : {}) }, shell, connector, edit, spendLimitMutation, appearanceAction);
   const largeResponse = isOfficialUiLargeResponse(request.method as string, url.pathname);
   if (!chatAction && !largeResponse && !shell) return result;
   const shellChanged = () => shell && (!contextCurrent() || frame.signal?.aborted || ctx.officialSessionIdentity() !== identity);

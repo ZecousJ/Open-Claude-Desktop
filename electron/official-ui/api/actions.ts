@@ -33,6 +33,7 @@ import {userMessageId,assistantMessageId} from "./conversations";
 import type http from "node:http";
 import { fromBinary, fromJson, toBinary, isFieldSet, type DescMessage, type FileRegistry } from "@bufbuild/protobuf";
 import type { Conversation, Turn } from "../../../shared/types";
+import { isChatMessageTurn } from "../../../shared/branches";
 import type { SessionConnectorPreference } from "../../../shared/session-connector-preference";
 import { officialChatMemoryMode } from "../../../shared/official-ui-web";
 import { organizationUuid, type AdapterContext } from "./context";
@@ -329,20 +330,21 @@ export function createActionRpc(ctx: AdapterContext, registry: FileRegistry, opt
           let editTarget: Turn | undefined, retryTarget: Turn | undefined;
           if (header.existingOnly && !existing)
             return refuse("not_found", "The conversation is no longer available.");
-          if (!retry && hasParent && send.parentMessageId === "" && !existing?.turns.length)
+          const messageTurns = existing?.turns.filter(isChatMessageTurn) ?? [];
+          if (!retry && hasParent && send.parentMessageId === "" && !messageTurns.length)
             return refuse("not_found", "The first message is no longer available.");
           if (hasParent && send.parentMessageId && (!existing || !parent || !parent.active))
             return refuse("branch_unavailable", "That message is not on the active conversation branch. Reopen the conversation.");
           if (retry) {
-            retryTarget = parent && existing?.turns.find(turn => turn.id === parent.turnId);
+            retryTarget = parent && messageTurns.find(turn => turn.id === parent.turnId);
             if (!retryTarget) return refuse("not_found", "Choose an existing reply or prompt to retry.");
           } else if (existing && hasParent) {
-            if (!send.parentMessageId) editTarget = existing.turns[0];
+            if (!send.parentMessageId) editTarget = messageTurns[0];
             else {
               if (parent?.kind !== "assistant") return refuse("invalid_argument", "An edited prompt must follow an assistant reply.");
-              const at = existing.turns.findIndex(turn => turn.id === parent.turnId);
+              const at = messageTurns.findIndex(turn => turn.id === parent.turnId);
               if (at < 0) return refuse("not_found", "The parent reply is no longer available.");
-              editTarget = existing.turns[at + 1];
+              editTarget = messageTurns[at + 1];
             }
           }
           if (editTarget && typeof send.messageId === "string" && send.messageId)

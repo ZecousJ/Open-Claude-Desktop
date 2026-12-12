@@ -1,12 +1,20 @@
+import { artifactNoteKey } from "../../shared/artifact-notes";
 import { officialRendererPacks, watchOfficialRenderer } from "../ui-pack/official-launch";
 import {
-  isOwnedDesign,
+  isOwnedFrameArtifact,
   officialDesignArtifactRoute,
   officialDesignWorkspacePath,
   officialDesignWorkspaceDestination,
 } from "../../shared/official-design-artifacts";
+import type { FrameArtifactCreationInput } from "./api/design-artifacts";
+import {
+  createSideWindowController,
+  type SideWindowConfig,
+  type SideWindowConnectorBridge,
+} from "./side-window";
+import { officialExternalHelpUrl } from "../../shared/help-links";
 import { defaultClaudexServiceUrl } from "../../shared/claudex-service";
-import { createOfficialBlankDesign, type OfficialDesignCreationInput } from "./design-creation";
+import { createOfficialFrame } from "./design-creation";
 import { openDesignWindow } from "./design-window";
 import { organizationKnowledgeRequest } from "./api/organization-projects";
 import { officialWindowPlacement, writeOfficialBootSurface } from "../app/official-startup-shell";
@@ -32,12 +40,14 @@ import { restoreLegacyDrafts, type DraftDestination } from "./legacy-draft-migra
 import {createStaticArtifactPreviewHost} from "./preview/static-host";
 import {openStaticArtifactPreview} from "./preview/static-session";
 import { nativeTranslator } from "../app/native-i18n";
+import { initialCaptionOverlay } from "../app/caption-overlay";
 import { mainWindowChrome } from "../app/main-window-chrome";
 import { quickEntryDictationSupported } from "../app/quick-access";
 import { officialNativeQuickAccessAvailable } from "../app/official-native-quick-access";
 import { computerUseFeatures } from "./native/computer-use";
 import { browserPolicyOf } from "../../shared/client-policy";
 import { webHost } from "../../shared/external-links";
+import { applyOfficial18AppFeatures } from "./app-features";
 import { codeLimitAutoResumeFor } from "../engine/code-limit-auto-resume";
 import { chromeExtensionControls } from "../browser/chrome-extension-registration";
 import { applyZoom } from "../app/window-zoom";
@@ -131,6 +141,7 @@ import { bindNativeCommandContext } from "./native-command-context";
 import { remoteConnectorSkillsFor } from "../connectors/remote-skills";
 import {nativePdfPreviewState,captureNativePdfPreview} from './native/pdf-preview';
 import { createUserContentHandler, userContentOrigin } from "./usercontent";
+import { mcpAppSandboxPath } from "../../shared/official-usercontent-origin";
 import { createDocumentPreviewService, nativeDocumentPreviewMaxBytes } from "./document-preview";
 import { convertOfficeDocument } from "../workspace/office-conversion";
 import { openOfficialShareLink } from "./open-share-link";
@@ -141,11 +152,23 @@ import {
   startOfficialUiServer,
   type OfficialUiServer,
 } from "./server";
+import {
+  isRecoverableStablePortError,
+  proxyRulesFromResolved,
+} from "./startup-recovery";
+export { isRecoverableStablePortError, proxyRulesFromResolved };
 
 const require = createRequire(import.meta.url);
+interface ProbeCacheEntry<T> {
+  at: number;
+  value?: T;
+  pending?: Promise<T>;
+}
 interface ActivationRuntime {
   apiScope: AdapterScope;
   lease: OfficialActivationLease;
+  probeCache: Map<string, ProbeCacheEntry<unknown>>;
+  artifactPublishingProxy?: { target: object; proxy: NonNullable<ReturnType<NonNullable<AdapterContext["artifactPublishing"]>>> };
   storage: ReturnType<typeof accountBrowserStorage>;
   storageReady: Promise<void>;
   draftImport?: Promise<void>;
@@ -257,12 +280,9 @@ export async function showOfficialRecoveryWindow(allowed: () => boolean = () => 
     mainState.accountRetirement.accountActivationIdentity === generation && mainState.store === store &&
     mainState.activeAccount?.id === account;
   if (!current()) return;
-  if (account) await createOfficialWindow();
-  else {
-    const { createWindow } = await import("../app/main-window");
-    if (!current()) return;
-    await createWindow({ stage: { current } });
-  }
+  const { createWindow } = await import("../app/main-window");
+  if (!current()) return;
+  await createWindow({ stage: { current } });
   if (!current()) return;
   for (const runtime of retiredRuntimes) {
     await runtime.responsesDone;
@@ -318,12 +338,14 @@ function runtimeForAccount(): ActivationRuntime {
     layout: new SessionPopouts(() => layoutFile), layoutCommands: new WindowLayoutCommands(),
     retiredWindows: new Set(), ownerIds: new Set(), managedInstances: new Set(), retire() {},
     apiScope: newAdapterScope(identity.owner, mainState.store.root, identity.store),
+    probeCache: new Map(),
   };
   currentRuntime = runtime;
   let retired = false;
   const retire = (discardLayout = false) => {
     if (retired) return;
     retired = true;
+    sideWindow.close();
     if (discardLayout) runtime.layout.discard();
     runtime.layoutCommands.dispose();
     lease.retire();
@@ -402,10 +424,36 @@ const documentPreview = createDocumentPreviewService({
   }),
 });
 
+const sideWindow = createSideWindowController();
+
+export function openOfficialSideWindow(
+  config: SideWindowConfig,
+  getConnector: () =>
+    | Promise<SideWindowConnectorBridge>
+    | SideWindowConnectorBridge,
+) {
+  return sideWindow.open(
+    {
+      ...config,
+      preloadPath: config.preloadPath ?? path.join(dirname, "side-window-preload.cjs"),
+    },
+    getConnector,
+  );
+}
+
+export function closeOfficialSideWindow() {
+  sideWindow.close();
+}
+
 /** The official manager's auxiliary windows can hide on close and veto app.quit. */
 export function prepareOfficialUiQuit() {
+  sideWindow.close();
   retireQuickEntry();
   windowManager?.destroy();
+}
+
+export function officialUiEnabled() {
+  return app.isPackaged || process.env.CLAUDEX_OFFICIAL_UI === "1";
 }
 
 /**
@@ -417,24 +465,185 @@ export function officialUiE2e() {
   return process.env.CLAUDEX_OFFICIAL_UI_E2E === "1";
 }
 
-/** build/official-ui in development, resources/official-ui when packaged. */
+const LEGACY_WINDOW_MANAGER_OUTPUT_SHA256 =
+  "501c4e079e89e9133cbcdbda0f64d77dc8e10c2b3befd0724045c91310380435";
+const OFFICIAL_18_WINDOW_MANAGER_OUTPUT_SHA256 =
+  "50fc2efd64d8491fadb361d3b5f5a221916f501706c6dc15e2206c4866840be8";
+const APPROVED_WINDOW_MANAGER_OUTPUT_HASHES = new Set([
+  LEGACY_WINDOW_MANAGER_OUTPUT_SHA256,
+  OFFICIAL_18_WINDOW_MANAGER_OUTPUT_SHA256,
+]);
+
+export function resolveOfficialResourceRoot(
+  candidates: readonly (string | undefined)[],
+  markerRelativePath: string,
+): string | undefined {
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (fs.existsSync(path.join(candidate, markerRelativePath))) return candidate;
+  }
+  return undefined;
+}
+
+/**
+ * Verify activation-bound window-manager.cjs proof for both pinned 4.4212.0 and
+ * pinned 18.35363.2 activation-bound builds (`claudex-window-activation-v1`/`v2`).
+ */
+export function verifyWindowManagerProof(
+  managerPath: string,
+  managerProof: { revision?: unknown; source?: unknown; outputSha256?: unknown } | undefined,
+): void {
+  const validRevision =
+    managerProof?.revision === "claudex-window-activation-v1" ||
+    managerProof?.revision === "claudex-window-activation-v2";
+  const outputSha =
+    typeof managerProof?.outputSha256 === "string" ? managerProof.outputSha256 : "";
+  if (!validRevision || !APPROVED_WINDOW_MANAGER_OUTPUT_HASHES.has(outputSha)) {
+    throw new Error("The activation-bound window manager is unavailable. Rebuild the interface.");
+  }
+  const bytes = fs.readFileSync(managerPath);
+  if (createHash("sha256").update(bytes).digest("hex") !== outputSha) {
+    throw new Error("The activation-bound window manager is unavailable. Rebuild the interface.");
+  }
+  const sourceText = bytes.toString("utf8");
+  if (
+    !sourceText.includes("claudexActivationBound") ||
+    !sourceText.includes("allowWebContents")
+  ) {
+    throw new Error("The activation-bound window manager is missing activation guards. Rebuild the interface.");
+  }
+}
+
+/**
+ * Electron 45 renamed screen-capture permission checks/requests from `"media"`
+ * to `"display-capture"`. Wrap session permission installation so `"display-capture"`
+ * is handled explicitly alongside clipboard-write and audio dictation permissions.
+ */
+export function createElectron45PermissionSessionAdapter<
+  S extends Pick<Electron.Session, "setPermissionCheckHandler" | "setPermissionRequestHandler">,
+>(
+  target: S,
+  displayCaptureAllowed?: (
+    contents: Electron.WebContents | null,
+    requestingUrl: string | undefined,
+    isMainFrame: boolean,
+  ) => boolean,
+): Pick<Electron.Session, "setPermissionCheckHandler" | "setPermissionRequestHandler"> {
+  return {
+    setPermissionCheckHandler(handler) {
+      target.setPermissionCheckHandler(
+        handler
+          ? (contents, permission, origin, details) => {
+              if (permission === "display-capture") {
+                return displayCaptureAllowed
+                  ? displayCaptureAllowed(contents, details.requestingUrl, details.isMainFrame)
+                  : false;
+              }
+              return handler(contents, permission, origin, details);
+            }
+          : null,
+      );
+    },
+    setPermissionRequestHandler(handler) {
+      target.setPermissionRequestHandler(
+        handler
+          ? (contents, permission, callback, details) => {
+              if (permission === "display-capture") {
+                callback(
+                  displayCaptureAllowed
+                    ? displayCaptureAllowed(contents, details.requestingUrl, details.isMainFrame)
+                    : false,
+                );
+                return;
+              }
+              handler(contents, permission, callback, details);
+            }
+          : null,
+      );
+    },
+  };
+}
+
+/** build/official-ui in development, resources/official-ui[.asar] when packaged. */
 export function officialUiRoot() {
   const candidates = [
     process.env.CLAUDEX_OFFICIAL_UI_ROOT,
-    app.isPackaged
-      ? path.join(process.resourcesPath, "official-ui")
-      : undefined,
+    ...(app.isPackaged
+      ? [
+          path.join(process.resourcesPath, "official-ui.asar"),
+          path.join(process.resourcesPath, "official-ui"),
+        ]
+      : []),
     path.join(dirname, "../build/official-ui"),
-  ].filter((p): p is string => !!p);
-  const found = candidates.find((p) =>
-    fs.existsSync(path.join(p, "ui", "index.html")),
-  );
+    path.join(dirname, "../build/official-ui.asar"),
+  ];
+  const found = resolveOfficialResourceRoot(candidates, path.join("ui", "index.html"));
   if (!found)
     throw new Error(
       "The official interface bundle is missing; run `node scripts/build-official-ui.mjs`.",
     );
   return found;
 }
+
+function cachedRuntimeProbe<T>(
+  runtime: ActivationRuntime | undefined,
+  key: string,
+  ttlMs: number,
+  load: () => Promise<T>,
+): Promise<T> {
+  if (!runtime || !runtime.lease.current()) return load();
+  const now = Date.now();
+  const existing = runtime.probeCache.get(key) as ProbeCacheEntry<T> | undefined;
+  if (existing) {
+    if (existing.pending) return existing.pending;
+    if (existing.value !== undefined && now - existing.at < ttlMs) {
+      return Promise.resolve(existing.value);
+    }
+  }
+  const entry: ProbeCacheEntry<T> = { at: now };
+  const pending = Promise.resolve()
+    .then(load)
+    .then(
+      (value) => {
+        if (runtime.lease.current() && runtime.probeCache.get(key) === entry) {
+          entry.value = value;
+          entry.at = Date.now();
+          entry.pending = undefined;
+        }
+        return value;
+      },
+      (error) => {
+        if (runtime.probeCache.get(key) === entry) {
+          runtime.probeCache.delete(key);
+        }
+        throw error;
+      },
+    );
+  entry.pending = pending;
+  runtime.probeCache.set(key, entry as ProbeCacheEntry<unknown>);
+  return pending;
+}
+
+function invalidateRuntimeProbe(runtime: ActivationRuntime | undefined, ...keys: string[]) {
+  if (!runtime) return;
+  for (const key of keys) runtime.probeCache.delete(key);
+}
+
+const snapshotInvalidatingEvents = new Set([
+  "conversation",
+  "code-read-state",
+  "cowork-session-deleted",
+  "cloud-session",
+  "resync",
+  "approval",
+  "approval-resolved",
+  "remote-code-changed",
+  "projects",
+  "reply-feedback",
+  "settings",
+  "artifact-shares",
+  "service-changed",
+]);
 
 /** Merged reads/ratings are scoped to the actual owner, store and activation. */
 const snapshotCache = createAccountSnapshotCache({
@@ -445,10 +654,21 @@ const snapshotCache = createAccountSnapshotCache({
     active: mainState.accountRetirement.accountRetiring === false,
   }),
   read: () => routedCall("snapshot") as Promise<Snapshot>,
+  freshMs: 30_000,
 });
 let snapshotWatch: (() => void) | undefined;
 function readSnapshot(fresh = false): Promise<Snapshot> {
-  snapshotWatch ??= onAppEvent(() => snapshotCache.invalidate());
+  snapshotWatch ??= onAppEvent((event) => {
+    if (event.type === "billing-order") {
+      invalidateRuntimeProbe(currentRuntime, "billingInfo");
+    }
+    if (snapshotInvalidatingEvents.has(event.type)) {
+      if (process.env.CLAUDEX_PERF_TRACE === "1") {
+        console.log(`[perf] snapshotCache invalidated by event: ${event.type}`);
+      }
+      snapshotCache.invalidate();
+    }
+  });
   return snapshotCache.read(fresh);
 }
 
@@ -495,24 +715,23 @@ function adapterContext(root: string, ownerRuntime?: ActivationRuntime): Adapter
   const officialRemoteControlOrigin = () => {
     const service = ctx.remote?.ready ? ctx.remote.accounts.baseUrl : undefined;
     if (!service) return undefined;
-    return process.env.CLAUDEX_OFFICIAL_DISPATCH_WEB_ORIGIN ||
-      (new URL(service).origin === "https://claudex.zecous.cn" ? "https://test-claudex.zecous.cn" : undefined);
+    return process.env.CLAUDEX_OFFICIAL_DISPATCH_WEB_ORIGIN || new URL(service).origin;
   };
   return {
-    get designArtifacts() {
+    get frameArtifacts() {
       const runtime = ownerRuntime ?? currentRuntime;
       const store = ctx.store;
       const current = () => Boolean(runtime?.lease.current()) && !ctx.accountRetiring &&
         ctx.store === store;
       if (!current()) return undefined;
       const { providers, activeProviderId } = store.settings;
-      const provider = providers.find(candidate => candidate.id === activeProviderId) ?? providers[0];
+      const provider = providers.find(candidate => candidate.id === activeProviderId && candidate.model) ??
+        providers.find(candidate => candidate.model);
       if (!provider?.model) return undefined;
       return {
-        async create(input: OfficialDesignCreationInput) {
+        async create(input: FrameArtifactCreationInput) {
           if (!current()) throw Error("The account changed.");
-          const result = await createOfficialBlankDesign(input, [provider],
-            args => routedCall("createBlankArtifact", args));
+          const result = await createOfficialFrame(input, provider, args => routedCall("createBlankArtifact", args));
           if (!current()) throw Error("The account changed.");
           return result;
         },
@@ -556,8 +775,24 @@ function adapterContext(root: string, ownerRuntime?: ActivationRuntime): Adapter
       return {
         baseUrl: remote.accounts.baseUrl,
         shareOrigin: share && (share.protocol === "https:" || share.hostname === "127.0.0.1") ? share.origin : undefined,
-        call: (route, method, body) => remote.session.authorized(token =>
-          remote.backend.client.call(route, { token, method, body }), current),
+        call: (route, method, body) => {
+          const isOrgList = route === "/claudex/project-organizations" && (!method || method === "GET");
+          if (isOrgList) {
+            return cachedRuntimeProbe(runtime, "orgProjectsList", 15_000, () =>
+              remote.session.authorized(
+                (token) => remote.backend.client.call(route, { token, method, body }),
+                current,
+              ),
+            );
+          }
+          if (method && method !== "GET") {
+            invalidateRuntimeProbe(runtime, "orgProjectsList");
+          }
+          return remote.session.authorized(
+            (token) => remote.backend.client.call(route, { token, method, body }),
+            current,
+          );
+        },
         readKnowledge: route => remote.session.authorized(token =>
           organizationKnowledgeRequest(remote.backend.client, token, route), current),
         uploadKnowledge: (route, bytes, mediaType) => remote.session.authorized(token =>
@@ -618,10 +853,22 @@ function adapterContext(root: string, ownerRuntime?: ActivationRuntime): Adapter
         return localCall(name, ...args) as Promise<Result>;
       };
       return {
-        notices: () => call("officialAnnouncements"),
-        pending: () => call("officialPendingAnnouncements"),
-        markRead: (id) => call("officialMarkAnnouncementRead", id),
-        close: (id, action) => call("officialCloseAnnouncement", id, action),
+        notices: () =>
+          cachedRuntimeProbe(runtime, "announcements:notices", 10_000, () =>
+            call("officialAnnouncements"),
+          ),
+        pending: () =>
+          cachedRuntimeProbe(runtime, "announcements:pending", 10_000, () =>
+            call("officialPendingAnnouncements"),
+          ),
+        markRead: (id) => {
+          invalidateRuntimeProbe(runtime, "announcements:notices", "announcements:pending");
+          return call("officialMarkAnnouncementRead", id);
+        },
+        close: (id, action) => {
+          invalidateRuntimeProbe(runtime, "announcements:notices", "announcements:pending");
+          return call("officialCloseAnnouncement", id, action);
+        },
       };
     },
     get serviceStatus(): AdapterContext["serviceStatus"] {
@@ -634,20 +881,12 @@ function adapterContext(root: string, ownerRuntime?: ActivationRuntime): Adapter
     },
     get apiManagement(): ApiManagement | undefined {
       const runtime = currentRuntime;
-      const remote = ctx.remote;
-      if (!remote?.ready || !runtime?.lease.current()) return undefined;
+      if (!ctx.remote?.ready || !runtime?.lease.current()) return undefined;
       const call = <Name extends keyof ApiManagement>(name: Name, ...args: Parameters<ApiManagement[Name]>) => {
         if (!runtime.lease.current()) throw new DOMException("The active account changed.", "AbortError");
         return localCall(name, ...args) as ReturnType<ApiManagement[Name]>;
       };
       return {
-        balance: async () => {
-          const { client, session } = remote.backend;
-          const current = () => runtime.lease.current() && ctx.remote === remote;
-          const profile = await session.authorized((token) => client.profile(token), current);
-          if (!current()) throw new DOMException("The active account changed.", "AbortError");
-          return profile.balance;
-        },
         apiGroups: (fresh) => call("apiGroups", fresh),
         groupRates: () => call("groupRates"),
         apiKeys: () => call("apiKeys"),
@@ -686,15 +925,43 @@ function adapterContext(root: string, ownerRuntime?: ActivationRuntime): Adapter
       })));
     },
     onAccountDeactivating: (listener) => deactivatingListeners.add(listener),
-    artifactPublishing: () => ctx.services.sharing?.hosted,
-    knowledgeOffer: async () => {
+    artifactPublishing: () => {
+      const hosted = ctx.services.sharing?.hosted;
+      if (!hosted) return undefined;
       const runtime = currentRuntime;
-      if (!runtime?.lease.current() || mainState.accountRetirement.accountRetiring)
-        return undefined;
-      const offer = await loadKnowledgeOffer(ctx);
-      return offer && runtime.lease.current() && !mainState.accountRetirement.accountRetiring &&
-        hiwonderKnowledgeAllowed(ctx.policy(), offer.baseUrl)
-        ? offer
+      if (!runtime?.lease.current()) return hosted;
+      if (runtime.artifactPublishingProxy?.target === hosted) {
+        return runtime.artifactPublishingProxy.proxy;
+      }
+      const proxy = new Proxy(hosted, {
+        get(target, prop, receiver) {
+          if (prop === "status") {
+            return () =>
+              cachedRuntimeProbe(runtime, "artifactPublishing:status", 15_000, () =>
+                target.status(),
+              );
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      runtime.artifactPublishingProxy = { target: hosted, proxy };
+      return proxy;
+    },
+    get knowledgeOffer() {
+      return ctx.remote?.ready && !mainState.accountRetirement.accountRetiring
+        ? async () => {
+            const runtime = currentRuntime;
+            if (!runtime?.lease.current() || mainState.accountRetirement.accountRetiring)
+              return undefined;
+            const offer = await cachedRuntimeProbe(runtime, "knowledgeOffer", 15_000, () =>
+              loadKnowledgeOffer(ctx),
+            );
+            return offer && runtime.lease.current() && !mainState.accountRetirement.accountRetiring &&
+              hiwonderKnowledgeAllowed(ctx.policy(), offer.baseUrl)
+              ? offer
+              : undefined;
+          }
         : undefined;
     },
     get allowDirectorySubmissions() {
@@ -784,12 +1051,12 @@ function adapterContext(root: string, ownerRuntime?: ActivationRuntime): Adapter
         "turns" | "savedBranches"
       >;
       check();
-      return {
+      return structuredClone({
         ...found,
         turns: read.turns,
         savedBranches: read.savedBranches ?? found.savedBranches,
         slim: false,
-      };
+      });
     },
     warmCodeSession: async (expected) => {
       const { check } = snapshotCache.capture();
@@ -858,9 +1125,24 @@ function adapterContext(root: string, ownerRuntime?: ActivationRuntime): Adapter
     },
     loadConversation: async (id) => {
       const { check } = snapshotCache.capture();
+      if (!cloudSync.router.isCloudConversation(id)) {
+        const localFound = mainState.store.conversations.find((c) => c.id === id);
+        if (localFound) {
+          const read = (await localCall("conversationTurns", id)) as Pick<
+            Conversation,
+            "turns" | "savedBranches"
+          >;
+          check();
+          return structuredClone({
+            ...localFound,
+            turns: read.turns,
+            savedBranches: read.savedBranches ?? localFound.savedBranches,
+            slim: false,
+          });
+        }
+      }
       let found = (await readSnapshot()).conversations.find((c) => c.id === id);
       check();
-      // A conversation made since the cached read: read again once.
       if (!found && (snapshotCache.age() ?? 0) > 200)
         found = (await readSnapshot(true)).conversations.find(
           (c) => c.id === id,
@@ -872,12 +1154,12 @@ function adapterContext(root: string, ownerRuntime?: ActivationRuntime): Adapter
         "turns" | "savedBranches"
       >;
       check();
-      return {
+      return structuredClone({
         ...found,
         turns: read.turns,
         savedBranches: read.savedBranches ?? found.savedBranches,
         slim: false,
-      };
+      });
     },
     snapshot: (fresh) => readSnapshot(!!fresh),
     isCloudConversation: (id) => cloudSync.router.isCloudConversation(id),
@@ -923,7 +1205,19 @@ function adapterContext(root: string, ownerRuntime?: ActivationRuntime): Adapter
     setOfficialCodeManualKeepAwake,
     setOfficialCodeVisibility,
     readOfficialCodeArchivePullRequests: readDesktopArchivePullRequests,
-    call: routedCall,
+    call: async (name: string, ...args: unknown[]) => {
+      const result = await routedCall(name, ...args);
+      if (
+        name !== "snapshot" &&
+        name !== "conversationTurns" &&
+        name !== "modelCatalog" &&
+        name !== "systemState" &&
+        name !== "searchConversations"
+      ) {
+        snapshotCache.invalidate();
+      }
+      return result;
+    },
     localCall,
     respondToLocalCodeElicitation: (approval, response) => {
       const { store, activeAccount } = mainState;
@@ -968,6 +1262,34 @@ function confirmedUploadReader(context: AdapterContext, runtime: ActivationRunti
     check();
     return receipt;
   };
+}
+
+async function ensureLoopbackProxyBypass(ses: Electron.Session, origin: string) {
+  if (typeof ses.resolveProxy !== "function" || typeof ses.setProxy !== "function") return;
+  try {
+    const localProxy = (await ses.resolveProxy(origin)).trim();
+    if (!localProxy || /^DIRECT\b/i.test(localProxy)) return;
+    const externalProbeUrl = mainState.remoteAccounts?.baseUrl || "https://claudex.zecous.cn";
+    const externalProxy = (await ses.resolveProxy(externalProbeUrl)).trim();
+    const proxyRules = proxyRulesFromResolved(externalProxy);
+    console.warn(
+      `[official-ui] system proxy hijacked ${origin} (${localProxy}); applying loopback bypass`,
+    );
+    if (proxyRules) {
+      await ses.setProxy({
+        mode: "fixed_servers",
+        proxyRules,
+        proxyBypassRules: "localhost,127.0.0.1,[::1],<local>,<-loopback>",
+      });
+    } else {
+      await ses.setProxy({
+        mode: "system",
+        proxyBypassRules: "localhost,127.0.0.1,[::1],<local>,<-loopback>",
+      });
+    }
+  } catch (error) {
+    console.warn("[official-ui] loopback proxy check failed:", error);
+  }
 }
 
 async function ensureServer(root: string, runtime: ActivationRuntime) {
@@ -1192,6 +1514,19 @@ async function ensureServer(root: string, runtime: ActivationRuntime) {
   runtime.codeCommandPermissions = context.codeCommandPermissions;
   context.call = (method, ...args) => {
     if (!runtime.lease.current()) throw new Error("This account window has retired.");
+    if (method === "billingInfo" && args.length === 0) {
+      return cachedRuntimeProbe(runtime, "billingInfo", 8_000, () =>
+        Promise.resolve(routedCall(method)),
+      );
+    }
+    if (
+      method === "billingCheckout" ||
+      method === "billingRedeem" ||
+      method === "redeemCode" ||
+      method === "billingCancelOrder"
+    ) {
+      invalidateRuntimeProbe(runtime, "billingInfo");
+    }
     const complete = authorizeRetiredTerminalResponse(runtime.lease, method, args[0]);
     try {
       const result = routedCall(method, ...args);
@@ -1207,14 +1542,20 @@ async function ensureServer(root: string, runtime: ActivationRuntime) {
     );
     runtime.lease.onRetire(runtime.dictation.close);
   }
-  runtime.starting ??= startOfficialUiServer({
+  const serverOptions: Parameters<typeof startOfficialUiServer>[0] = {
     root,
+    billingRenderer: path.join(dirname, "../dist"),
     rendererPacks: officialRendererPacks(root),
     rendererBusy: () => mainState.engine?.isBusy() ?? false,
     isCurrent: () => runtime.lease.current(),
     responseLease: runtime.lease,
     requireStablePort: true,
     desktopStartup: !officialUiE2e(),
+    locale: () => officialLocale(context),
+    desktop3pPublicConfig: {
+      userContentRendererUrl: userContentOrigin,
+      mcpAppsSandboxProxyUrl: `${userContentOrigin}${mcpAppSandboxPath}`,
+    },
     forbiddenPorts: new Set([...usedPorts].filter(port => portOwners.get(port) !== runtime.storage.key)),
     portFile: runtime.storage.portFile,
     api: createNativeAccountApi(context),
@@ -1400,7 +1741,21 @@ async function ensureServer(root: string, runtime: ActivationRuntime) {
           }
         }
       : undefined,
-  }).then(async (started) => {
+  };
+  const startServer = () =>
+    startOfficialUiServer(serverOptions).catch((error) => {
+      if (!isRecoverableStablePortError(error) || !runtime.lease.current()) throw error;
+      console.warn(
+        "[official-ui] saved loopback port unavailable; allocating fresh loopback port:",
+        error instanceof Error ? error.message : String(error),
+      );
+      return startOfficialUiServer({
+        ...serverOptions,
+        requireStablePort: false,
+        reusePort: false,
+      });
+    });
+  runtime.starting ??= startServer().then(async (started) => {
     if (!runtime.lease.current()) {
       try { await started.close(); } catch { runtime.startupCloseFailed = true; throw new Error("Retired account server cleanup was not confirmed."); }
       throw new Error("The account changed while the interface server was starting.");
@@ -1408,6 +1763,17 @@ async function ensureServer(root: string, runtime: ActivationRuntime) {
     runtime.server = started;
     usedPorts.add(Number(new URL(started.origin).port));
     portOwners.set(Number(new URL(started.origin).port), runtime.storage.key);
+    // Pre-fire critical first-paint reads concurrently so they overlap with
+    // BrowserWindow creation, loadURL, and React bootstrap without saturating the TLS pool.
+    if (runtime.lease.current()) {
+      void readSnapshot().catch(() => {});
+      void context.organizationProjects?.call("/claudex/project-organizations").catch(() => {});
+      void context.artifactPublishing?.()?.status().catch(() => {});
+      void context.knowledgeOffer?.().catch(() => {});
+      if (ctx.remote?.ready) {
+        void context.call("billingInfo").catch(() => {});
+      }
+    }
     // Development origin only; never log the private activation capability.
     if (devtools)
       console.log(
@@ -1428,6 +1794,58 @@ export function officialAppWindows(): BrowserWindow[] {
   return [...officialWindows.values()].filter((win) => !win.isDestroyed());
 }
 let native: ReturnType<typeof createNativeHost> | undefined;
+const artifactAppReadyWaiters = new Set<() => void>();
+
+function notifyArtifactAppHostReady() {
+  for (const resolve of artifactAppReadyWaiters) resolve();
+  artifactAppReadyWaiters.clear();
+}
+
+export function isAuthorizedMcpAppViewUrl(url: string, webContentsId?: number): boolean {
+  return Boolean(
+    currentRuntime?.lease.current() &&
+      native?.mcpAppViews?.manager?.isAuthorizedUrl(url, webContentsId),
+  );
+}
+
+export async function getOfficialArtifactAppLaunchDeps() {
+  const resolveLive = () => {
+    const runtime = currentRuntime;
+    const controller = native?.artifactApps;
+    if (
+      !runtime?.lease.current() ||
+      !runtime.server ||
+      !controller ||
+      !mainState.activeAccount ||
+      mainState.accountRetirement.accountRetiring
+    ) {
+      return undefined;
+    }
+    return {
+      installer: controller.installer,
+      windowManager: controller.windowManager,
+      isCurrent: () =>
+        runtime.lease.current() &&
+        Boolean(mainState.activeAccount) &&
+        !mainState.accountRetirement.accountRetiring,
+    };
+  };
+  const immediate = resolveLive();
+  if (immediate) return immediate;
+  if (!mainState.started) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        artifactAppReadyWaiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, 15_000);
+      timer.unref?.();
+      artifactAppReadyWaiters.add(done);
+    });
+  }
+  return resolveLive();
+}
 
 export function requestOfficialSupportBundle(window: BrowserWindow | null | undefined) {
   if (!window || window.isDestroyed() || !windowRuntime.has(window.webContents)) return false;
@@ -1533,8 +1951,12 @@ export function refreshOfficialConnector(name: string) {
     // The original auth observer can skip discovery once connection metadata
     // reports connected. Read its live tools after the app-server reload.
     void window.webContents.executeJavaScript(
-      `import("/assets/v1/shared-m-1-Nm0kn4Ee.js").then(({ Aw }) =>
-        Aw(${JSON.stringify(org)}, { serverUuid: ${JSON.stringify(serverId)} }))`,
+      `(() => {
+        const version = document.querySelector('meta[name="claudex-renderer-version"]')?.getAttribute("content");
+        const prefix = version ? "/__claudex_renderer/" + encodeURIComponent(version) : "";
+        return import(prefix + "/assets/v1/claudex-official-exports.js").then((m) =>
+          (m.refreshConnectorTools ?? m.Aw)?.(${JSON.stringify(org)}, { serverUuid: ${JSON.stringify(serverId)} }));
+      })()`,
     ).catch(() => {});
   }
 }
@@ -1567,10 +1989,45 @@ function reapReplacedDocumentPopouts(ownerId: number) {
  * Opens an official window. The first is the app's main window; `extra`
  * windows (e2e runs) share its session, server and native host.
  */
+interface CachedOfficialRootMetadata {
+  capabilities: Record<string, { status: string; [key: string]: unknown }>;
+  display: { window?: { width?: number; height?: number } };
+  manifest: { generatedAt?: string; buildId?: string; hostWindowManager?: unknown };
+  build: { installedDesktopVersion?: string };
+}
+const officialRootMetadataCache = new Map<string, CachedOfficialRootMetadata>();
+function readOfficialRootMetadata(root: string): CachedOfficialRootMetadata {
+  const key = path.resolve(root);
+  const cached = officialRootMetadataCache.get(key);
+  if (cached) return cached;
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(root, "manifest.json"), "utf8"),
+  );
+  verifyWindowManagerProof(
+    path.join(root, "host", "window-manager.cjs"),
+    manifest.hostWindowManager,
+  );
+  const entry: CachedOfficialRootMetadata = {
+    capabilities: JSON.parse(
+      fs.readFileSync(path.join(root, "data", "capabilities.json"), "utf8"),
+    ).configurations[0],
+    display: JSON.parse(
+      fs.readFileSync(path.join(root, "data", "display-settings.json"), "utf8"),
+    ),
+    manifest,
+    build: JSON.parse(
+      fs.readFileSync(path.join(root, "data", "build.json"), "utf8"),
+    ),
+  };
+  officialRootMetadataCache.set(key, entry);
+  return entry;
+}
+
 export async function createOfficialWindow(options: {
   extra?: boolean;
+  recoverCache?: boolean;
   startup?: { position: MainWindowState | undefined; visibility: StealthWindow | undefined };
-} = {}) {
+} = {}): Promise<BrowserWindow> {
   const account = mainState.activeAccount;
   const store = mainState.store;
   const generation = mainState.accountRetirement.accountActivationIdentity;
@@ -1600,41 +2057,35 @@ export async function createOfficialWindow(options: {
     },
   });
   try {
+    const perfTrace = process.env.CLAUDEX_PERF_TRACE === "1";
+    const perfStart = perfTrace ? performance.now() : 0;
+    const perfMark = (label: string) => {
+      if (perfTrace) {
+        console.log(
+          `[perf] official-window ${label}: +${Math.round(performance.now() - perfStart)}ms (uptime=${Math.round(process.uptime() * 1000)}ms)`,
+        );
+      }
+    };
     stage.check();
     const root = officialUiRoot();
     const { origin, token } = await ensureServer(root, runtime);
+    perfMark("server-ready");
     stage.check();
-    const features = JSON.parse(
-      fs.readFileSync(path.join(root, "data", "capabilities.json"), "utf8"),
-    ).configurations[0];
+    const rootMeta = readOfficialRootMetadata(root);
+    const features = { ...rootMeta.capabilities };
     Object.assign(features, computerUseFeatures(ctx.services.computerUse?.settingsState?.()));
-    const nativeQuickEntry = process.platform === "darwin";
-    const voiceShortcut = quickEntryDictationSupported() && officialNativeQuickAccessAvailable(root);
-    features.nativeQuickEntry = { status: nativeQuickEntry ? "supported" : "unavailable" };
-    features.quickEntryDictation = { status: voiceShortcut ? "supported" : "unavailable" };
-    features.customQuickEntryDictationShortcut = features.quickEntryDictation;
-    features.sshBrowserPane = { status: "supported" };
-    features.ccdPromptSuggestionsSetting = { status: "supported" };
-    if (process.platform === "win32") {
-      features.wslLocalFiles = { status: "supported" };
-      features.wslPreview = { status: "supported" };
-    }
-    const display = JSON.parse(
-      fs.readFileSync(path.join(root, "data", "display-settings.json"), "utf8"),
-    );
+    applyOfficial18AppFeatures(features, {
+      platform: process.platform,
+      nativeQuickEntry: process.platform === "darwin",
+      voiceShortcut: quickEntryDictationSupported() && officialNativeQuickAccessAvailable(root),
+      multiAccount: mainState.remote?.ready === true && mainState.remoteAccounts?.canHoldAccounts === true,
+    });
+    const display = rootMeta.display;
     const ses = runtime.session;
     // Published modules are served as immutable (their names are content hashes
     // upstream), but assembly rewrites their text: a new bundle empties the
     // partition's HTTP cache once so the page never runs a stale copy.
-    const manifest = JSON.parse(
-      fs.readFileSync(path.join(root, "manifest.json"), "utf8"),
-    );
-    const managerPath = path.join(root, "host", "window-manager.cjs");
-    const managerProof = manifest.hostWindowManager;
-    if (managerProof?.revision !== "claudex-window-activation-v1" ||
-        managerProof.outputSha256 !== "501c4e079e89e9133cbcdbda0f64d77dc8e10c2b3befd0724045c91310380435" ||
-        createHash("sha256").update(fs.readFileSync(managerPath)).digest("hex") !== managerProof.outputSha256)
-      throw new Error("The activation-bound window manager is unavailable. Rebuild the interface.");
+    const manifest = rootMeta.manifest;
     const marker = path.join(
       app.getPath("userData"),
       `official-ui-bundle-${runtime.storage.key}.json`,
@@ -1643,36 +2094,42 @@ export async function createOfficialWindow(options: {
     try {
       seen = JSON.parse(fs.readFileSync(marker, "utf8"));
     } catch {}
-    if (seen.generatedAt !== manifest.generatedAt) {
+    if (options.recoverCache || seen.generatedAt !== manifest.generatedAt) {
       await ses.clearCache();
       stage.check();
-      fs.writeFileSync(
-        marker,
-        JSON.stringify({
-          generatedAt: manifest.generatedAt,
-          buildId: manifest.buildId,
-        }),
-      );
+      if (seen.generatedAt !== manifest.generatedAt) {
+        fs.writeFileSync(
+          marker,
+          JSON.stringify({
+            generatedAt: manifest.generatedAt,
+            buildId: manifest.buildId,
+          }),
+        );
+      }
     }
     stage.check();
-    await ses.cookies.set({
-      url: origin,
-      name: cookieName,
-      value: token,
-      httpOnly: true,
-      sameSite: "strict",
-    });
-    stage.check();
-    // The page opens the organization it last used (its lastActiveOrg cookie):
-    // after an account switch that is the signed-in account's own.
-    if (account)
-      await ses.cookies.set({
+    await Promise.all([
+      ses.cookies.set({
         url: origin,
-        name: "lastActiveOrg",
-        value: organizationUuid(account.id),
-        sameSite: "lax",
-        expirationDate: Date.now() / 1000 + 365 * 86400,
-      });
+        name: cookieName,
+        value: token,
+        httpOnly: true,
+        sameSite: "strict",
+      }),
+      // The page opens the organization it last used (its lastActiveOrg cookie):
+      // after an account switch that is the signed-in account's own.
+      ...(account
+        ? [
+            ses.cookies.set({
+              url: origin,
+              name: "lastActiveOrg",
+              value: organizationUuid(account.id),
+              sameSite: "lax",
+              expirationDate: Date.now() / 1000 + 365 * 86400,
+            }),
+          ]
+        : []),
+    ]);
     stage.check();
     // Import owned drafts before any original composer reads this partition.
     await (runtime.draftImport ??= restoreLegacyDrafts({
@@ -1713,20 +2170,35 @@ export async function createOfficialWindow(options: {
           id: "claudex-shim",
         });
     }
-    installOfficialClipboardWritePermission(ses, (contents) => {
-      const owner = windowRuntime.get(contents);
-      const window = officialWindows.get(contents.id);
-      return owner === runtime && owner.lease.current() &&
-        contents.session === ses && window?.webContents === contents &&
-        !window.isDestroyed() && window.isFocused()
-        ? origin : undefined;
-    }, undefined, (contents) => {
-      const owner = windowRuntime.get(contents);
-      return owner === runtime && owner.lease.current() &&
-        officialWindows.get(contents.id)?.webContents === contents &&
-        voiceAvailability(ctx).transcription ? origin : undefined;
-    });
-    const previewRoot = path.join(path.dirname(root), "official-usercontent");
+    installOfficialClipboardWritePermission(
+      createElectron45PermissionSessionAdapter(ses),
+      (contents) => {
+        const owner = windowRuntime.get(contents);
+        const window = officialWindows.get(contents.id);
+        return owner === runtime && owner.lease.current() &&
+          contents.session === ses && window?.webContents === contents &&
+          !window.isDestroyed() && window.isFocused()
+          ? origin : undefined;
+      },
+      undefined,
+      (contents) => {
+        const owner = windowRuntime.get(contents);
+        return owner === runtime && owner.lease.current() &&
+          officialWindows.get(contents.id)?.webContents === contents &&
+          voiceAvailability(ctx).transcription ? origin : undefined;
+      },
+    );
+    const previewRoot =
+      resolveOfficialResourceRoot(
+        [
+          ...(app.isPackaged || root.endsWith(".asar")
+            ? [path.join(path.dirname(root), "official-usercontent.asar")]
+            : []),
+          path.join(path.dirname(root), "official-usercontent"),
+          path.join(path.dirname(root), "official-usercontent.asar"),
+        ],
+        "manifest.json",
+      ) ?? path.join(path.dirname(root), "official-usercontent");
     const localPreviewReady = fs.existsSync(
       path.join(previewRoot, "manifest.json"),
     );
@@ -1754,17 +2226,24 @@ export async function createOfficialWindow(options: {
       previewProtocols.add(ses);
     }
     // Nothing leaves the computer from this window: the adapter answers every API.
-    ses.webRequest.onBeforeRequest((details, callback) => {
-      const url = new URL(details.url);
-      if (isPublicDirectory(url)) return callback({ cancel: false });
-      if (localPreviewReady && url.origin === userContentOrigin)
-        return callback({ cancel: false });
-      callback({
-        cancel:
-          ["http:", "https:", "ws:", "wss:"].includes(url.protocol) &&
-          !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname),
-      });
-    });
+    const originPrefix = `${origin}/`;
+    ses.webRequest.onBeforeRequest(
+      { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
+      (details, callback) => {
+        if (details.url.startsWith(originPrefix) || details.url === origin) {
+          return callback({ cancel: false });
+        }
+        const url = new URL(details.url);
+        if (isPublicDirectory(url)) return callback({ cancel: false });
+        if (localPreviewReady && url.origin === userContentOrigin)
+          return callback({ cancel: false });
+        callback({
+          cancel:
+            ["http:", "https:", "ws:", "wss:"].includes(url.protocol) &&
+            !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname),
+        });
+      },
+    );
     // An e2e window is shown (the page sees itself visible, so nothing pauses)
     // but fully transparent, click-through and unfocusable: it never covers or
     // takes input from the desktop.
@@ -1798,7 +2277,11 @@ export async function createOfficialWindow(options: {
         nodeIntegration: false,
         sandbox: true,
         webSecurity: true,
-        additionalArguments: [`--desktop-features=${JSON.stringify(features)}`],
+        v8CacheOptions: "bypassHeatCheck",
+        additionalArguments: [
+          `--desktop-features=${JSON.stringify(features)}`,
+          `--app-page-origin=${origin}`,
+        ],
         backgroundThrottling: false,
       },
     });
@@ -1807,11 +2290,22 @@ export async function createOfficialWindow(options: {
     officialWindows.set(win.webContents.id, win);
     applyZoom(win, mainState.zoomLevel);
     win.webContents.on("did-finish-load", () => applyZoom(win, mainState.zoomLevel));
+    if (process.platform === "win32") {
+      const syncCaptionOverlay = () => {
+        if (win.isDestroyed()) return;
+        try {
+          win.setTitleBarOverlay?.(initialCaptionOverlay(nativeTheme.shouldUseDarkColors));
+        } catch {}
+      };
+      nativeTheme.on("updated", syncCaptionOverlay);
+      win.once("closed", () => nativeTheme.off("updated", syncCaptionOverlay));
+    }
     runtime.windows.add(win);
     runtime.ownerIds.add(win.webContents.id);
     managerOwnerBindings.set(win.webContents.id, runtime);
     windowRuntime.set(win.webContents, runtime);
     const contents = win.webContents;
+    contents.ipc.handle("artifact-window-open-gate:state", () => ({ active: false }));
     const id = contents.id;
     const previousLayoutOwner = runtime.layoutOwner;
     if (!options.extra) {
@@ -1842,11 +2336,9 @@ export async function createOfficialWindow(options: {
     // The page recognises the desktop app by the "Claude/<version>" token in the
     // user agent plus the preload's bindings (shared-l-p-m-w-0 tG/wq); without it
     // the web chrome renders. The version is the front-end's own desktop version.
-    const build = JSON.parse(
-      fs.readFileSync(path.join(root, "data", "build.json"), "utf8"),
-    );
+    const build = rootMeta.build;
     win.webContents.setUserAgent(
-      `${win.webContents.getUserAgent()} Claude/${build.installedDesktopVersion ?? "4.4212.0"}`,
+      `${win.webContents.getUserAgent()} Claude/${build.installedDesktopVersion ?? "18.35363.2"}`,
     );
     native ??= createNativeHost(origin, bindNativeCommandContext(adapterContext(root), () => {
       const active = currentRuntime;
@@ -1876,11 +2368,41 @@ export async function createOfficialWindow(options: {
         };
       },
       commands: (window) => windowRuntime.get(window.webContents)?.layoutCommands,
+    }, {
+      preloadDir: dirname,
+      getOrigin: () => currentRuntime?.server?.origin ?? origin,
+      resetZoom: async () => {
+        const { setZoomLevel } = await import("../app/main-window");
+        setZoomLevel(0);
+      },
+      beforeArtifactAppLoad: async (artifactWin, artifactOrigin) => {
+        const active = currentRuntime;
+        if (!active?.lease.current() || !active.server || active.server.origin !== artifactOrigin) {
+          throw new Error("The account session changed before opening the artifact app.");
+        }
+        await artifactWin.webContents.session.cookies.set({
+          url: artifactOrigin,
+          name: cookieName,
+          value: active.server.token,
+          httpOnly: true,
+          sameSite: "strict",
+        });
+        if (mainState.activeAccount) {
+          await artifactWin.webContents.session.cookies.set({
+            url: artifactOrigin,
+            name: "lastActiveOrg",
+            value: organizationUuid(mainState.activeAccount.id),
+            sameSite: "lax",
+            expirationDate: Date.now() / 1000 + 365 * 86400,
+          });
+        }
+        native?.host?.attachArtifactAppWindow?.(artifactWin, {
+          origin: artifactOrigin,
+          current: () => active.lease.current(),
+        });
+      },
     });
-    native.host.on("WindowState.resetZoom", async () => {
-      const { setZoomLevel } = await import("../app/main-window");
-      setZoomLevel(0);
-    });
+    notifyArtifactAppHostReady();
     native.host.attach(win, { origin, current: () => runtime.lease.current() });
     native.quickEntry.attach(win);
     if (!managerOrigins.includes(origin)) managerOrigins.push(origin);
@@ -1907,14 +2429,18 @@ export async function createOfficialWindow(options: {
     const designLocation = (address: string) => {
       const target = new URL(address);
       const route = officialDesignArtifactRoute(target.pathname, target.search);
-      return target.origin === origin && route?.organization === designOwnerOrg
-        ? route?.id : undefined;
+      return target.origin === origin &&
+        route &&
+        (!route.organization || route.organization === designOwnerOrg)
+        ? route.id
+        : undefined;
     };
-    const openOwnedDesign = async (id: string, current: () => boolean) => {
+    const openOwnedDesign = async (id: string, current: () => boolean): Promise<string | false> => {
       if (!account || !designOwnerOrg || !current()) return false;
       const design = (await readSnapshot(true)).conversations.find(conversation =>
-        isOwnedDesign(conversation, account.id, designOwnerOrg) && conversation.blankArtifact.id === id);
-      if (!design || !isOwnedDesign(design, account.id, designOwnerOrg) || !current()) return false;
+        isOwnedFrameArtifact(conversation, account.id, designOwnerOrg) &&
+        conversation.blankArtifact.id === id);
+      if (!design || !isOwnedFrameArtifact(design, account.id, designOwnerOrg) || !current()) return false;
       await openDesignWindow({
         lease: runtime.lease,
         conversation: design,
@@ -1922,7 +2448,15 @@ export async function createOfficialWindow(options: {
         readConversation: async () => (await readSnapshot(true)).conversations.find(conversation => conversation.id === design.id),
         hidden,
       });
-      return current();
+      if (!current()) return false;
+      void routedCall("updateArtifactNote", artifactNoteKey(id), { viewed: true })
+        .catch(() => console.warn("Could not save the artifact viewing time."));
+      const frameType = design.blankArtifact.frameType ?? design.blankArtifact.kind;
+      return frameType === "whiteboard"
+        ? "/artifacts/whiteboard"
+        : frameType === "slides"
+          ? "/artifacts"
+          : "/artifacts/design";
     };
     const showDesignNavigation = (address: string) => {
       const target = new URL(address);
@@ -1938,8 +2472,8 @@ export async function createOfficialWindow(options: {
       designNavigation = id;
       const current = () => runtime.lease.current() && !win.isDestroyed() &&
         designLocation(win.webContents.getURL()) === id;
-      void openOwnedDesign(id, current).then(opened => {
-        if (opened && current()) return win.loadURL(origin + "/artifacts/design");
+      void openOwnedDesign(id, current).then(galleryPath => {
+        if (galleryPath && current()) return win.loadURL(origin + galleryPath);
       }).catch(error => {
         if (current()) console.error("Design window failed to open:", error);
       }).finally(() => {
@@ -1950,6 +2484,16 @@ export async function createOfficialWindow(options: {
     win.webContents.on("did-navigate-in-page", (_event, address, mainFrame) => {
       if (mainFrame) showDesignNavigation(address);
     });
+    const externalServiceOrigin = () => {
+      const configured = ctx.remote?.ready ? ctx.remote.accounts.baseUrl : undefined;
+      if (!configured) return undefined;
+      try {
+        const parsed = new URL(configured);
+        return /^https?:$/.test(parsed.protocol) ? parsed.origin : undefined;
+      } catch {
+        return undefined;
+      }
+    };
     windowManager!.setupForWindow(win, {
       // A connector's sign-in popup: a hidden window loads it, which hands the
       // sign-in to Claudex's browser flow (api/connectors.ts) and closes itself.
@@ -1957,7 +2501,8 @@ export async function createOfficialWindow(options: {
         if (!runtime.lease.current()) return { action: "deny" };
         try {
           const target = new URL(details.url);
-          if (target.origin === origin && /^\/downloads\/?$/.test(target.pathname)) {
+          const serviceOrigin = externalServiceOrigin();
+          if (target.origin === origin && /^\/downloads?\/?$/i.test(target.pathname)) {
             const service = ctx.remote?.ready ? ctx.remote.accounts.baseUrl : defaultClaudexServiceUrl;
             void localCall("openExternal", new URL("/downloads", service).href).catch((error) =>
               console.error("Could not open Claudex downloads:", error),
@@ -1983,6 +2528,13 @@ export async function createOfficialWindow(options: {
           });
           if (share) {
             void share.catch(() => {});
+            return { action: "deny" };
+          }
+          const help = officialExternalHelpUrl(target, serviceOrigin);
+          if (help) {
+            void localCall("openExternal", help).catch((error) =>
+              console.error("Could not open help:", error),
+            );
             return { action: "deny" };
           }
           if (
@@ -2012,7 +2564,24 @@ export async function createOfficialWindow(options: {
       },
     });
     win.webContents.on("will-navigate", (event, url) => {
-      const target = new URL(url);
+      let target: URL;
+      try {
+        target = new URL(url);
+      } catch {
+        event.preventDefault();
+        return;
+      }
+      const serviceOrigin = externalServiceOrigin();
+      if (target.origin === origin && /^\/downloads?\/?$/i.test(target.pathname)) {
+        event.preventDefault();
+        if (runtime.lease.current()) {
+          const service = ctx.remote?.ready ? ctx.remote.accounts.baseUrl : defaultClaudexServiceUrl;
+          void localCall("openExternal", new URL("/downloads", service).href).catch((error) =>
+            console.error("Could not open Claudex downloads:", error),
+          );
+        }
+        return;
+      }
       const designWorkspace = officialDesignWorkspaceDestination(target, origin);
       if (designWorkspace) {
         event.preventDefault();
@@ -2021,6 +2590,13 @@ export async function createOfficialWindow(options: {
       }
       if (target.origin !== origin) {
         event.preventDefault();
+        if (!runtime.lease.current()) return;
+        const help = officialExternalHelpUrl(target, serviceOrigin);
+        if (help) {
+          void localCall("openExternal", help).catch((error) =>
+            console.error("Could not open help:", error),
+          );
+        }
         return;
       }
       const connector = /^\/api\/organizations\/[^/]+\/mcp\/start-auth\/([0-9a-f-]{36})$/.exec(target.pathname);
@@ -2080,10 +2656,14 @@ export async function createOfficialWindow(options: {
     const startupRoute = options.extra || mainState.pendingDeepLink
       ? "/new"
       : officialStartupRoute(runtime.apiScope);
+    await ensureLoopbackProxyBypass(ses, origin);
+    stage.check();
+    perfMark("load-url-start");
     await win.loadURL(origin + startupRoute);
+    perfMark("load-url-done");
     stage.check();
     if (!hidden) {
-      await contents.executeJavaScript(`new Promise(resolve => {
+      const result = await contents.executeJavaScript(`new Promise(resolve => {
         const root = document.documentElement;
         const ready = () => {
           const result = root.getAttribute("data-boot-ui-ready");
@@ -2095,10 +2675,8 @@ export async function createOfficialWindow(options: {
         };
         const finish = result => {
           observer.disconnect();
-          requestAnimationFrame(() => requestAnimationFrame(() => {
-            clearTimeout(timeout);
-            resolve(result);
-          }));
+          clearTimeout(timeout);
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(result)));
         };
         const observer = new MutationObserver(() => {
           const result = ready();
@@ -2110,8 +2688,13 @@ export async function createOfficialWindow(options: {
         else observer.observe(root, { subtree: true, childList: true, attributes: true,
           attributeFilter: ["data-boot-ui-ready", "data-page-loading", "data-route-skeleton", "data-route-outlet", "contenteditable"] });
       })`);
-      stage.check();
-      await contents.capturePage(undefined, { stayHidden: true });
+      perfMark("ui-ready:" + String(result));
+      if (result === "error") throw Error("Claudex reported an interface load error.");
+      if (result === "timeout") {
+        if (win.isDestroyed() || contents.isCrashed())
+          throw Error("Claudex did not finish loading its first screen.");
+        console.warn("[official-ui] first-screen readiness timed out; showing live window");
+      }
       stage.check();
     }
     stage.commit();
@@ -2126,6 +2709,34 @@ export async function createOfficialWindow(options: {
       else if (saved?.maximized) win.maximize();
       if (visibility) win.showInactive();
       else win.show();
+    }
+    perfMark("window-shown");
+    if (perfTrace && !win.isDestroyed()) {
+      void contents
+        .executeJavaScript(
+          `(() => {
+            const nav = performance.getEntriesByType("navigation")[0];
+            const paints = Object.fromEntries(performance.getEntriesByType("paint").map(p => [p.name, Math.round(p.startTime)]));
+            const res = performance.getEntriesByType("resource");
+            const top = [...res].sort((a,b) => b.duration - a.duration).slice(0, 8).map(r => ({
+              name: r.name.replace(location.origin, ""),
+              ms: Math.round(r.duration),
+              transfer: r.transferSize,
+              decoded: r.decodedBodySize,
+            }));
+            return {
+              domInteractive: nav ? Math.round(nav.domInteractive) : null,
+              domComplete: nav ? Math.round(nav.domComplete) : null,
+              paints,
+              resourceCount: res.length,
+              cachedCount: res.filter(r => r.transferSize === 0 && r.decodedBodySize > 0).length,
+              totalTransferKB: Math.round(res.reduce((s,r) => s + (r.transferSize || 0), 0) / 1024),
+              top,
+            };
+          })()`,
+        )
+        .then((stats) => console.log("[perf] renderer:", JSON.stringify(stats)))
+        .catch(() => {});
     }
     if (!hidden) contents.setBackgroundThrottling(true);
     return win;

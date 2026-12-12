@@ -680,6 +680,31 @@ test("a late cloud snapshot restores history once without another download or de
   assert.equal(downloads, 1);
 });
 
+test("startup reads share the first cloud snapshot and refresh a window that timed out", async () => {
+  const pending = deferred<{ snapshot: Snapshot }>();
+  let downloads = 0;
+  const t = snapshotRace({
+    call: async () => undefined,
+    snapshot: () => { downloads++; return pending.promise; },
+  });
+  const local = ownerSnapshot("local");
+  const first = t.router.merge(local);
+  t.fire(t.timer(cloudSnapshotTimeoutMs));
+  assert.deepEqual((await first).conversations, local.conversations);
+
+  const second = t.router.merge(local);
+  pending.resolve({ snapshot: ownerSnapshot("cloud") });
+  assert.deepEqual((await second).conversations.map(c => c.id), [
+    "local-conversation", "cloud-conversation",
+  ]);
+  assert.deepEqual(t.events, [{ type: "resync" }]);
+  assert.equal(downloads, 1);
+  assert.equal(t.completed(), 1);
+  const refresh = await t.router.merge(local);
+  assert.ok(refresh.conversations.some(c => c.id === "cloud-conversation"));
+  assert.equal(downloads, 1);
+});
+
 test("a conversation event received after a late snapshot stays visible on the refresh read", async () => {
   const pending = deferred<{ snapshot: Snapshot }>();
   let downloads = 0;
@@ -735,6 +760,7 @@ for (const replacement of ["reset", "client", "newer-read"] as const)
       snapshot: () => pending.promise,
     };
     const t = snapshotRace(client);
+    if (replacement === "newer-read") t.router.last = ownerSnapshot("warm");
     const local = ownerSnapshot("local");
     const old = t.router.merge(local);
     t.fire(t.timer(cloudSnapshotTimeoutMs));
@@ -888,6 +914,7 @@ for (const settlement of ["resolve", "reject", "timeout"] as const)
           : Promise.resolve({ snapshot: ownerSnapshot("new") }),
     };
     const t = snapshotRace(client);
+    t.router.last = ownerSnapshot("warm");
     const localA = ownerSnapshot("window-a-local");
     const localB = ownerSnapshot("window-b-local");
     const oldRead = t.router.merge(localA);

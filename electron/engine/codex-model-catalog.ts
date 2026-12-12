@@ -7,7 +7,7 @@ import { preloadedModelSuffix } from "../../shared/tool-search-mode";
  * The model catalog Codex starts with (`-c model_catalog_json=…`).
  *
  * `codex-models.json` is the catalog bundled with the pinned Codex
- * (`codex debug models --bundled`, @openai/codex 0.144.1; the runner image
+ * (`codex debug models --bundled`, @openai/codex 0.149.1; the runner image
  * pins the same version). It knows GPT-5.x only, so the GPT-6 models the
  * service sells run on Codex's fallback metadata (`model_info_from_slug`),
  * which has no apply_patch tool: the model wrote files with
@@ -81,13 +81,105 @@ function rebrand(value: unknown): unknown {
   return value;
 }
 
+/**
+ * `@openai/codex` 0.149.1 omits serde-default booleans (`supports_reasoning_summaries`
+ * and `supports_parallel_tool_calls`) from its bundled catalog JSON, whereas older
+ * Codex binaries still pinned in remote/runner gVisor images (e.g. `0.144.1`) require
+ * both fields to be explicitly present when parsing `-c model_catalog_json=...`.
+ */
+function normalizeCodexModelCompat(model: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...model,
+    supports_reasoning_summaries:
+      typeof model.supports_reasoning_summaries === "boolean"
+        ? model.supports_reasoning_summaries
+        : modelSupportsReasoningSummaries(model),
+    supports_parallel_tool_calls:
+      typeof model.supports_parallel_tool_calls === "boolean"
+        ? model.supports_parallel_tool_calls
+        : true,
+  };
+}
+
 /** A catalog entry with its base instructions and model messages rebranded. */
 function rebrandModel(model: Record<string, unknown>): Record<string, unknown> {
   return {
-    ...model,
+    ...normalizeCodexModelCompat(model),
     base_instructions: rebrand(model.base_instructions),
     model_messages: rebrand(model.model_messages),
   };
+}
+
+export const CODEX_CATALOG_VERSION = "0.149.1";
+
+/** Latest standard reasoning effort tiers supported by Codex 0.149.1 / Code 2.1.337. */
+export const CODEX_EFFORT_TIERS = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+/** Extended reasoning effort tiers including ultra for models that declare it. */
+export const CODEX_ALL_EFFORT_TIERS = [
+  ...CODEX_EFFORT_TIERS,
+  "ultra",
+] as const;
+
+export type CodexEffortTier = (typeof CODEX_ALL_EFFORT_TIERS)[number];
+
+const effortRank = new Map<string, number>(
+  CODEX_ALL_EFFORT_TIERS.map((tier, index) => [tier, index]),
+);
+
+function modelSupportsReasoningSummaries(entry: Record<string, unknown> | undefined) {
+  if (!entry) return false;
+  if (entry.supports_reasoning_summaries === false) return false;
+  if (entry.supports_reasoning_summaries === true) return true;
+  // @openai/codex 0.149.1 omits supports_reasoning_summaries when its serde
+  // default (true) applies on reasoning-capable bundled models.
+  return (
+    Array.isArray(entry.supported_reasoning_levels) &&
+    entry.supported_reasoning_levels.length > 0
+  );
+}
+
+/** Exact reasoning effort tiers declared by a bundled user-facing Codex model slug. */
+export function bundledCodexModelEfforts(model: string): CodexEffortTier[] {
+  if (model === "codex-auto-review" || model.startsWith("codex-auto-review")) return [];
+  const entry = matchingCodexModel(
+    bundled.models as readonly Record<string, unknown>[],
+    model,
+  );
+  if (!entry || entry.slug === "codex-auto-review") return [];
+  const raw = (
+    (entry.supported_reasoning_levels as Array<{ effort?: unknown }> | undefined) ?? []
+  ).map((level) => (typeof level?.effort === "string" ? level.effort : ""));
+  const unique = [...new Set(raw)].filter((effort): effort is CodexEffortTier =>
+    effortRank.has(effort),
+  );
+  return unique.sort((a, b) => effortRank.get(a)! - effortRank.get(b)!);
+}
+
+/** Ordered reasoning effort tiers supported for a model slug. */
+export function codexEffortTiersForModel(
+  model: string,
+  published?: readonly string[],
+): CodexEffortTier[] {
+  const raw =
+    published && published.length > 0
+      ? published
+      : (
+          (matchingCodexModel(
+            bundled.models as readonly Record<string, unknown>[],
+            model,
+          )?.supported_reasoning_levels as Array<{ effort?: unknown }> | undefined) ?? []
+        ).map((level) => (typeof level?.effort === "string" ? level.effort : ""));
+  const unique = [...new Set(raw)].filter((effort): effort is CodexEffortTier =>
+    effortRank.has(effort),
+  );
+  return unique.sort((a, b) => effortRank.get(a)! - effortRank.get(b)!);
 }
 
 /**
@@ -127,8 +219,12 @@ export function codexModelCatalog({
     base_instructions: claudexIdentity(prompt.text),
     model_messages: null,
     include_skills_usage_instructions: false,
+    include_plugin_usage_instructions: false,
+    include_apps_usage_instructions: false,
+    node_repl_auto_review_required: false,
+    node_repl_disabled: false,
     supports_reasoning_summaries: false,
-    default_reasoning_summary: "auto",
+    default_reasoning_summary: "none",
     support_verbosity: false,
     default_verbosity: null,
     web_search_tool_type: "text",
@@ -165,8 +261,15 @@ export function codexModelCatalog({
       // The runtime's default reviewer may be outside the provider's model catalog.
       ...(reviewModels.includes(model) ? { auto_review_model_override: model } : {}),
     };
-    if (!efforts.length) return alias;
-    const supportsSummaries = base.supports_reasoning_summaries === true;
+    if (!efforts.length)
+      return {
+        ...alias,
+        default_reasoning_level: null,
+        supported_reasoning_levels: [],
+        supports_reasoning_summaries: false,
+        default_reasoning_summary: "none",
+      };
+    const supportsSummaries = modelSupportsReasoningSummaries(base);
     return {
       ...alias,
       supported_reasoning_levels: efforts.map((effort) => ({ effort, description: "" })),
@@ -187,9 +290,9 @@ export function codexModelCatalog({
 export function codexCatalogEfforts(models: readonly string[], published: readonly GatewayModelEfforts[] = []) {
   const declared = published.filter(({ efforts }) => efforts.length > 0);
   const siblings = [...new Set(models)].filter((model) =>
-    !declared.some((entry) => entry.model === model) &&
+    !published.some((entry) => entry.model === model) &&
     declared.some((entry) => model.startsWith(entry.model)));
-  return [...declared, ...siblings.map((model) => ({ model, efforts: [] }))];
+  return [...published, ...siblings.map((model) => ({ model, efforts: [] }))];
 }
 
 function matchingCodexModel(models: readonly Record<string, unknown>[], model: string) {
@@ -206,9 +309,9 @@ function matchingCodexModel(models: readonly Record<string, unknown>[], model: s
 
 /** The published effort contract does not enable model summaries. */
 export function codexModelSupportsSummaries(model: string) {
-  const entry = matchingCodexModel(bundled.models, model);
-  return entry?.supports_reasoning_summaries === true &&
-    (!model.startsWith("gpt-6") || String(entry.slug).length > "gpt-6".length);
+  const entry = matchingCodexModel(bundled.models as readonly Record<string, unknown>[], model);
+  return modelSupportsReasoningSummaries(entry) &&
+    (!model.startsWith("gpt-6") || String(entry!.slug).length > "gpt-6".length);
 }
 
 /**

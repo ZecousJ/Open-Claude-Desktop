@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import type http from "node:http";
 import { Engine } from "../electron/engine/engine";
 import type { CodexRPC } from "../electron/engine/rpc";
@@ -1112,4 +1113,525 @@ test("REST completion streams a current MCP prompt and routes its typed response
   assert.deepEqual(sent, [{ action: "accept", content: { name: "Ada" }, _meta: null }]);
   const finished = await poll(update.data.cursor);
   assert.ok(finished.data.events.some((event: { event: string }) => event.event === "mcp_elicitation_complete"));
+});
+
+test("webSearch streams immediately while running and retracts cleanly when openPage or findInPage resolves to WebFetch", () => {
+  const stream = new RestCompletionTextStream();
+  const active: Turn = {
+    id: "turn-web",
+    prompt: "具体都有什么功能",
+    attachments: [],
+    createdAt: 1,
+    status: "inProgress",
+    items: [
+      {
+        id: "intro",
+        type: "agentMessage",
+        text: "先查资料。",
+        lifecycleStatus: "completed",
+      },
+      {
+        id: "ws-open",
+        type: "webSearch",
+        query: "",
+        action: { type: "other" },
+        status: "inProgress",
+        lifecycleStatus: "inProgress",
+      },
+    ],
+  };
+  stream.update(active, human, assistant, "gpt-6.2-sol");
+  assert.equal(stream.done, false);
+  assert.deepEqual(
+    stream.events
+      .filter((e) => e.event === "content_block_start")
+      .map((e) => (e.data.content_block as any).type),
+    ["text", "tool_use"],
+  );
+  assert.equal(
+    (stream.events
+      .filter((e) => e.event === "content_block_start")
+      .at(-1)?.data.content_block as any)?.name,
+    "WebSearch",
+  );
+  active.items[1] = {
+    id: "ws-open",
+    type: "webSearch",
+    query: "https://example.test/docs",
+    action: { type: "openPage", url: "https://example.test/docs" },
+    status: "completed",
+    lifecycleStatus: "completed",
+  };
+  active.items.push({
+    id: "ws-find",
+    type: "webSearch",
+    query: "",
+    status: "inProgress",
+    lifecycleStatus: "inProgress",
+  });
+  stream.update(active, human, assistant, "gpt-6.2-sol");
+  assert.equal(stream.done, false);
+  active.items[2] = {
+    id: "ws-find",
+    type: "webSearch",
+    query: "'Jetson' in https://example.test/docs",
+    action: {
+      type: "findInPage",
+      url: "https://example.test/docs",
+      pattern: "Jetson",
+    },
+    status: "completed",
+    lifecycleStatus: "completed",
+  };
+  active.items.push({
+    id: "ws-search",
+    type: "webSearch",
+    query: "example query",
+    action: { type: "search", query: "example query" },
+    status: "inProgress",
+    lifecycleStatus: "inProgress",
+  });
+  stream.update(active, human, assistant, "gpt-6.2-sol");
+  const retractsBeforeNormalSearchFinish = stream.events.filter(
+    (e) => e.event === "content_block_retract",
+  ).length;
+  active.items[3] = {
+    id: "ws-search",
+    type: "webSearch",
+    query: "example query",
+    action: { type: "search", query: "example query" },
+    sources: [{ url: "https://example.test/docs", title: "Docs" }],
+    status: "completed",
+    lifecycleStatus: "completed",
+  };
+  active.items.push({
+    id: "final",
+    type: "agentMessage",
+    text: "整理完成。",
+    citations: [
+      { url: "https://example.test/docs", title: "Docs", start: 0, end: 4 },
+    ],
+    lifecycleStatus: "completed",
+  });
+  active.status = "completed";
+  stream.update(active, human, assistant, "gpt-6.2-sol");
+  assert.equal(stream.done, true);
+  assert.equal(stream.events.at(-1)?.event, "message_stop");
+  assert.equal(stream.events.some((e) => e.event === "error"), false);
+  assert.equal(
+    stream.events.filter((e) => e.event === "content_block_retract").length,
+    retractsBeforeNormalSearchFinish,
+  );
+  const resolvedBlocks: any[] = [];
+  for (const entry of stream.events) {
+    if (entry.event === "content_block_retract") {
+      resolvedBlocks.length = entry.data.from_index as number;
+    } else if (entry.event === "content_block_start") {
+      resolvedBlocks[entry.data.index as number] = entry.data.content_block;
+    }
+  }
+  const toolStarts = resolvedBlocks
+    .filter((block) => block?.type === "tool_use")
+    .map((block) => block.name);
+  assert.deepEqual(toolStarts, ["WebFetch", "WebFetch", "WebSearch"]);
+  const searchResult = resolvedBlocks.find(
+    (block) => block?.type === "tool_result" && block?.name === "WebSearch",
+  );
+  assert.match(JSON.stringify(searchResult), /https:\/\/example\.test\/docs/);
+  const finalBlock = resolvedBlocks
+    .filter((block) => block?.type === "text")
+    .at(-1);
+  assert.equal(finalBlock?.citations.length, 1);
+
+  for (const invalidTurn of [
+    {
+      ...active,
+      status: "completed" as const,
+      items: [{ id: "ws-unfinished", type: "webSearch", status: "inProgress" }],
+    },
+    {
+      ...active,
+      status: "inProgress" as const,
+      items: [{ id: "ws-bad", type: "webSearch", status: "bogus" }],
+    },
+  ]) {
+    const s = new RestCompletionTextStream();
+    s.update(invalidTurn, human, assistant, "model");
+    assert.equal(s.done, true);
+    assert.equal(s.events.at(-1)?.event, "error");
+  }
+});
+
+test("gzip completion bodies decompress safely and malformed gzip returns request_body_encoding_invalid", async (t) => {
+  const f = fixture(t);
+  const runRaw = async (
+    method: string,
+    p: string,
+    rawBody: Buffer,
+    headers: Record<string, string> = {},
+  ) => {
+    let status = 0,
+      result = "";
+    const req = Object.assign(new EventEmitter(), {
+      method,
+      url: p,
+      headers: { "content-type": "application/json", ...headers },
+    }) as unknown as http.IncomingMessage;
+    const res = {
+      writeHead(n: number) {
+        status = n;
+      },
+      end(value = "") {
+        result = value;
+      },
+    } as unknown as http.ServerResponse;
+    const scope = newAdapterScope(
+      f.ctx.account()!.id,
+      f.ctx.stateDirectory!(),
+      f.ctx.sessionIdentity!(),
+    );
+    const route = createRestCompletionRoute(f.ctx);
+    const pending = inAdapterScope(scope, () =>
+      route(
+        req,
+        res,
+        new URL(p, "http://localhost").pathname,
+        new URL(p, "http://localhost"),
+      ),
+    );
+    req.emit("data", rawBody);
+    req.emit("end");
+    await pending;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return { status, data: result ? JSON.parse(result) : null };
+  };
+
+  // Large >= 16 KiB gzip-compressed payload with Content-Encoding: gzip succeeds.
+  const largePayload = { ...body(), prompt: "x".repeat(20_000) };
+  const gz = gzipSync(Buffer.from(JSON.stringify(largePayload), "utf8"));
+  const ok = await runRaw("POST", f.base() + "/completion", gz, {
+    "content-encoding": "gzip",
+  });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(f.sends, 1);
+  assert.equal(f.sentInputs[0].text.length, 20_000);
+
+  // Raw gzip bytes even when intermediate transport strips Content-Encoding still decompress.
+  const g = fixture(t);
+  const rawPayload = { ...body(), prompt: "y".repeat(18_000) };
+  const rawGz = gzipSync(Buffer.from(JSON.stringify(rawPayload), "utf8"));
+  const req2 = Object.assign(new EventEmitter(), {
+    method: "POST",
+    url: g.base() + "/completion",
+    headers: { "content-type": "application/json" },
+  }) as unknown as http.IncomingMessage;
+  let status2 = 0,
+    result2 = "";
+  const res2 = {
+    writeHead(n: number) {
+      status2 = n;
+    },
+    end(v = "") {
+      result2 = v;
+    },
+  } as unknown as http.ServerResponse;
+  const route2 = createRestCompletionRoute(g.ctx);
+  const p2 = inAdapterScope(
+    newAdapterScope(g.ctx.account()!.id, g.ctx.stateDirectory!(), g.ctx.sessionIdentity!()),
+    () =>
+      route2(
+        req2,
+        res2,
+        new URL(g.base() + "/completion", "http://localhost").pathname,
+        new URL(g.base() + "/completion", "http://localhost"),
+      ),
+  );
+  req2.emit("data", rawGz);
+  req2.emit("end");
+  await p2;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(status2, 200, result2);
+  assert.equal(g.sends, 1);
+
+  // Malformed gzip returns 400 with request_body_encoding_invalid so 18.35363.2 retries uncompressed.
+  const bad = await runRaw(
+    "POST",
+    f.base() + "/completion",
+    Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad]),
+    { "content-encoding": "gzip" },
+  );
+  assert.equal(bad.status, 400);
+  assert.equal(bad.data.error.error_code, "request_body_encoding_invalid");
+  assert.equal(bad.data.error.details.error_code, "request_body_encoding_invalid");
+  assert.equal(f.sends, 1);
+
+  // Decompression bomb exceeding maxRequestBytes returns 413.
+  const bomb = gzipSync(Buffer.alloc(2 * 1024 * 1024, "a"));
+  const tooBig = await runRaw("POST", f.base() + "/completion", bomb, {
+    "content-encoding": "gzip",
+  });
+  assert.equal(tooBig.status, 413);
+});
+
+test("pasted_text empty file_name and attachment-only empty prompt succeed while non-pasted empty file_name fails", async (t) => {
+  const f = fixture(t);
+  let submittedAttachments: unknown[] = [];
+  f.ctx.prepareCompletionAttachments = async (input) =>
+    input.attachments.map((a) => ({
+      source: "extracted-text" as const,
+      name: a.file_name || "pasted.extracted.txt",
+      mediaType: "text/plain" as const,
+      size: Buffer.byteLength(a.extracted_content, "utf8"),
+      sha256: "0".repeat(64),
+      text: a.extracted_content,
+    }));
+  f.ctx.submitCompletionWithAttachments = async (input, attachments) => {
+    submittedAttachments = attachments;
+    return (await f.ctx.call("send", input)) as Conversation;
+  };
+
+  // Empty prompt + pasted_text chip with empty file_name succeeds.
+  const pasted = await f.run("POST", f.base() + "/completion", {
+    ...body(),
+    prompt: "",
+    attachments: [
+      {
+        file_name: "",
+        file_type: "txt",
+        file_size: 5000,
+        extracted_content: "A".repeat(5000),
+        origin: "user_upload",
+        kind: "pasted_text",
+      },
+    ],
+  });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.data));
+  assert.equal(f.sends, 1);
+  assert.equal(submittedAttachments.length, 1);
+
+  // Empty prompt with NO attachments/quotes still returns 400.
+  const g = fixture(t);
+  const emptyPrompt = await g.run("POST", g.base() + "/completion", {
+    ...body(),
+    prompt: "   ",
+  });
+  assert.equal(emptyPrompt.status, 400);
+  assert.equal(g.sends, 0);
+
+  // Empty file_name for non-pasted_text attachment is still rejected (501).
+  const badInline = await g.run("POST", g.base() + "/completion", {
+    ...body(),
+    attachments: [
+      {
+        file_name: "",
+        file_type: "txt",
+        file_size: 4,
+        extracted_content: "text",
+        kind: "file",
+      },
+    ],
+  });
+  assert.equal(badInline.status, 501);
+  assert.equal(g.sends, 0);
+
+  // Real withNativeCompletionAttachments + inlineDisplayForSend + verifyInlineDisplayBytes round-trip for pasted_text with empty file_name.
+  const { withNativeCompletionAttachments } = await import("../electron/official-ui/api/native-completion-attachments");
+  const { verifyInlineDisplayBytes } = await import("../electron/conversations/inline-attachment-display");
+  const { inlineAttachmentDisplaySchema } = await import("../shared/inline-attachment-display");
+  const h = fixture(t);
+  const storedFiles = new Map<string, { id: string; name: string; size: number; data: Uint8Array }>();
+  const origCall = h.ctx.call;
+  h.ctx.call = async (name: string, ...args: unknown[]) => {
+    if (name === "addAttachmentData") {
+      const [fileName, data] = args as [string, Uint8Array];
+      const attDir = path.join(h.ctx.stateDirectory!(), "attachments", "att-pasted-1");
+      fs.mkdirSync(attDir, { recursive: true });
+      const filePath = path.join(attDir, fileName);
+      fs.writeFileSync(filePath, data);
+      const file = { id: "att-pasted-1", name: fileName, size: data.byteLength, kind: "text" as const, path: filePath, data: new Uint8Array(data) };
+      storedFiles.set(file.id, file);
+      return { id: file.id, name: file.name, size: file.size, kind: file.kind, path: file.path };
+    }
+    return origCall(name, ...args);
+  };
+  const nativeCtx = withNativeCompletionAttachments(h.ctx);
+  const nativeRoute = createRestCompletionRoute(nativeCtx);
+  const pastedContent = "P".repeat(4500);
+  const nativeScope = newAdapterScope(h.ctx.account()!.id, h.ctx.stateDirectory!(), h.ctx.sessionIdentity!());
+  let nativeStatus = 0, nativeBody = "";
+  const nativeReq = Object.assign(new EventEmitter(), {
+    method: "POST",
+    url: h.base() + "/completion",
+    headers: { "content-type": "application/json" },
+  }) as unknown as http.IncomingMessage;
+  const nativeRes = {
+    writeHead(n: number) { nativeStatus = n; },
+    end(v = "") { nativeBody = v; },
+  } as unknown as http.ServerResponse;
+  const nativePending = inAdapterScope(nativeScope, () =>
+    nativeRoute(nativeReq, nativeRes, new URL(h.base() + "/completion", "http://localhost").pathname, new URL(h.base() + "/completion", "http://localhost")),
+  );
+  nativeReq.emit("data", Buffer.from(JSON.stringify({
+    ...body(),
+    prompt: "",
+    attachments: [{
+      file_name: "",
+      file_type: "txt",
+      file_size: 4500,
+      extracted_content: pastedContent,
+      origin: "user_upload",
+      kind: "pasted_text",
+    }],
+  })));
+  nativeReq.emit("end");
+  await nativePending;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(nativeStatus, 200, nativeBody);
+  assert.equal(h.sends, 1);
+  const sentDisplay = h.sentInputs[0].inlineAttachmentDisplays?.[0];
+  assert.ok(sentDisplay, "expected inlineAttachmentDisplays to be populated");
+  assert.equal(sentDisplay.fileName, "");
+  assert.equal(sentDisplay.kind, "pasted_text");
+  const stored = storedFiles.get(sentDisplay.attachmentId)!;
+  assert.equal(stored.name, "pasted.extracted.txt");
+  assert.equal(
+    verifyInlineDisplayBytes(sentDisplay, { id: stored.id, name: stored.name, size: stored.size, kind: "text", path: "" }, stored.data),
+    pastedContent,
+  );
+  // Non-pasted_text empty fileName remains rejected by inlineAttachmentDisplaySchema.
+  assert.equal(
+    inlineAttachmentDisplaySchema.safeParse({ ...sentDisplay, kind: "file" }).success,
+    false,
+  );
+});
+
+test("pre-dispatch validation failures do not reserve durable or temporary receipts so retrying with same IDs succeeds", async (t) => {
+  // 1. Durable conversation: creation state mismatch fails 409, then fixing conversation allows exact same UUIDs to succeed.
+  const f = fixture(t);
+  f.setConversation({
+    id: conversation,
+    mode: "chat",
+    title: "Existing",
+    providerId: "p",
+    model: "model",
+    pinned: false,
+    archived: false,
+    createdAt: 1,
+    updatedAt: 1,
+    turns: [{ ...turn("Prior", "completed"), id: "turn-1" }],
+  });
+  const reqPayload = body();
+  // Fails pre-dispatch check: existing conversation cannot receive create_conversation_params.
+  const blocked = await f.run("POST", f.base() + "/completion", reqPayload);
+  assert.equal(blocked.status, 409);
+  assert.equal(f.sends, 0);
+
+  // Remove existing conversation (or resolve condition) and retry with exact same turn_message_uuids & completion_request_id!
+  f.removeConversation();
+  const retried = await f.run("POST", f.base() + "/completion", reqPayload);
+  assert.equal(retried.status, 200, JSON.stringify(retried.data));
+  assert.equal(f.sends, 1);
+
+  // 2. Unknown model failure does not burn receipt slots or brick subsequent valid retry.
+  const g = fixture(t);
+  const badModel = {
+    ...body(),
+    model: "missing-model",
+    create_conversation_params: {
+      ...body().create_conversation_params,
+      model: "missing-model",
+    },
+  };
+  assert.equal((await g.run("POST", g.base() + "/completion", badModel)).status, 400);
+  assert.equal(g.sends, 0);
+  const fixedModel = await g.run("POST", g.base() + "/completion", body());
+  assert.equal(fixedModel.status, 200, JSON.stringify(fixedModel.data));
+  assert.equal(g.sends, 1);
+
+  // 3. Temporary chat pre-dispatch failure does not poison temporaryReceipts.
+  const h = fixture(t);
+  h.setConversation({
+    id: conversation,
+    mode: "chat",
+    title: "Temp",
+    incognito: true,
+    providerId: "p",
+    model: "model",
+    pinned: false,
+    archived: false,
+    createdAt: 1,
+    updatedAt: 1,
+    turns: [{ ...turn("Running", "inProgress"), id: "turn-busy" }],
+  });
+  const { create_conversation_params: _c, ...tempFollow } = body();
+  assert.equal((await h.run("POST", h.base() + "/completion", tempFollow)).status, 409);
+  assert.equal(h.sends, 0);
+  h.c.turns[0].status = "completed";
+  const tempRetry = await h.run("POST", h.base() + "/completion", tempFollow);
+  assert.equal(tempRetry.status, 200, JSON.stringify(tempRetry.data));
+  assert.equal(h.sends, 1);
+});
+
+test("REST completion supports rich quotes, falls back cleanly with quotes_not_accepted on strict hosts, and accepts 18.35363.2 fields", async (t) => {
+  // 1. Direct quote resolution & persistence when richQuoteActions / non-readOnly.
+  const f = fixture(t);
+  f.setConversation({
+    id: conversation,
+    mode: "chat",
+    title: "Quoted Chat",
+    providerId: "p",
+    model: "model",
+    pinned: false,
+    archived: false,
+    createdAt: 1,
+    updatedAt: 1,
+    turns: [{ ...turn("The quick brown fox jumps over the lazy dog.", "completed"), id: "turn-q1" }],
+  });
+  const { create_conversation_params: _ignored, ...followUp } = body();
+  const quoted = await f.run("POST", f.base() + "/completion", {
+    ...followUp,
+    prompt: "Explain this sentence",
+    paprika_mode: "extended",
+    input_mode: "speech_input",
+    tool_states: [{ server_id: "srv-1", open: true }],
+    quotes: [
+      {
+        excerpt: {
+          text: "quick brown fox",
+          target_message_id: "turn-q1:assistant",
+        },
+        comment: "Why brown?",
+      },
+    ],
+  });
+  assert.equal(quoted.status, 200, JSON.stringify(quoted.data));
+  assert.equal(f.sends, 1);
+  assert.match(f.sentInputs[0].text, /> quick brown fox/);
+  assert.match(f.sentInputs[0].text, /Why brown\?/);
+  assert.match(f.sentInputs[0].text, /Explain this sentence/);
+  assert.equal(f.sentInputs[0].completionQuotes?.length, 1);
+
+  // 2. Read-only host without richQuoteActions returns 400 quotes_not_accepted for client asFiles fallback.
+  const strict = fixture(t);
+  strict.ctx.readOnly = true;
+  const fallback = await strict.run("POST", strict.base() + "/completion", {
+    ...body(),
+    quotes: [{ excerpt: { text: "quoted excerpt" } }],
+  });
+  assert.equal(fallback.status, 400);
+  assert.equal(fallback.data.error.error_code, "quotes_not_accepted");
+  assert.equal(fallback.data.error.details.error_code, "quotes_not_accepted");
+  assert.equal(strict.sends, 0);
+
+  // 3. stop_response?via=join is accepted (whereas unknown query params remain 400).
+  const s = fixture(t);
+  await s.run("POST", s.base() + "/completion", body());
+  const joinStop = await s.run("POST", s.base() + "/stop_response?via=join", {
+    completion_request_id: request,
+  });
+  assert.equal(joinStop.status, 204);
+  const badQueryStop = await s.run("POST", s.base() + "/stop_response?via=other", {
+    completion_request_id: request,
+  });
+  assert.equal(badQueryStop.status, 400);
 });

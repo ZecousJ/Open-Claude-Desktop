@@ -27,10 +27,16 @@ import {
 import { storedAttachmentImage } from "./code-attachments";
 import { storeCoworkAttachments } from "./cowork-attachments";
 import { parseSkillReferences } from "../../../shared/skill-references";
+import { preference } from "../../../shared/settings-extras";
 import { createNativeSlashInventory, nativeSlashCommandRows, prepareCoworkSlashPrompt } from "./slash-commands";
 import type { ComputerUseState } from "../../../shared/computer-use";
 import { coworkComputerUseCard, coworkComputerUseDecision, coworkComputerUsePrefix } from "./cowork-computer-use";
-import { officialCoworkSend } from "../../engine/official-cowork-send";
+import { officialCoworkFollowupEvent, officialCoworkSend } from "../../engine/official-cowork-send";
+import { CodeSendCancelled, CodeSendStart, officialCodeSendStart } from "../../engine/code-send-start";
+import { searchLocalSessions } from "./session-search";
+import { canReadLocalCoworkFiles } from "../../../shared/official-workspace-download";
+import { organizationUuid } from "../api/context";
+import { latestAssistantOutputSummary } from "../api/generated-output-files";
 
 const publicId = (id: string) => `local_${id}`;
 const partialTranscriptRecords = new Set([
@@ -95,6 +101,7 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
     dispatched: boolean;
     stopped: boolean;
     expired?: boolean;
+    codeStart: CodeSendStart;
     done: Promise<void>;
     error?: unknown;
     stop?: Promise<void>;
@@ -116,6 +123,7 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
   const revisions = new Map<string, number>(),
     announced = new Map<string, Map<string, string>>();
   const runningSessions = new Set<string>();
+  const settledTurnIds = new Map<string, string>();
   const streamedReplies = new Map<string, CoworkReply>();
   const scope = sessionAccountScope(ctx, () => {
     messageIds.clear();
@@ -126,6 +134,7 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
     revisions.clear();
     announced.clear();
     runningSessions.clear();
+    settledTurnIds.clear();
     streamedReplies.clear();
     outstanding.clear();
     computerUseCards.clear();
@@ -133,6 +142,14 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
     elicitations.clear();
     elicitationIds.clear();
   });
+  const stillCurrent = () => {
+    try {
+      scope.sync();
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const on = (name: string, handler: (...args: any[]) => unknown) =>
     host.on(name, (...args) => scope.run(() => handler(...args)));
   const ownedProject = async (id: string) => {
@@ -172,15 +189,47 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
     if (choice.scope === "always") await localCall("grantCoworkFolder", choice.folder, "always");
     rememberFolder(caller, choice.folder);
   });
+  on("LocalAgentModeSessions.browseAndAddTrustedFolder", () => "disabled");
+  on("LocalAgentModeSessions.removeTrustedFolder", async (raw: unknown) => {
+    const caller = host.caller;
+    const folder = folderInput.parse(raw);
+    await localCall("removeTrustedCoworkFolder", folder);
+    if (caller) folderChoices.get(caller)?.delete(folder);
+  });
+  on("LocalAgentModeSessions.canStartDraftAhead", () => false);
+  on("LocalAgentModeSessions.setLocalSkillEnabled", async (rawId: unknown, rawEnabled: unknown) => {
+    const skillId = z.string().min(1).max(4096).parse(rawId);
+    const enabled = z.boolean().parse(rawEnabled);
+    if (!ctx.localCall) return { ok: true };
+    try {
+      let target = skillId;
+      if (!skillId.includes("/") && !skillId.includes("\\")) {
+        const listed = await localCall("listSkills");
+        const items = Array.isArray(listed)
+          ? listed.flatMap((entry: any) => (Array.isArray(entry?.skills) ? entry.skills : [entry]))
+          : [];
+        const match = items.find((item: any) => item?.path === skillId || item?.name === skillId);
+        if (!match?.path) return { ok: true };
+        target = match.path;
+      }
+      await localCall("setSkillEnabled", target, enabled);
+      return { ok: true };
+    } catch (error) {
+      scope.sync();
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
   const commands = createNativeSlashInventory(ctx, "cowork");
   on("LocalAgentModeSessions.getSupportedCommands", async (options?: unknown) => {
     const listed = await commands(options);
     return nativeSlashCommandRows(listed.commands).map(row => ({ ...row, scope: "cowork" }));
   });
   // Claudex runs Cowork through its own host executor; the official VM is not required.
+  on("ClaudeVM.checkVirtualMachinePlatform", () => true);
   on("ClaudeVM.isHostLoopModeEnabled", () => true);
   on("ClaudeVM.getRunningStatus", () => "ready");
   on("ClaudeVM.getDownloadStatus", () => "ready");
+  on("ClaudeVM.download", () => ({ success: true }));
   on("ClaudeVM.startVM", () => ({ success: true }));
   const approvals = async () =>
     ((await localCall("snapshot")) as { approvals: Approval[] }).approvals;
@@ -274,13 +323,21 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
         computerRequests.push(card);
       }
     }
+    const isRunning = c.turns.some((turn) => turn.status === "inProgress");
+    const sessionId = publicId(c.id);
+    if (!isRunning && !runningSessions.has(sessionId)) {
+      const lastTurn = c.turns.at(-1);
+      if (lastTurn && !lastTurn.id.startsWith("pending-"))
+        settledTurnIds.set(sessionId, lastTurn.id);
+    }
+    const latestOutput = latestAssistantOutputSummary(c);
     return {
-      sessionId: publicId(c.id),
+      sessionId,
       hostLoopMode: true,
       cwd,
       userSelectedFolders: selectedFolders,
       userSelectedProjectUuids: c.projectId ? [c.projectId] : [],
-      isRunning: c.turns.some((turn) => turn.status === "inProgress"),
+      isRunning,
       isArchived: c.archived,
       isStarred: c.pinned,
       createdAt: c.createdAt,
@@ -302,6 +359,7 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
       homePath: os.homedir(),
       folderExists: fs.existsSync(cwd),
       initialMessage: c.turns[0]?.prompt,
+      ...(latestOutput ? { claudex_latest_output: latestOutput.file } : {}),
       pendingToolPermissions: [...requests, ...computerRequests],
     };
   };
@@ -327,12 +385,16 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
         (entry) =>
           !entry.id.startsWith("pending-") &&
           !wait.before.has(entry.id) &&
-          entry.prompt === wait.message,
+          (entry.prompt === wait.message ||
+            entry.prompt.trim() === wait.message.trim() ||
+            (wait.before.size === 0 && c.turns.length === 1)),
       );
       if (turn) {
-        const ids = messageIds.get(c.id) ?? new Map<string, string>();
-        ids.set(`${turn.id}:user`, wait.uuid);
-        messageIds.set(c.id, ids);
+        if (!turn.officialCodeEventId) {
+          const ids = messageIds.get(c.id) ?? new Map<string, string>();
+          ids.set(`${turn.id}:user`, wait.uuid);
+          messageIds.set(c.id, ids);
+        }
         pending.delete(c.id);
       }
     }
@@ -340,10 +402,12 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
       (turn) => !turn.id.startsWith("pending-"),
     );
     let partialReply: CoworkReply | undefined;
+    const owner = ctx.account()?.id;
     const result = convertCodeTranscript(
       { ...c, id: publicId(c.id), turns: stableTurns },
       (attachment) => storedAttachmentImage(ctx.stateDirectory?.(), attachment),
-      { onPartialCoworkReply: (reply) => { partialReply = reply; } },
+      { coworkOutput: owner && canReadLocalCoworkFiles(c, owner) ? { organization: organizationUuid(owner) } : undefined,
+        onPartialCoworkReply: (reply) => { partialReply = reply; } },
     );
     if (
       stableTurns.length !== c.turns.length &&
@@ -366,11 +430,16 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
     if (id === "local_session_new") return [];
     const c = await get(id);
     if (!c) throw Error("Cowork session not found.");
+    if (!c.turns.some((turn) => turn.status === "inProgress") && !runningSessions.has(id)) {
+      const lastTurn = c.turns.at(-1);
+      if (lastTurn && !lastTurn.id.startsWith("pending-"))
+        settledTurnIds.set(id, lastTurn.id);
+    }
     const result = convert(c);
     const unsupported = result.unsupported.filter((kind) => !partialTranscriptRecords.has(kind));
     if (unsupported.length)
-      throw Error(
-        `Cowork transcript contains unsupported records: ${unsupported.join(", ")}`,
+      ctx.log(
+        `[official-ui] Cowork transcript contains unsupported records (${id}): ${unsupported.join(", ")}`,
       );
     const rows = options?.types
       ? result.rows.filter((row) => options.types!.includes(row.type))
@@ -400,6 +469,9 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
     sessions: await Promise.all((await list()).map(view)),
     restPending: false,
   }));
+  on("LocalAgentModeSessions.searchSessions", async (query: unknown, options?: unknown) =>
+    searchLocalSessions(await list(), query, options, publicId),
+  );
   on("LocalAgentModeSessions.getSession", async (id: string, options?: { skipReplay?: boolean; metadataOnly?: boolean }) => {
     const caller = host.caller;
     if (id === "local_session_new")
@@ -545,7 +617,19 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
       (folderChoices.get(caller)?.get(folders[0]) ?? 0) <= Date.now()))
       throw Error("Allow the selected Cowork folder before starting.");
     const [projectId] = startProject.parse(info.userSelectedProjectUuids ?? []);
-    const permission = startPermission.default("default").parse(info.permissionMode);
+    const rawSettings = ctx.settings() as unknown as Record<string, unknown>;
+    const autoAllowed =
+      rawSettings.disableAutoMode !== "disable" &&
+      rawSettings.disableAutoMode !== true &&
+      (ctx.chatPermissionModes === undefined || ctx.chatPermissionModes.includes("auto"));
+    const preferredPermission = preference(ctx.settings(), "taskPermission");
+    const defaultPermission =
+      preferredPermission === "bypass"
+        ? "bypassPermissions"
+        : preferredPermission === "auto" && autoAllowed
+          ? "auto"
+          : "default";
+    const permission = startPermission.default(defaultPermission).parse(info.permissionMode);
     const effort = codeEffortInput.optional().parse(info.effortLevel);
     if (
       info.systemPrompt !== undefined &&
@@ -577,10 +661,14 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
       ? internalId(info.sessionId).toLowerCase()
       : undefined;
     let finish!: () => void;
+    const codeStart = new CodeSendStart(
+      typeof info.messageUuid === "string" && info.messageUuid ? info.messageUuid : undefined,
+    );
     const lease: StartLease = {
       cancelled: false,
       dispatched: false,
       stopped: false,
+      codeStart,
       done: new Promise<void>((resolve) => {
         finish = resolve;
       }),
@@ -648,9 +736,22 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
         await localCall("grantCoworkFolder", folders[0], "session");
         assertNotCancelled();
       }
+      const webSearchEnabled = ctx.settings ? preference(ctx.settings(), "chatWebSearch") !== false : true;
+      const researchEnabled = info.research === true;
+      const startPending =
+        typeof info.messageUuid === "string" && info.messageUuid
+          ? {
+              before: new Set<string>(),
+              message: commandText ?? info.message,
+              uuid: info.messageUuid,
+            }
+          : undefined;
+      if (startId && startPending) pending.set(startId, startPending);
       lease.dispatched = true;
       const c = (await localCall("send", {
         mode: "cowork",
+        webSearch: researchEnabled ? true : webSearchEnabled,
+        ...(researchEnabled ? { research: true } : {}),
         ...(folders.length ? { cwd: folders[0] } : {}),
         ...(projectId ? { projectId } : {}),
         coworkPermissionMode: permission === "bypassPermissions" ? "bypass" : permission,
@@ -670,25 +771,50 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
                 : "standard",
             }
           : {}),
-      }, { [officialCoworkSend]: true })) as Conversation;
+      }, {
+        [officialCoworkSend]: true,
+        [officialCodeSendStart]: codeStart,
+        ...(typeof info.messageUuid === "string" && info.messageUuid
+          ? { [officialCoworkFollowupEvent]: info.messageUuid }
+          : {}),
+      })) as Conversation;
       if (!c?.id || !localCowork(c) || (startId && c.id !== startId))
         throw Error("The Cowork session could not be started locally.");
       if (lease.cancelled) {
-        // No atomic backend request/turn ownership token exists here. Reading a
-        // matching ID then interrupting can kill a replacement/newer turn.
-        throw Error("Cowork cancellation is not confirmed. Open the session and stop its current task.");
+        if (lease.codeStart.bound && !lease.expired) {
+          const outcome = await lease.codeStart.stop(stillCurrent);
+          if (outcome.status === "accepted" || outcome.status === "already_finished")
+            lease.stopped = true;
+        }
+        if (!lease.stopped) {
+          // No atomic backend request/turn ownership token exists here. Reading a
+          // matching ID then interrupting can kill a replacement/newer turn.
+          throw Error("Cowork cancellation is not confirmed. Open the session and stop its current task.");
+        }
       }
-      if (typeof info.messageUuid === "string" && c.turns.length)
-        messageIds.set(
-          c.id,
-          new Map([[`${c.turns[0].id}:user`, info.messageUuid]]),
-        );
+      if (startPending) {
+        if (!startId && !messageIds.get(c.id)?.size)
+          pending.set(c.id, startPending);
+        const firstTurn = c.turns[0];
+        if (firstTurn && !firstTurn.id.startsWith("pending-")) {
+          if (!firstTurn.officialCodeEventId) {
+            const ids = messageIds.get(c.id) ?? new Map<string, string>();
+            ids.set(`${firstTurn.id}:user`, startPending.uuid);
+            messageIds.set(c.id, ids);
+          }
+          if (pending.get(c.id) === startPending) pending.delete(c.id);
+        }
+      }
       host.emit("LocalAgentModeSessions", "onEvent", {
         type: "session_updated",
         sessionId: publicId(c.id),
       });
       return { sessionId: publicId(c.id) };
     } catch (error) {
+      if (error instanceof CodeSendCancelled || lease.codeStart.cancelledBeforeDispatch)
+        lease.stopped = true;
+      if (startId && pending.get(startId)?.uuid === info.messageUuid)
+        pending.delete(startId);
       lease.error = error;
       throw error;
     } finally {
@@ -719,6 +845,15 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
       const marks = z.strictObject({
         personSent: z.boolean().optional(),
         skillReferences: z.unknown().optional(),
+        limitContinue: z.boolean().optional(),
+        rejectUndelivered: z.boolean().optional(),
+        textNotTyped: z.boolean().optional(),
+        retryNudge: z.boolean().optional(),
+        eagerCookie: z.boolean().optional(),
+        amberThistle: z.boolean().optional(),
+        research: z.boolean().optional(),
+        declaredUrls: z.array(z.string()).optional(),
+        typeCommand: z.string().optional(),
       }).nullish().parse(other[10] === false || other[10] === "" ? undefined : other[10]);
       const skillReferences = parseSkillReferences(message, marks?.skillReferences ?? []);
       const unsupported = other.findIndex((value, index) => {
@@ -728,6 +863,18 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
         if ((index === 4 || index === 7) && typeof value === "boolean")
           return false;
         if (index === 10) return false;
+        if (index === 11 && typeof value === "boolean") return false; // memoryEnabled (18.35363.2)
+        if (
+          index === 12 &&
+          (typeof value === "boolean" ||
+            (value !== null &&
+              typeof value === "object" &&
+              !Array.isArray(value) &&
+              Object.keys(value).every((k) => k === "research") &&
+              (typeof (value as { research?: unknown }).research === "boolean" ||
+                (value as { research?: unknown }).research === undefined)))
+        )
+          return false;
         return (
           value !== undefined &&
           value !== null &&
@@ -738,7 +885,7 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
       });
       if (unsupported >= 0)
         throw Error(
-          `Cowork message option ${["toolStates", "fileAttachments", "contentBlocks", "syntheticMessage", "documentFunnelEnabled", "seededSummon", "extendedThinking", "docxEditingCarveout", "trailingContentBlocks", "seededKind", "marks"][unsupported] ?? unsupported} is not supported yet.`,
+          `Cowork message option ${["toolStates", "fileAttachments", "contentBlocks", "syntheticMessage", "documentFunnelEnabled", "seededSummon", "extendedThinking", "docxEditingCarveout", "trailingContentBlocks", "seededKind", "marks", "memoryEnabled"][unsupported] ?? unsupported} is not supported yet.`,
         );
       if (submissions.has(c.id))
         throw Error("A Cowork message is still being submitted.");
@@ -748,6 +895,7 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
         ? { before: new Set(c.turns.map((turn) => turn.id)), message, uuid }
         : undefined;
       if (submission) pending.set(c.id, submission);
+      let dispatchedTurn = false;
       try {
         const expanded = await scope.guard(() =>
           prepareCoworkSlashPrompt(ctx, message, skillReferences, { sessionId: id }));
@@ -778,9 +926,23 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
           if (token.cancelled)
             throw Error("The Cowork message was cancelled before dispatch.");
         }
+        const webSearchEnabled = ctx.settings ? preference(ctx.settings(), "chatWebSearch") !== false : true;
+        const explicitResearch =
+          typeof marks?.research === "boolean"
+            ? marks.research
+            : typeof other[12] === "boolean"
+              ? other[12]
+              : other[12] &&
+                  typeof other[12] === "object" &&
+                  typeof (other[12] as { research?: unknown }).research === "boolean"
+                ? (other[12] as { research: boolean }).research
+                : undefined;
+        const researchEnabled = explicitResearch === true;
         const updated = (await localCall("send", {
           conversationId: c.id,
           mode: "cowork",
+          webSearch: researchEnabled ? true : webSearchEnabled,
+          ...(researchEnabled ? { research: true } : {}),
           text: expanded ?? message,
           ...(skillReferences.length && expanded === undefined ? { skillReferences } : {}),
           attachments: attachmentIds.map(id => ({ id })),
@@ -790,12 +952,16 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
           ...(typeof other[6] === "boolean"
             ? { thinkingMode: other[6] ? "extended" : "standard" }
             : {}),
-        }, { [officialCoworkSend]: true })) as Conversation;
+        }, {
+          [officialCoworkSend]: true,
+          ...(typeof uuid === "string" && uuid ? { [officialCoworkFollowupEvent]: uuid } : {}),
+        })) as Conversation;
+        dispatchedTurn = true;
         if (updated) convert(updated);
         return { dispatched: true };
       } finally {
         if (submissions.get(c.id) === token) submissions.delete(c.id);
-        if (submission && pending.get(c.id) === submission)
+        if (!dispatchedTurn && submission && pending.get(c.id) === submission)
           pending.delete(c.id);
       }
     },
@@ -810,8 +976,17 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
         start.stop = (async () => {
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
+            const stopBound = start.codeStart.bound
+              ? start.codeStart.stop(stillCurrent).then((outcome) => {
+                  if (outcome.status === "accepted" || outcome.status === "already_finished")
+                    start.stopped = true;
+                })
+              : undefined;
             await Promise.race([
-              start.done,
+              (async () => {
+                if (stopBound) await stopBound;
+                await start.done;
+              })(),
               new Promise<never>((_, reject) => {
                 timer = setTimeout(() => {
                   start.expired = true;
@@ -960,8 +1135,10 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
         const id = publicId(event.conversationId);
         revisions.delete(id);
         messageIds.delete(event.conversationId);
+        pending.delete(event.conversationId);
         announced.delete(id);
         runningSessions.delete(id);
+        settledTurnIds.delete(id);
         streamedReplies.delete(id);
         host.emit("LocalAgentModeSessions", "onEvent", { type: "deleted", sessionId: id });
         return;
@@ -1028,79 +1205,103 @@ export function registerExperimentalCoworkSessions(host: NativeHost) {
       if (
         (event.type === "conversation" && localCowork(event.conversation) &&
           event.conversation.turns.some(turn => turn.status === "inProgress")) ||
-        (event.type === "conversation-turn" && event.turn.status === "inProgress" && announced.has(id))
-      ) runningSessions.add(id);
-      void get(id)
-        .then((c) => {
-          if (!c || revisions.get(id) !== revision) return;
+        (event.type === "conversation-turn" && event.turn.status === "inProgress")
+      ) {
+        settledTurnIds.delete(id);
+        runningSessions.add(id);
+      } else if (
+        event.type === "conversation-turn" &&
+        !event.turn.id.startsWith("pending-") &&
+        settledTurnIds.get(id) !== event.turn.id
+      ) {
+        runningSessions.add(id);
+      }
+      const publish = (c: Conversation | undefined) => {
+        if (!c) {
+          if (revisions.get(id) === revision) runningSessions.delete(id);
+          return;
+        }
+        if (revisions.get(id) !== revision) return;
+        host.emit("LocalAgentModeSessions", "onEvent", {
+          type: "session_updated",
+          sessionId: id,
+        });
+        const result = convert(c);
+        const emitMessage = (message: unknown) => host.emit("LocalAgentModeSessions", "onEvent", {
+          type: "message", sessionId: id, message,
+        });
+        const emitStream = (event: CoworkStreamEvent) => emitMessage(coworkStreamMessage(id, event));
+        const next = result.partialReply;
+        let previous = streamedReplies.get(id);
+        if (previous && (next?.id !== previous.id || !next.text.startsWith(previous.text))) {
+          emitStream({ type: "content_block_stop", index: 0 });
+          emitStream({ type: "message_stop" });
+          streamedReplies.delete(id);
+          previous = undefined;
+        }
+        const seen = announced.get(id) ?? new Map<string, string>();
+        for (const row of result.rows) {
+          const block = row.type === "assistant" && Array.isArray(row.message.content)
+            ? row.message.content[0] : undefined;
+          const searchUse = block?.type === "tool_use" && block.name === "WebSearch";
+          const revisable = searchUse || row.claudexOutputLinks;
+          if (row.type === "assistant" && row.message.id && block?.type !== "thinking" && !revisable && seen.has(row.uuid)) continue;
+          const fingerprint = JSON.stringify(revisable ? block : row);
+          if (seen.get(row.uuid) !== fingerprint) {
+            seen.set(row.uuid, fingerprint);
+            emitMessage(row);
+          }
+        }
+        announced.set(id, seen);
+        if (next) {
+          streamCoworkReply(emitStream, next, c.model, previous);
+          streamedReplies.set(id, next);
+        }
+        if (c.turns.some(turn => turn.status === "inProgress")) {
+          settledTurnIds.delete(id);
+          runningSessions.add(id);
+          return;
+        }
+        host.emit("LocalAgentModeSessions", "onEvent", {
+          type: "transcript_loaded",
+          sessionId: id,
+          messages: result.rows,
+        });
+        const turn = c.turns.at(-1);
+        const wasRunning = runningSessions.delete(id);
+        if (!turn || turn.id.startsWith("pending-")) return;
+        const alreadySettled = settledTurnIds.get(id) === turn.id;
+        settledTurnIds.set(id, turn.id);
+        if (!wasRunning || alreadySettled) return;
+        if (codeTurnStoppedByUser(turn)) {
           host.emit("LocalAgentModeSessions", "onEvent", {
-            type: "session_updated",
+            type: "close",
             sessionId: id,
+            code: 0,
           });
-          const result = convert(c);
-          const emitMessage = (message: unknown) => host.emit("LocalAgentModeSessions", "onEvent", {
-            type: "message", sessionId: id, message,
+        } else {
+          const completed = turn.status === "completed";
+          emitMessage({
+            type: "result",
+            uuid: `${turn.id}:result`,
+            session_id: id,
+            parent_tool_use_id: null,
+            subtype: completed ? "success" : "error_during_execution",
+            is_error: !completed,
+            ...(completed ? { stop_reason: "end_turn" } : turn.error ? { errors: [turn.error] } : {}),
           });
-          const emitStream = (event: CoworkStreamEvent) => emitMessage(coworkStreamMessage(id, event));
-          const next = result.partialReply;
-          let previous = streamedReplies.get(id);
-          if (previous && (next?.id !== previous.id || !next.text.startsWith(previous.text))) {
-            emitStream({ type: "content_block_stop", index: 0 });
-            emitStream({ type: "message_stop" });
-            streamedReplies.delete(id);
-            previous = undefined;
-          }
-          if (result.unsupported.every((kind) => partialTranscriptRecords.has(kind))) {
-            const seen = announced.get(id) ?? new Map<string, string>();
-            for (const row of result.rows) {
-              if (row.type === "assistant" && row.message.id && seen.has(row.uuid)) continue;
-              const fingerprint = JSON.stringify(row);
-              if (seen.get(row.uuid) !== fingerprint) {
-                seen.set(row.uuid, fingerprint);
-                emitMessage(row);
-              }
-            }
-            announced.set(id, seen);
-          }
-          if (next) {
-            streamCoworkReply(emitStream, next, c.model, previous);
-            streamedReplies.set(id, next);
-          }
-          if (c.turns.some(turn => turn.status === "inProgress")) {
-            runningSessions.add(id);
-            return;
-          }
-          if (!result.unsupported.length) {
-            host.emit("LocalAgentModeSessions", "onEvent", {
-              type: "transcript_loaded",
-              sessionId: id,
-              messages: result.rows,
-            });
-          }
-          const turn = c.turns.at(-1);
-          if (!runningSessions.delete(id) || !turn) return;
-          if (codeTurnStoppedByUser(turn)) {
-            host.emit("LocalAgentModeSessions", "onEvent", {
-              type: "close",
-              sessionId: id,
-              code: 0,
-            });
-          } else {
-            const completed = turn.status === "completed";
-            emitMessage({
-              type: "result",
-              uuid: `${turn.id}:result`,
-              session_id: id,
-              parent_tool_use_id: null,
-              subtype: completed ? "success" : "error_during_execution",
-              is_error: !completed,
-              ...(completed ? { stop_reason: "end_turn" } : turn.error ? { errors: [turn.error] } : {}),
-            });
-          }
-        })
-        .catch((error) =>
-          ctx.log("[official-ui] Cowork update failed", String(error)),
-        );
+        }
+      };
+      // A complete local event is already the snapshot for this delta. A
+      // history reload can finish after the next delta or turn completion.
+      if (event.type === "conversation" && !event.conversation.slim && localCowork(event.conversation) &&
+          event.conversation.turns.at(-1)?.status === "inProgress") {
+        publish(event.conversation);
+        return;
+      }
+      void get(id).then(publish).catch(error =>
+        ctx.log("[official-ui] Cowork update failed", String(error)),
+      );
     }),
   );
 }

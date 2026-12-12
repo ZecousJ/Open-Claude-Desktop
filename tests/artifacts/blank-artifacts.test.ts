@@ -608,7 +608,7 @@ test("the real Engine's first Chat send uses that same editable file while the v
       ),
       "paired file is in the real turn writable policy",
     );
-    assert.equal(turn.params.approvalsReviewer, "user");
+    assert.equal(turn.params.approvalsReviewer, "auto_review");
     assert.equal(fs.readFileSync(file, "utf8"), "<h1>Current user edit</h1>");
     assert.equal(calls.filter((c) => c.method === "thread/start").length, 1);
     s.store.flush();

@@ -19,8 +19,9 @@ import type {
 } from "../../../shared/types";
 
 export interface AdapterContext {
-  designArtifacts?: {
-    create(input: import("../design-creation").OfficialDesignCreationInput): Promise<{ slug: string }>;
+  readonly allowFrameChanges?: boolean;
+  frameArtifacts?: {
+    create(input: import("./design-artifacts").FrameArtifactCreationInput): Promise<{ slug: string }>;
   };
   codeLimitAutoResume?: import("../../engine/code-limit-auto-resume").CodeLimitAutoResume;
   deviceRegistryRequest?(request: import("./device-registry").DeviceRegistryRequest): Promise<unknown>;
@@ -113,6 +114,7 @@ export interface AdapterContext {
   chatElicitation?: import("./chat-elicitation").ChatElicitationHost;
   chatComputerUse?: ReturnType<typeof import("./chat-computer-use").chatComputerUseHost>;
   readonly allowCompletionConnectorMetadata?: boolean;
+  readonly allowCompletionWebSearch?: boolean;
   readonly chatPermissionModes?: readonly import("../../../shared/chat-permission-mode").ChatPermissionMode[];
   /** Transport byte budget for generated-file snapshots; native hosts use the snapshot limit. */
   generatedFileReadMaxBytes?: number;
@@ -186,6 +188,8 @@ export interface AdapterContext {
   allowChatRetry?: boolean;
   /** The host authorizes a REST edit of the first stored Chat prompt. */
   allowChatRootEdit?: boolean;
+  /** The host authorizes a REST edit of any existing stored Chat prompt on the active branch. */
+  allowChatEdit?: boolean;
   allowChatBulkDelete?: boolean;
   allowIncognitoDiscard?: boolean;
   /** A Web host can publish account-owned saved Chat revisions. */
@@ -268,6 +272,8 @@ export interface AdapterContext {
     /** A PNG no larger than `max` pixels on its long side; undefined when the bytes are not an image. */
     thumbnail?(data: Buffer, max: number): Buffer | undefined;
   };
+  /** Optional host-owned authorization for UI account preferences (banners, toggles). */
+  authorizeUiAccountPrefs?(): Promise<void> | void;
   /** Opens Claudex's own top-up window on Add funds or Billing (the desktop); absent where there is none. */
   openCheckout?(view: "topup" | "billing"): void;
   appVersion: string;
@@ -290,12 +296,14 @@ export function reply(
   status = 200,
   headers: Record<string, string> = {},
 ) {
+  const body = Buffer.from(JSON.stringify(data), "utf8");
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": String(body.length),
     "Cache-Control": "no-store",
     ...headers,
   });
-  res.end(JSON.stringify(data));
+  res.end(body);
   return true;
 }
 

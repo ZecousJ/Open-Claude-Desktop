@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { packagedBootstrapCatalogs } from "./runner/src/official-bootstrap-catalog";
 import { verifyPackagedBootstrap } from "./scripts/official-ui-bootstrap-defaults.mjs";
 import path from "node:path";
 import http from "node:http";
@@ -41,7 +42,11 @@ const vendorVersion = createHash("sha256")
   .update(JSON.stringify(originalAssets.manifest.files))
   .digest("hex").slice(0, 20);
 const vendorPrefix = `/assets/official-${vendorVersion}/`;
-const versionedSource = (source: string) => source.replaceAll("/assets/v1/", vendorPrefix);
+const versionedSource = (source: string) =>
+  source
+    .replaceAll("/assets/v1/", vendorPrefix)
+    .replaceAll('"assets/v1/', `"${vendorPrefix.slice(1)}`)
+    .replaceAll("'assets/v1/", `'${vendorPrefix.slice(1)}`);
 const versionedFiles = originalAssets.files.map(file => {
   const content = file.content;
   const rewritten = /\.(js|css|html|json)$/.test(file.path)
@@ -90,24 +95,37 @@ function frameModulePreloads() {
       pending.push(dependency.pathname);
     }
   }
-  return pending.map(url => `<link vite-ignore rel="modulepreload" href="${url}" />`).join("\n");
+  return pending;
 }
-const framePreloads = frameModulePreloads();
+const framePreloadUrls = frameModulePreloads();
 verifyPackagedBootstrap(path.resolve("build/official-ui"));
-const bootstrapMessages = JSON.parse(fs.readFileSync("build/official-ui/data/bootstrap-defaults.json", "utf8")).gated_messages.messages;
-const bootstrapRevision = createHash("sha256").update(JSON.stringify(bootstrapMessages)).digest("hex");
-const bootstrapCatalogPath = `assets/bootstrap-catalog-${bootstrapRevision}.json`;
-const bootstrapCatalogSource = JSON.stringify({ revision: bootstrapRevision, messages: bootstrapMessages });
-
+const bootstrapCatalogs = packagedBootstrapCatalogs(path.resolve("build/official-ui")).map(({ locale, revision, messages }) => ({
+  locale, fileName: `assets/bootstrap-catalog-${revision}.json`, source: JSON.stringify({ revision, messages }),
+}));
+const catalogLinks = bootstrapCatalogs.map(({ locale, fileName }) =>
+  `<link rel="alternate" type="application/json" href="/${fileName}" data-bootstrap-catalog="${locale}" />`).join("");
 
 function frameDocument(entry: string) {
   const head = entry.match(/<head>([\s\S]*?)<\/head>/)?.[1];
   const script = head?.match(/<script type="module"[^>]*><\/script>/)?.[0];
   if (!head || !script) throw Error("The official Web frame entry is incomplete.");
-  return verified.document
+  const seenPreloads = new Set<string>();
+  const combined = verified.document
     .replace('<head>', '<head>' + head.replace(script, ''))
     .replace(/<link rel="stylesheet"/g, '<link vite-ignore rel="stylesheet"')
-    .replace('</head>', `${framePreloads}\n</head>`)
+    .replace(/<link\b[^>]*\brel="modulepreload"[^>]*>/gi, (tag) => {
+      const href = /\bhref="([^"]+)"/i.exec(tag)?.[1];
+      if (!href) return tag;
+      if (seenPreloads.has(href)) return "";
+      seenPreloads.add(href);
+      return tag;
+    });
+  const extraPreloads = framePreloadUrls
+    .filter((url) => !seenPreloads.has(url))
+    .map((url) => `<link vite-ignore rel="modulepreload" href="${url}" />`)
+    .join("\n");
+  return combined
+    .replace('</head>', extraPreloads ? `${extraPreloads}\n</head>` : '</head>')
     .replace('</body>', `${script}\n</body>`);
 }
 const mime: Record<string, string> = {
@@ -124,6 +142,14 @@ const mime: Record<string, string> = {
   ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".wasm": "application/wasm",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
 };
 function officialAssets(): Plugin {
   return {
@@ -139,7 +165,7 @@ function officialAssets(): Plugin {
       handler(html, { filename }) {
         if (path.basename(filename) === "official-frame.html") return frameDocument(html);
         const localeMetadata = verified.document.match(/<meta name="i18n-catalogs"[^>]*>/)?.[0] ?? "";
-        return versionedSource(html).replace("<head>", "<head>" + localeMetadata + `<link rel="preload" as="fetch" crossorigin href="/${bootstrapCatalogPath}" data-bootstrap-catalog />`);
+        return versionedSource(html).replace("<head>", "<head>" + localeMetadata + catalogLinks);
       },
     },
     configureServer(server) {
@@ -151,9 +177,10 @@ function officialAssets(): Plugin {
           res.end(verified.document);
           return;
         }
-        if (req.method === "GET" && pathname === "/" + bootstrapCatalogPath) {
+        const catalog = bootstrapCatalogs.find(item => pathname === "/" + item.fileName);
+        if (req.method === "GET" && catalog) {
           res.setHeader("Content-Type", "application/json");
-          res.end(bootstrapCatalogSource);
+          res.end(catalog.source);
           return;
         }
         const file = files.get(pathname) as { content: Buffer } | undefined;
@@ -168,7 +195,7 @@ function officialAssets(): Plugin {
         if (
           req.method === "GET" &&
           (req.headers.accept ?? "").includes("text/html") &&
-          !/^\/(?:api|v1|s|admin|@|src|src-web|shared|node_modules|assets|i18n|images)(?:\/|$)/.test(
+          !/^\/(?:api|v1|s|admin|@|src|src-web|shared|node_modules|assets|i18n|images|monaco-workers|audio)(?:\/|$)/.test(
             pathname,
           ) &&
           (pathname === "/index.html" || !path.posix.extname(pathname))
@@ -178,7 +205,7 @@ function officialAssets(): Plugin {
       });
     },
     generateBundle(_options, bundle) {
-      this.emitFile({ type: "asset", fileName: bootstrapCatalogPath, source: bootstrapCatalogSource });
+      for (const { fileName, source } of bootstrapCatalogs) this.emitFile({ type: "asset", fileName, source });
       for (const [key, asset] of Object.entries(bundle)) {
         if (asset.type === "asset" && asset.fileName === "official-web.html") {
           delete bundle[key];
@@ -252,7 +279,7 @@ export default defineConfig({
   define: {
     ...web.define,
     __OFFICIAL_ENTRY__: JSON.stringify(verified.entry),
-    __OFFICIAL_LOCALE_LOADER__: JSON.stringify(vendorPrefix + "shared-l-p-m-w-5-BDZb5dJN.js"),
+    __OFFICIAL_LOCALE_LOADER__: JSON.stringify(vendorPrefix + originalAssets.localeLoader),
   },
   optimizeDeps: { entries: ["official-web.html", "official-frame.html"] },
   build: {

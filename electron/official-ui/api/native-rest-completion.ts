@@ -7,6 +7,7 @@ import {
   completionPath,
 } from "../../../shared/official-completion-stream";
 import {
+  officialUiConversationMutation,
   officialUiRequestLimit,
   type OfficialUiReadRequest,
   type OfficialUiReadResponse,
@@ -107,7 +108,8 @@ export function createNativeRestCompletionRoute(
     const conversationId = resolveConversationId(pageId);
     const cloud = ctx.isCloudConversation?.(conversationId) === true;
     if (!completion && !cloud) return route(req, res, p, url);
-    if (url.search)
+    const requestPath = p + url.search;
+    if (url.search && officialUiConversationMutation(req.method, requestPath) !== "stop")
       return reply(
         res,
         { error: { message: "Completion query parameters are unsupported." } },
@@ -173,7 +175,7 @@ export function createNativeRestCompletionRoute(
       }
       const request = {
         method: "POST" as const,
-        path: p,
+        path: requestPath,
         body,
         contentType: String(req.headers["content-type"] ?? ""),
       };
@@ -189,7 +191,42 @@ export function createNativeRestCompletionRoute(
         controller.signal,
         requestBatch,
         requestBatch,
-        (listener) => ctx.onEvent(bindAdapterScope(listener)),
+        (listener) =>
+          ctx.onEvent(
+            bindAdapterScope((event) => {
+              const currentId = resolveConversationId(pageId);
+              if (currentId !== pageId) {
+                if (
+                  event.type === "conversation" &&
+                  event.conversation.id === currentId
+                ) {
+                  listener({
+                    ...event,
+                    conversation: { ...event.conversation, id: pageId },
+                  });
+                  return;
+                }
+                if (
+                  event.type === "conversation-turn" &&
+                  event.conversationId === currentId
+                ) {
+                  listener({ ...event, conversationId: pageId });
+                  return;
+                }
+                if (
+                  event.type === "approval" &&
+                  event.approval.conversationId === currentId
+                ) {
+                  listener({
+                    ...event,
+                    approval: { ...event.approval, conversationId: pageId },
+                  });
+                  return;
+                }
+              }
+              listener(event);
+            }),
+          ),
         options,
       );
       if (controller.signal.aborted) return true;

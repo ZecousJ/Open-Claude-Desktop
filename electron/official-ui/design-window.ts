@@ -1,11 +1,15 @@
 import { BrowserWindow, nativeTheme, type IpcMainInvokeEvent } from "electron";
+import { blankArtifactEffectiveKind } from "../../shared/blank-artifacts";
 import {
   designWindowArgument,
   designWindowChannels,
   type DesignWindowContext,
   type DesignWindowConversation,
 } from "../../shared/design-window";
-import { isOwnedDesign } from "../../shared/official-design-artifacts";
+import {
+  isOwnedFrameArtifact,
+  officialFrameTypeForConversation,
+} from "../../shared/official-design-artifacts";
 import type { AppEvent, Conversation } from "../../shared/types";
 import { mergeConversationTurn } from "../../src/host/events";
 import { nearestLocale } from "../../shared/locales";
@@ -45,19 +49,14 @@ function windowConversation(
     conversation.turns.at(-1);
   return {
     id: conversation.id,
+    title: conversation.title,
     updatedAt: conversation.updatedAt,
     blankArtifact: conversation.blankArtifact,
     ...(last && { lastTurn: { id: last.id, status: last.status } }),
   };
 }
 
-export async function openDesignWindow({
-  lease,
-  conversation,
-  title,
-  readConversation,
-  hidden = false,
-}: {
+export interface OpenDesignWindowInput {
   lease: OfficialActivationLease;
   conversation: Conversation & {
     blankArtifact: DesignWindowConversation["blankArtifact"];
@@ -65,9 +64,28 @@ export async function openDesignWindow({
   title: string;
   readConversation(): Promise<Conversation | undefined>;
   hidden?: boolean;
-}) {
+  /** Prefer full-page bounds (automatically enabled for Whiteboard artifacts). */
+  fullPage?: boolean;
+}
+
+/**
+ * Opens or focuses the standalone editor window for a Frame 0.2.99 artifact
+ * (Design, Slides, or Whiteboard).
+ */
+export async function openDesignWindow({
+  lease,
+  conversation,
+  title,
+  readConversation,
+  hidden = false,
+  fullPage,
+}: OpenDesignWindowInput) {
+  const effectiveKind = blankArtifactEffectiveKind(conversation.blankArtifact);
+  const frameDescriptor = officialFrameTypeForConversation(conversation);
+  const opensFullPage = fullPage ?? frameDescriptor?.opensFullPage === true;
+  const label = frameDescriptor?.title ?? "Design";
   const unavailable = () =>
-    new Error("This Design window is no longer available.");
+    new Error(`This ${label} window is no longer available.`);
   if (!lease.current()) throw unavailable();
   const target = {
     conversationId: conversation.id,
@@ -97,16 +115,19 @@ export async function openDesignWindow({
   const window = new BrowserWindow({
     show: false,
     ...(hidden ? { focusable: false, skipTaskbar: true } : {}),
-    width: 1100,
-    height: 760,
-    minWidth: 400,
+    width: opensFullPage ? 1280 : 1100,
+    height: opensFullPage ? 840 : 760,
+    minWidth: opensFullPage ? 640 : 400,
     minHeight: 420,
     title,
     backgroundColor: dark ? "#181817" : "#f8f8f6",
     autoHideMenuBar: true,
     webPreferences: {
       ...extraPagePreferences(dirname, "design-window-preload.cjs"),
-      additionalArguments: [designWindowArgument + JSON.stringify(context)],
+      additionalArguments: [
+        designWindowArgument + JSON.stringify(context),
+        `--claudex-frame-kind=${effectiveKind}`,
+      ],
     },
   });
   const contents = window.webContents;
@@ -129,7 +150,7 @@ export async function openDesignWindow({
     if (!live()) return;
     if (
       !next ||
-      !isOwnedDesign(next, owner, org) ||
+      !isOwnedFrameArtifact(next, owner, org) ||
       next.blankArtifact.id !== target.artifactId
     ) {
       window.destroy();
@@ -137,7 +158,9 @@ export async function openDesignWindow({
     }
     current = next;
     const projected = windowConversation(next);
+    if (metadata.title !== projected.title) window.setTitle(projected.title);
     if (
+      metadata.title === projected.title &&
       metadata.updatedAt === projected.updatedAt &&
       metadata.lastTurn?.id === projected.lastTurn?.id &&
       metadata.lastTurn?.status === projected.lastTurn?.status
@@ -162,7 +185,7 @@ export async function openDesignWindow({
         if (pendingRead !== request) return;
         pendingRead = undefined;
         if (live())
-          console.error("Could not refresh the Design conversation:", error);
+          console.error(`Could not refresh the ${label} conversation:`, error);
       });
   };
   const stopUpdates = onAppEvent((event) => {
@@ -221,7 +244,9 @@ export async function openDesignWindow({
         window.setOpacity(0);
         window.setIgnoreMouseEvents(true);
         window.showInactive();
-      } else window.show();
+      } else {
+        window.show();
+      }
       return window;
     })
     .catch((error: unknown) => {
@@ -231,3 +256,6 @@ export async function openDesignWindow({
   designs.set(target.artifactId, ready);
   return ready;
 }
+
+/** Generalized alias for opening Design, Slides, or Whiteboard Frame windows. */
+export const openFrameArtifactWindow = openDesignWindow;

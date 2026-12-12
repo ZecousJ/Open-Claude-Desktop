@@ -1,0 +1,101 @@
+{
+  "version": "18.35363.2",
+  "commit": "46c892d3651cef29a7cebafbbdd8b13e91f4be30",
+  "buildId": "18.35363.2-46c892d365",
+  "eipcUuid": "c7ffe15e-17f6-65bd-8514-a9166dbe74e3",
+  "entry": "assets/v1/index-D4cbgaZ8.js",
+  "entryStylesheets": [
+    "assets/v1/shared-frame-tYvYS5Lv.css",
+    "assets/v1/shared-styles-CNVwaWaA.css",
+    "assets/v1/c6a992d55-x6jr7I9j.css"
+  ],
+  "frameShellEntry": "assets/v1/frame-shell-09-tP8zc.js",
+  "assetsV1": {
+    "count": 7974,
+    "catalogSha256": "b4ecf085ee4955a69d394545e50854938ebb786b032b4e68625c331162ccac86"
+  },
+  "files": {
+    "ion-dist/index.html": {
+      "bytes": 101474,
+      "sha256": "4deee53295d1e8f03ccb82229919dc005e81f875a402f2c776b525181d05d6ea"
+    },
+    "ion-dist/frame-shell.html": {
+      "bytes": 40753,
+      "sha256": "3d9424b931c8111711d882dcde61bc5c4b62ceaff293b992e554d8ac800ae596"
+    },
+    "ion-dist/frame-connect.html": {
+      "bytes": 1635,
+      "sha256": "bbe071fe4b57b190c024a24a1ac14d4ae5100bca78bc62352aba58daa4bd27a6"
+    },
+    "ion-dist/frame-manage.html": {
+      "bytes": 1632,
+      "sha256": "b65df79630826ab99aca12d621b438108d06a091c626a5c2d03aa4f1d9728b15"
+    },
+    "ion-dist/client-shell-v1.html": {
+      "bytes": 1657,
+      "sha256": "a2d11da08e6a8fd1b291726d54bf9b15eb769b85d89c50b36cd8ac588d16006f"
+    },
+    "app/.vite/build/mainView.js": {
+      "bytes": 333623,
+      "sha256": "73c42b2207263548a8ff8275e026ce07eb021724dab440efdfc0835c905da505"
+    },
+    "app/.vite/build/artifactAppWindow.js": {
+      "bytes": 17320,
+      "sha256": "977f7c6feb3d1c3a1400330d2f1c91da6c64516bccc46f4d7e0b8fe1d287d744"
+    },
+    "app/.vite/build/mainWindow.js": {
+      "bytes": 90634,
+      "sha256": "4165b6c9d2ac3629114e37b01e6b3ad6c3bc7684b70e41803e454d8b8de1e914"
+    },
+    "app/.vite/build/quickWindow.js": {
+      "bytes": 87997,
+      "sha256": "8e6212afd5ff270d97d118e04feb595b1e38ebe42dd9e2ff27af58ff7b5a81f7"
+    },
+    "app/.vite/build/index.chunk-CXLdTMNZ.js": {
+      "bytes": 29748,
+      "sha256": "06a43f7f736f88788506758ea20c49345ebc8ccff36d92adb4ee09d9ebcf287c"
+    },
+    "app/.vite/build/index.chunk-DwvPO9uL.js": {
+      "bytes": 1276,
+      "sha256": "b92f690ec1aafcaa63c9daf0cf83e6c26b2288843da33e03648802ee8b425085"
+    },
+    "app/.vite/renderer/main_window/index.html": {
+      "bytes": 13357,
+      "sha256": "c3cf1d662326e0ab226425687a0591b2289834152f144ac2cddee51f2f9386bb"
+    },
+    "app/.vite/renderer/main_window/assets/MainWindowPage-B5WKAdVk.js": {
+      "bytes": 66924,
+      "sha256": "1f5bbfc99da76c6c191d6d1474fe980eb6c3370ca2d8b815b382bf974397e1a9"
+    },
+    "app/.vite/renderer/main_window/assets/main-CHUUuL33.js": {
+      "bytes": 87043,
+      "sha256": "d885f6f47658869dc469895e5ebf3f9bf8483ec78b2203c17e0df090b21dadca"
+    },
+    "app/.vite/renderer/quick_window/quick-window.html": {
+      "bytes": 381805,
+      "sha256": "88e7784983e1f298bf7965d1db0fb510a843d65d2fd8d1cfe2035dcc29063953"
+    }
+  },
+  "retained": {
+    "bootstrap-defaults.json": {
+      "bytes": 1216731,
+      "sha256": "e75a70118f968641ce61094d4be6763bf4ff58de55bbddb9476b38704cc4ba61"
+    },
+    "capabilities.json": {
+      "bytes": 10764,
+      "sha256": "bd1427c6aeccccc92d20ed40db65ea8b21ea85deb3615ca490c8e2a696373097"
+    },
+    "display-settings.json": {
+      "bytes": 373,
+      "sha256": "5cb8b5eaec3f6a54b76dc4a4962c5bf7a1b9f026e98c6ff3af9640b2dcd12f37"
+    },
+    "code-transcript.cjs": {
+      "bytes": 3925,
+      "sha256": "efbd183fd41dfe359386a973b083348a1626a0190f664f9d80e5cbaa40ef9878"
+    },
+    "transcript.cjs": {
+      "bytes": 15472,
+      "sha256": "5e62ba69581b8904cb94e40afd97040df20a287b7c0ec6a36ae0bf995cd23c02"
+    }
+  }
+}

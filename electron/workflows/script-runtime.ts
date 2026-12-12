@@ -1,9 +1,7 @@
-import variant from "@jitl/quickjs-singlefile-cjs-release-sync";
-import {
-  newQuickJSWASMModuleFromVariant,
-  newVariant,
-  type QuickJSContext,
-  type QuickJSHandle,
+import type {
+  QuickJSContext,
+  QuickJSHandle,
+  QuickJSWASMModule,
 } from "quickjs-emscripten-core";
 
 const executionSliceMs = 200;
@@ -11,11 +9,16 @@ const heapLimitBytes = 16 * 1024 * 1024;
 // The pinned QuickJS build reserves a 5 MiB C stack before the heap.
 const wasmMemoryPages = (heapLimitBytes + 5 * 1024 * 1024) / (64 * 1024);
 
-function unwrapVariant(imported: typeof variant | { default: typeof variant }) {
+function unwrapVariant<T extends object>(imported: T | { default: T }): T {
   return "default" in imported ? imported.default : imported;
 }
 
 export async function workflowRuntimeFactory() {
+  const [{ default: variant }, { newQuickJSWASMModuleFromVariant, newVariant }] =
+    await Promise.all([
+      import("@jitl/quickjs-singlefile-cjs-release-sync"),
+      import("quickjs-emscripten-core"),
+    ]);
   // This build's QuickJS allocator cannot count aggregate allocations.
   // Fixed memory also keeps heap views valid while running pending jobs.
   const wasmMemory = new WebAssembly.Memory({
@@ -28,7 +31,7 @@ export async function workflowRuntimeFactory() {
   return () => workflowRuntime(module);
 }
 
-function workflowRuntime(module: Awaited<ReturnType<typeof newQuickJSWASMModuleFromVariant>>) {
+function workflowRuntime(module: QuickJSWASMModule) {
   const vm = module.newContext();
   const { runtime } = vm;
   runtime.setMemoryLimit(heapLimitBytes);

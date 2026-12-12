@@ -157,8 +157,20 @@ function CheckoutWindow({ bridge }: { bridge: CheckoutWindowBridge }) {
 
 async function start() {
   const bridge = window.checkoutWindow;
+  const inline = window.parent !== window && location.pathname === "/__claudex/billing/checkout.html";
+  if (!bridge && !inline) return;
+  if (inline) document.documentElement.classList.add("billing-embedded");
+  const locale = inline
+    ? new URLSearchParams(location.search).get("locale") ?? initialLocale()
+    : initialLocale();
+  await setLocale(locale).catch(() => {});
+  if (inline) {
+    const { mountInlineBilling } = await import("./inline-billing");
+    await mountInlineBilling(document.getElementById("root")!);
+    startDomTranslation();
+    return;
+  }
   if (!bridge) return;
-  await setLocale(initialLocale()).catch(() => {});
   createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <CheckoutWindow bridge={bridge} />

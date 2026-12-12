@@ -12,13 +12,14 @@ import { describeSub2ApiRefusal } from "../../server/sub2api-errors";
 import { Sub2ApiError } from "./http";
 import { deviceKeysOffMessage, noModelsMessage } from "./identity-support";
 import { legacyProvision, planChoice, registerDevice } from "./provision";
-import { sub2apiProviderId } from "./backend-support";
+import { publishedCatalog, sub2apiProviderId } from "./backend-support";
 import { protocolFor } from "./backend-support";
 import { otherGroups } from "./backend-support";
 import { registrationsPerMinute } from "./backend-support";
 import { reconnectMessage } from "./backend-support";
 import { withoutPlan } from "./backend-support";
 import { offline } from "./backend-support";
+import type { RemoteReply } from "../engine/provider-service-client";
 import type { RemoteBackend } from "./backend";
 import type { KeyStore } from "./backend";
 
@@ -27,10 +28,16 @@ export async function load(
   keys: KeyStore,
   current?: AccountOperationCurrent,
 ): Promise<Provider> {
+  const perfTrace = process.env.CLAUDEX_PERF_TRACE === "1";
+  const perfT0 = perfTrace ? performance.now() : 0;
+  const perfMark = (step: string) => {
+    if (perfTrace) console.log(`[perf] backend.load ${step}: +${Math.round(performance.now() - perfT0)}ms`);
+  };
   let diagnosticPhase = "backend.service_kind";
   try {
   assertAccountOperationCurrent(current);
   const kind = this.kind ?? await this.accounts.serviceKind();
+  perfMark("serviceKind");
   assertAccountOperationCurrent(current);
   this.kind = kind;
   if (this.kind === "legacy") return this.loadLegacy(keys, current);
@@ -38,6 +45,7 @@ export async function load(
   try {
   diagnosticPhase = "backend.bootstrap";
     boot = await this.bootstrap.fetch(current);
+    perfMark("bootstrap");
     assertAccountOperationCurrent(current);
   } catch (error) {
     assertAccountOperationCurrent(current);
@@ -58,6 +66,21 @@ export async function load(
   const missingGroupKey = (boot?.device?.keys ?? []).some(
     (key) => !key.primary && !held(groupKeyId(sub2apiProviderId, key.groupId)),
   );
+  // If the shared vault is verified as owned by this account+service and holds
+  // every required key, skip redundant POST /claudex/devices on warm restart.
+  if (
+    !this.registered &&
+    keys.canPersist &&
+    inVault &&
+    !missingGroupKey &&
+    !withoutPlan(boot) &&
+    boot?.plan &&
+    boot.device &&
+    !boot.device.reprovisionNeeded &&
+    this.vaultOwnedByCurrentAccount()
+  ) {
+    this.registered = true;
+  }
   // An account without a plan group holds no key: once this sign-in
   // registered (which deleted any key it held), nothing calls for another
   // registration until a group fits (the web device has no row then, so
@@ -72,6 +95,7 @@ export async function load(
         missingGroupKey));
   diagnosticPhase = "backend.register";
   const registration = register ? await this.register(current) : undefined;
+  perfMark(register ? "register" : "register-skipped");
   assertAccountOperationCurrent(current);
   const plan = registration?.plan ?? boot?.plan;
   diagnosticPhase = "backend.public_settings";
@@ -109,10 +133,17 @@ export async function load(
         platform,
         protocol,
       }));
-  const catalog =
-    boot?.features.modelCatalog && boot.models ? boot.models : null;
   diagnosticPhase = "backend.models";
-  return this.readModels(keys, provider, catalog, current);
+  const result = await this.readModels(keys, provider, publishedCatalog(boot), current);
+  assertAccountOperationCurrent(current);
+  if (boot && !this.problem && keys.canPersist && keys.has) {
+    this.writeStartupCache([
+      provider.id,
+      ...this.groups.map((group) => groupKeyId(provider.id, group.groupId)),
+    ]);
+  }
+  perfMark("readModels");
+  return result;
   } catch (error) { noteActivationPhase(error, diagnosticPhase); throw error; }
 }
 
@@ -138,6 +169,8 @@ export async function openWithoutPlan(
     : !!this.memoryKey;
   if (held) await this.storeKey(keys, provider, "", current);
   assertAccountOperationCurrent(current);
+  this.clearVaultOwner();
+  this.clearStartupCache();
   this.problem = {
     status: 200,
     code: "NO_MODELS",
@@ -219,8 +252,34 @@ export async function readModels(
   let diagnosticPhase = "backend.remote_models";
   try {
   assertAccountOperationCurrent(current);
-  const reply = await keys.remote(provider, "models", this.memoryKey, current);
-  assertAccountOperationCurrent(current);
+  let reply: RemoteReply;
+  let prefetchedSecondary: Array<RemoteReply | undefined> | undefined;
+  if (this.groups.length > 0 && this.plan && keys.remoteBatch) {
+    const requests = [
+      { provider, route: "models" as const, apiKey: this.memoryKey },
+      ...this.groups.map((group) => {
+        const keyId = groupKeyId(provider.id, group.groupId);
+        return {
+          provider: { ...provider, id: keyId, protocol: group.protocol },
+          route: "models" as const,
+          apiKey: this.memoryGroupKeys[keyId] ?? "",
+        };
+      }),
+    ];
+    const settled = await keys.remoteBatch(requests, current);
+    assertAccountOperationCurrent(current);
+    const first = settled[0];
+    if (!first || first.status === "rejected") {
+      throw first?.status === "rejected" ? first.reason : Error("Primary model read failed.");
+    }
+    reply = first.value;
+    prefetchedSecondary = settled
+      .slice(1)
+      .map((item) => (item.status === "fulfilled" ? item.value : undefined));
+  } else {
+    reply = await keys.remote(provider, "models", this.memoryKey, current);
+    assertAccountOperationCurrent(current);
+  }
   if (reply.ok && reply.models) {
     // The key passed the service's balance, plan and limit checks.
     this.usage.clearRefusal();
@@ -229,7 +288,9 @@ export async function readModels(
       keys,
       provider,
       catalog,
-      reply.models, current,
+      reply.models,
+      current,
+      prefetchedSecondary,
     );
     assertAccountOperationCurrent(current);
     const met = catalogForModels(catalog, listed);
@@ -258,6 +319,8 @@ export async function readModels(
     if (this.problem.exceeded) this.usage.recordRefusal(this.problem);
   }
   this.provider = provider;
+  if ((reply.ok && !provider.models.length) || reply.status === 401 || reply.status === 403)
+    this.clearStartupCache();
   return provider;
   } catch (error) { noteActivationPhase(error, diagnosticPhase); throw error; }
 }
@@ -274,6 +337,7 @@ export async function groupModels(
   catalog: ClaudexBootstrap["models"] | null,
   planModels: string[],
   current?: AccountOperationCurrent,
+  prefetchedSecondary?: Array<RemoteReply | undefined>,
 ) {
   assertAccountOperationCurrent(current);
   delete provider.routes;
@@ -293,16 +357,28 @@ export async function groupModels(
       models: planModels,
     },
   ];
-  for (const group of this.groups) {
-    const keyId = groupKeyId(provider.id, group.groupId);
-    const reply = await keys
-      .remote(
-        { ...provider, id: keyId, protocol: group.protocol },
-        "models",
-        this.memoryGroupKeys[keyId] ?? "", current,
-      )
-      .catch(() => undefined);
-    assertAccountOperationCurrent(current);
+  const secondaryReplies = prefetchedSecondary
+    ? this.groups.map((group, index) => ({
+        group,
+        keyId: groupKeyId(provider.id, group.groupId),
+        reply: prefetchedSecondary[index],
+      }))
+    : await Promise.all(
+        this.groups.map(async (group) => {
+          const keyId = groupKeyId(provider.id, group.groupId);
+          const reply = await keys
+            .remote(
+              { ...provider, id: keyId, protocol: group.protocol },
+              "models",
+              this.memoryGroupKeys[keyId] ?? "",
+              current,
+            )
+            .catch(() => undefined);
+          return { group, keyId, reply };
+        }),
+      );
+  assertAccountOperationCurrent(current);
+  for (const { group, keyId, reply } of secondaryReplies) {
     if (reply?.ok && reply.models) {
       groups.push({ ...group, keyId, primary: false, models: reply.models });
       continue;

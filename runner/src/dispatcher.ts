@@ -38,6 +38,7 @@ import {
   closeOfficialCodeTerminals,
   closeOfficialCodeTerminalsForTab,
 } from "./official-code-terminals";
+import { clearOfficialCoworkWarmForStore } from "./official-cowork-warm";
 
 const compressBody = promisify(gzip);
 
@@ -98,6 +99,8 @@ export interface DispatcherOptions {
   forget?(userId: number): void;
   /** Sends the user's waiting events now (before a result). */
   flush?(userId: number): void;
+  /** Sends every user's waiting events now (before shutdown). */
+  flushAll?(): void;
   maxEngines?: number;
   maxUsers?: number;
   guard?: GuardOptions;
@@ -176,6 +179,8 @@ export class Dispatcher {
   reserved = new Map<number, number>();
   slotLock: Promise<unknown> = Promise.resolve();
   private sweeper?: NodeJS.Timeout;
+  private drainTimer?: NodeJS.Timeout;
+  private stopping = false;
   draining = false;
   admitWhileDraining = false;
   private drained?: () => void;
@@ -223,9 +228,18 @@ export class Dispatcher {
     this.sweeper.unref?.();
   }
   async stop() {
+    this.stopping = true;
     clearInterval(this.sweeper);
     this.sweeper = undefined;
+    clearInterval(this.drainTimer);
+    this.drainTimer = undefined;
     this.abortRelayedCalls();
+    // Flush any buffered SSE events BEFORE closing contexts (which calls hub.forget).
+    this.options.flushAll?.();
+    for (const ctx of this.contexts.values()) {
+      this.options.flush?.(ctx.userId);
+      if (ctx.store) clearOfficialCoworkWarmForStore(ctx.store);
+    }
     const closingShells: Promise<WebAppContext>[] = [];
     for (const opening of this.opening.values()) {
       if (opening.shellContext) closingShells.push(opening.context);
@@ -235,6 +249,19 @@ export class Dispatcher {
       [...closingShells, ...[...this.contexts.values()].map((ctx) => ctx.close())],
     );
     this.contexts.clear();
+  }
+
+  /** Reconciles quarantined CloudStore writes on all live contexts after link reconnect. */
+  async reconcileStores() {
+    await Promise.allSettled(
+      [...this.contexts.values()].map(async (ctx) => {
+        if (ctx.closed || ctx.closedFlag || ctx.signedOut) return;
+        const reconciled = await ctx.store?.reconcileUncertainWrites?.();
+        if (!reconciled || ctx.closed || ctx.closedFlag || ctx.signedOut) return;
+        if (reconciled.settings) ctx.settingsListeners?.emit(ctx.store.settings);
+        if (reconciled.conversations.length > 0) ctx.push({ type: "resync" });
+      }),
+    );
   }
 
   get users() {
@@ -348,9 +375,13 @@ export class Dispatcher {
       controller?.signal.aborted ||
       this.cancelled.delete(frame.id) ||
       generation !== this.connectionGeneration
-    ) return;
+    ) {
+      if (this.draining && !this.stopping) queueMicrotask(() => void this.sweep());
+      return;
+    }
     this.options.flush?.(frame.user.id);
     this.options.link.send(result);
+    if (this.draining && !this.stopping) queueMicrotask(() => void this.sweep());
   }
 
   cancel(id: string) {
@@ -425,6 +456,9 @@ export class Dispatcher {
     this.draining = true;
     this.admitWhileDraining = admitNew;
     this.drained = done;
+    clearInterval(this.drainTimer);
+    this.drainTimer = setInterval(() => void this.sweep(), 250);
+    this.drainTimer.unref?.();
     void this.sweep();
   }
 
@@ -448,8 +482,11 @@ export class Dispatcher {
     }
     if (
       this.draining &&
+      !this.stopping &&
       ![...this.contexts.values()].some((ctx) => ctx.busy())
     ) {
+      clearInterval(this.drainTimer);
+      this.drainTimer = undefined;
       await this.stop();
       const done = this.drained;
       this.drained = undefined;

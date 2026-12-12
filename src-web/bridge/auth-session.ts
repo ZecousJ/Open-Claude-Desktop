@@ -215,7 +215,7 @@ export function fromTab(this: WebAuth, data: unknown) {
       next.expiresAt >= mine.expiresAt
     ) {
       const updated = { ...mine, accessToken: next.accessToken, expiresAt: next.expiresAt };
-      this.set(updated, mine.sessionId !== undefined ? { epoch: this.sessionEpoch, session: mine } : undefined);
+      this.set(updated, { epoch: this.sessionEpoch, session: mine });
     }
   } else if (message.type === "signed-out" && this.session) {
     // Another tab's account ending leaves this tab's alone.

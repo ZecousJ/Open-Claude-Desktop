@@ -49,13 +49,8 @@ export async function desktopRemoteCodeRoute(
   const controller = ctx.officialRemoteCode;
   const account = ctx.account();
   const method = req.method ?? "GET";
-  if (!controller || !account || !supported(method)) return false;
+  if (!account || !supported(method)) return false;
   const organization = organizationUuid(account.id);
-  let controls = accountControls.get(controller);
-  if (!controls) {
-    controls = new EventTarget();
-    accountControls.set(controller, controls);
-  }
   const current = () => {
     if (
       res.destroyed ||
@@ -66,6 +61,7 @@ export async function desktopRemoteCodeRoute(
   };
   const environmentsPath = `/v1/environment_providers/private/organizations/${organization}/environments`;
   if (
+    (controller || ctx.officialDesktopCloudCode || (!ctx.readOnly && ctx.localCall)) &&
     method === "GET" &&
     (url.pathname === environmentsPath ||
       url.pathname.startsWith(environmentsPath + "/env_bridge_"))
@@ -85,7 +81,7 @@ export async function desktopRemoteCodeRoute(
           listCloudEnvironments: () =>
             ctx.officialDesktopCloudCode?.listCloudEnvironments() ??
             Promise.resolve([]),
-          listRemoteCodeEnvironments: () => controller.environments(current),
+          listRemoteCodeEnvironments: controller ? () => controller.environments(current) : undefined,
         },
       },
       async () => null,
@@ -101,7 +97,12 @@ export async function desktopRemoteCodeRoute(
       return true;
     }
   }
-  if (!usesRemoteCodeSessions(method, url.pathname, url.search)) return false;
+  if (!controller || !usesRemoteCodeSessions(method, url.pathname, url.search)) return false;
+  let controls = accountControls.get(controller);
+  if (!controls) {
+    controls = new EventTarget();
+    accountControls.set(controller, controls);
+  }
   const path = url.pathname + url.search;
   const suppliedOrg = req.headers["x-organization-uuid"];
   const source = req.headers.referer;

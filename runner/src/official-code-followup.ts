@@ -182,6 +182,7 @@ const codeControl = z
                 z
                   .object({
                     subtype: z.literal("interrupt"),
+                    spare_background_tasks: z.boolean().optional(),
                     cancel_queued: z.literal(true).optional(),
                     queued_message_uuid: z.string().uuid().optional(),
                     turn_target: interruptTargetSchema.optional(),

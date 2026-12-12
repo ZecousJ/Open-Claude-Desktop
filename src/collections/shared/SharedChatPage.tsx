@@ -8,6 +8,7 @@ import type {
   SharedChatContent,
 } from "../../../shared/sharing-api";
 import type { Conversation } from "../../../shared/types";
+import type { SnapshotAttachment } from "../../../shared/sharing";
 import { Markdown } from "../../ui/components";
 import { AssistantMessage } from "../../transcript/AssistantMessage";
 import { useApp } from "../../app/AppContext";
@@ -15,6 +16,41 @@ import { onSharedChatRequest, sharedChatRequest } from "../open-requests";
 import { ReportChatDialog } from "./ReportChatDialog";
 import "./shared.css";
 import { SharedArtifactEditor } from "./SharedArtifactEditor";
+
+function SharedAttachments({ attachments }: { attachments?: SnapshotAttachment[] }) {
+  if (!attachments?.length) return null;
+  return (
+    <ul className="shared-attachments">
+      {attachments.map((attachment, index) => (
+        <li key={index}>
+          {attachment.mime && (
+            <img
+              src={`data:${attachment.mime};base64,${attachment.data}`}
+              alt={attachment.name}
+              loading="lazy"
+            />
+          )}
+          <button type="button" className="secondary" onClick={() => {
+            const bytes = Uint8Array.from(atob(attachment.data), (char) => char.charCodeAt(0));
+            const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = attachment.name;
+            document.body.append(link);
+            try {
+              link.click();
+            } finally {
+              link.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+          }}>
+            {t("Download")} {attachment.name}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** Whether the signed-in account shared this chat itself. */
 export function sharedByMe(
@@ -131,11 +167,11 @@ export function SharedChatPage() {
                 <strong>Shared by {chat.owner || "someone"}.</strong>{" "}
                 {chat.owner
                   ? formatText(
-                      "This is a copy of a chat between Claudex and {sharedBy}. Content may include unverified or unsafe content that does not represent the views of Claudex. Shared snapshot may contain attachments and data not displayed here.",
+                      "This is a copy of a chat between Claudex and {sharedBy}. Content may include unverified or unsafe content that does not represent the views of Claudex.",
                       { sharedBy: chat.owner },
                     )
                   : t(
-                      "This is a copy of a chat between Claudex and a user. Content may include unverified or unsafe content that does not represent the views of Claudex. Shared snapshot may contain attachments and data not displayed here.",
+                      "This is a copy of a chat between Claudex and a user. Content may include unverified or unsafe content that does not represent the views of Claudex.",
                     )}
               </p>
               {chat.reportable && token && (
@@ -166,7 +202,8 @@ export function SharedChatPage() {
               message.role === "user" ? (
                 <div className="turn" key={index}>
                   <div className="user-message">
-                    <div>{message.text}</div>
+                    {message.text && <div>{message.text}</div>}
+                    <SharedAttachments attachments={message.attachments} />
                   </div>
                 </div>
               ) : (
@@ -186,6 +223,7 @@ export function SharedChatPage() {
                         </div>
                       </AssistantMessage>
                     )}
+                    <SharedAttachments attachments={message.attachments} />
                   </div>
                 </div>
               ),

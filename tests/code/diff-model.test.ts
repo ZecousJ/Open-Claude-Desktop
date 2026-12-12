@@ -11,8 +11,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
+  changedRanges,
   diffTotals,
   fileChangeDiff,
+  hideWhitespaceChanges,
   parseUnifiedDiff,
 } from "../../shared/diff-model";
 
@@ -438,3 +440,60 @@ test("Codex event paths override identities in a real Git patch", () =>
     assert.equal(file.additions, 1);
     assert.equal(file.deletions, 1);
   }));
+
+test("single-table changedRangesPair matches independent changedRanges and respects wordChanges: false", () => {
+  const pairs: [string, string][] = [
+    ["  const oldValue = compute(a, b, c);", "  const newValue = compute(a, x, c);"],
+    ["foo bar baz qux", "foo baz bar qux"],
+    ["    return value ?? fallback;", "    return nextValue ?? fallback;"],
+    ["中文变量 = 1 + 2;", "中文变量 = 1 + 3;"],
+    ["identical line", "identical line"],
+    ["completely different abc", "xyz 123 456"],
+  ];
+  const patch = [
+    "diff --git a/sample.ts b/sample.ts",
+    "--- a/sample.ts",
+    "+++ b/sample.ts",
+    `@@ -1,${pairs.length} +1,${pairs.length} @@`,
+    ...pairs.flatMap(([a, b]) => [`-${a}`, `+${b}`]),
+  ].join("\n");
+  const withWords = parseUnifiedDiff(patch, "", { wordChanges: true })[0];
+  const withoutWords = parseUnifiedDiff(patch, "", { wordChanges: false })[0];
+  for (const line of withoutWords.hunks[0].lines) {
+    assert.equal(line.changed, undefined);
+  }
+  const lines = withWords.hunks[0].lines;
+  for (let idx = 0; idx < pairs.length; idx++) {
+    const del = lines[idx * 2];
+    const add = lines[idx * 2 + 1];
+    const expRemoved = changedRanges(del.text, add.text);
+    const expInserted = changedRanges(add.text, del.text);
+    const size = (r: [number, number][]) => r.reduce((s, [f, t]) => s + t - f, 0);
+    if (
+      size(expRemoved) < del.text.trim().length ||
+      size(expInserted) < add.text.trim().length
+    ) {
+      assert.deepEqual(del.changed, expRemoved);
+      assert.deepEqual(add.changed, expInserted);
+    } else {
+      assert.equal(del.changed, undefined);
+      assert.equal(add.changed, undefined);
+    }
+  }
+  const wsPatch = [
+    "diff --git a/ws.ts b/ws.ts",
+    "--- a/ws.ts",
+    "+++ b/ws.ts",
+    "@@ -1,3 +1,3 @@",
+    "-  const a = 1;",
+    "-  const b = 2;",
+    "+    const a = 1;",
+    "+  const b = 3;",
+    "   return a + b;",
+  ].join("\n");
+  const hidden = hideWhitespaceChanges(parseUnifiedDiff(wsPatch)[0]);
+  assert.ok(hidden);
+  assert.equal(hidden.additions, 1);
+  assert.equal(hidden.deletions, 1);
+  assert.equal(hidden.hunks[0].lines[0].kind, "context");
+});

@@ -229,3 +229,51 @@ test("source errors sanitized; activation retirement after each await prevents d
     if (step === "inventory") assert.equal(g.calls.length, 1);
   }
 });
+
+test("conversationSearchMatches fast path matches exact Unicode reference across ASCII, CJK, emoji, and case expansion", () => {
+  const reference = (text: string, query: string) => {
+    const starts: number[] = [],
+      ends: number[] = [];
+    let folded = "",
+      offset = 0;
+    for (const char of text) {
+      const lower = char.toLocaleLowerCase();
+      folded += lower;
+      for (let i = 0; i < lower.length; i++) {
+        starts.push(offset);
+        ends.push(offset + char.length);
+      }
+      offset += char.length;
+    }
+    const needle = query.toLocaleLowerCase();
+    const out: { start: number; end: number }[] = [];
+    if (!needle) return out;
+    for (
+      let at = folded.indexOf(needle);
+      at >= 0 && out.length < 200;
+      at = folded.indexOf(needle, at + needle.length)
+    ) {
+      const range = { start: starts[at], end: ends[at + needle.length - 1] };
+      if (out.at(-1)?.end !== range.end) out.push(range);
+    }
+    return out;
+  };
+  const cases: [string, string][] = [
+    ["Hello World hello HELLO", "hello"],
+    ["Claudex 余额显示与骨架加载 Skeleton 余额显示", "余额显示"],
+    ["Claudex 余额显示与骨架加载 Skeleton 余额显示", "skeleton"],
+    ["İ 😀 Search İ İstanbul search", "search"],
+    ["Straße STRASSE ß", "ss"],
+    ["日本語カタカナ한글 ASCII 123", "한글"],
+    ["a".repeat(500), "a"],
+    ["", "search"],
+    ["hello", ""],
+  ];
+  for (const [text, query] of cases) {
+    assert.deepEqual(
+      conversationSearchMatches(text, query),
+      reference(text, query),
+      `${JSON.stringify(text)} / ${JSON.stringify(query)}`,
+    );
+  }
+});

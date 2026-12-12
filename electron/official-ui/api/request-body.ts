@@ -1,9 +1,11 @@
 import type { IncomingMessage } from "node:http";
+import { gunzipSync } from "node:zlib";
 
 export class RequestBodyError extends Error {
   constructor(
     readonly status: 400 | 413,
     message: string,
+    readonly errorCode?: string,
   ) {
     super(message);
   }
@@ -86,7 +88,35 @@ export async function readBoundedJson(
   req: IncomingMessage,
   maxBytes: number,
 ): Promise<Record<string, unknown>> {
-  const bytes = await readBoundedBytes(req, maxBytes);
+  let bytes = await readBoundedBytes(req, maxBytes);
+  const rawEncoding = req.headers?.["content-encoding"];
+  const encoding = (Array.isArray(rawEncoding) ? rawEncoding[0] : rawEncoding ?? "")
+    .trim()
+    .toLowerCase();
+  if (encoding && encoding !== "identity" && encoding !== "gzip") {
+    throw new RequestBodyError(
+      400,
+      "Unsupported request body encoding.",
+      "request_body_encoding_invalid",
+    );
+  }
+  const isGzip =
+    encoding === "gzip" ||
+    (!encoding && bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b);
+  if (isGzip) {
+    try {
+      bytes = gunzipSync(bytes, { maxOutputLength: maxBytes });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ERR_BUFFER_TOO_LARGE") {
+        throw new RequestBodyError(413, "Request body is too large.");
+      }
+      throw new RequestBodyError(
+        400,
+        "The compressed request body could not be decoded.",
+        "request_body_encoding_invalid",
+      );
+    }
+  }
   try {
     const value: unknown = bytes.length
       ? JSON.parse(bytes.toString("utf8"))

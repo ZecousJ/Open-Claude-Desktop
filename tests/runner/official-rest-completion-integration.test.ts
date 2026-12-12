@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fromBinary, toBinary } from "@bufbuild/protobuf";
 import { createRunnerOfficialAdapter } from "../../runner/src/official-ui-adapter";
 import { organizationUuid } from "../../electron/official-ui/api/context";
@@ -45,7 +45,7 @@ const connectorTool = {
   backend_execution: true,
   is_mcp_app: false,
 };
-function fixture(t: any, enabled = true, connectorMetadata = false) {
+function fixture(t: any, enabled = true, connectorMetadata = false, webSearch = false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rest-integration-"));
   t.after(async () => {
     // These fixtures queue real 500 ms adapter-state saves; keep their owned
@@ -59,6 +59,7 @@ function fixture(t: any, enabled = true, connectorMetadata = false) {
     failSnapshot = false,
     retireSnapshot = false,
     beforeSnapshot: (() => Promise<void>) | undefined;
+  let policyWebSearch = true;
   let catalog: any = {
     defaultModel: "fixture-model",
     items: [
@@ -71,13 +72,17 @@ function fixture(t: any, enabled = true, connectorMetadata = false) {
         hidden: false,
         isDefault: true,
         usageHint: "",
+        ...(webSearch ? { webSearch: "native" } : {}),
       },
     ],
   };
   let finishSend: (value: any) => void = () => {};
+  const background = new Map<string, any>();
   const calls: { method: string; args: unknown[] }[] = [];
   const host: any = {
     allowCompletionConnectorMetadata: connectorMetadata,
+    allowCompletionWebSearch: webSearch,
+    webSearchAllowed: () => policyWebSearch,
     account: () => ({
       id: owner,
       name: "Fixture",
@@ -109,11 +114,11 @@ function fixture(t: any, enabled = true, connectorMetadata = false) {
       if (retireSnapshot) identity++;
       if (failSnapshot) throw Error("synthetic private source failure");
       return {
-        conversations: conversation ? [conversation] : [],
+        conversations: [...background.values(), ...(conversation ? [conversation] : [])],
         projects: [],
       };
     }
-    if (method === "conversationTurns") return { turns: conversation.turns };
+    if (method === "conversationTurns") return { turns: (background.get(String(args[0])) ?? conversation).turns };
     if (method === "mcpServers")
       return { servers: [{
         name: connectorName, displayName: "Fixture Probe", url: connectorUrl,
@@ -126,6 +131,11 @@ function fixture(t: any, enabled = true, connectorMetadata = false) {
     if (method === "modelCatalog") {
       if (catalog instanceof Error) throw catalog;
       return catalog;
+    }
+    if (method === "clientPolicy") return { webSearch: policyWebSearch };
+    if (method === "setConversationWebSearch") {
+      if (conversation && conversation.id === args[0]) conversation.webSearch = Boolean(args[1]);
+      return conversation;
     }
     if (method === "interrupt") return { status: "accepted" };
     if (method === "discardIncognito") { if (!conversation?.incognito) throw Error("not temporary"); conversation = undefined; return; }
@@ -147,7 +157,7 @@ function fixture(t: any, enabled = true, connectorMetadata = false) {
   let adapter = make();
   const base = `/api/organizations/${organizationUuid("one")}/chat_conversations/${conv}`;
   async function run(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PUT" | "PATCH",
     suffix: string,
     value?: any,
     urlbase = base,
@@ -198,9 +208,15 @@ function fixture(t: any, enabled = true, connectorMetadata = false) {
     owner(v: string) {
       owner = v;
     },
-    update(text: string, status = "inProgress") {
+    setPolicyWebSearch(v: boolean) {
+      policyWebSearch = v;
+    },
+    setConversationWebSearch(v: boolean) {
+      if (conversation) conversation.webSearch = v;
+    },
+    update(text: string, status = "inProgress", id = conv) {
       conversation = {
-        id: conv,
+        id,
         title: "Synthetic conversation",
         createdAt: 100,
         updatedAt: 101,
@@ -210,7 +226,7 @@ function fixture(t: any, enabled = true, connectorMetadata = false) {
         sessionAuthors: { ownerAccountUuid: "one" },
         turns: [
           {
-            id: "turn-local",
+            id: id === conv ? "turn-local" : `turn-${id}`,
             createdAt: 101,
             prompt: "Local deterministic test",
             attachments: [],
@@ -221,11 +237,19 @@ function fixture(t: any, enabled = true, connectorMetadata = false) {
       };
     },
     temporary() { conversation.incognito = true; },
+    compact(status = "completed") {
+      conversation.turns.push({ id: "compact", createdAt: 102, prompt: "", attachments: [], items: [], compaction: "manual", status });
+    },
     appendFollowUp() {
       conversation.turns.push({ id: "turn-follow-up", createdAt: 102, prompt: "Local deterministic test", status: "completed", items: [{ id: "answer-follow-up", type: "agentMessage", text: "Saved follow-up" }] });
     },
     finish() {
       finishSend(conversation);
+    },
+    detach(status: "inProgress" | "completed") {
+      conversation.turns[0].status = status;
+      background.set(conversation.id, conversation);
+      conversation = undefined;
     },
     replaceTurn() {
       conversation.turns[0].id = "different-new-turn";
@@ -244,6 +268,28 @@ function fixture(t: any, enabled = true, connectorMetadata = false) {
     },
   };
 }
+
+test("runner appends at the visible Chat leaf after a manual compaction, without edit permissions", async (t) => {
+  const f = fixture(t);
+  f.update("Saved answer", "completed");
+  f.compact("inProgress");
+  const { create_conversation_params, ...draft } = body();
+  const parent = (await f.run("GET", "")).data.current_leaf_message_uuid;
+  const request = { ...draft, parent_message_uuid: parent };
+  assert.equal(parent, "turn-local:assistant");
+  assert.equal((await f.run("POST", "/completion", request)).status, 409);
+  assert.equal(f.sends().length, 0);
+  f.update("Saved answer", "completed");
+  f.compact();
+  const submitted = await f.run("POST", "/completion", request);
+  assert.equal(submitted.status, 200, JSON.stringify(submitted));
+  assert.equal(f.sends().length, 1);
+  f.appendFollowUp();
+  f.finish();
+  const history = await f.run("GET", "");
+  assert.equal(history.data.chat_messages[2].parent_message_uuid, parent);
+  assert.equal(history.data.current_leaf_message_uuid, draft.turn_message_uuids.assistant_message_uuid);
+});
 
 test("original REST retry aliases dispatch the stored prompt through the Chat engine", async (t) => {
   for (const endpoint of ["retry_completion", "retry_completion2"]) {
@@ -342,6 +388,47 @@ test("runner submits a memory-off Chat once and reconnects to the same completio
   f.finish();
   assert.equal(f.sends().length, 1);
 });
+test("expired detached Chat streams release capacity while a running turn retains Stop", async (t) => {
+  const f = fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const start = async (id: string) => {
+    const base = f.base.replace(conv, id);
+    const request = {
+      ...body(),
+      completion_request_id: randomUUID(),
+      turn_message_uuids: { human_message_uuid: randomUUID(), assistant_message_uuid: randomUUID() },
+    };
+    const result = await f.run("POST", "/completion", request, base);
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    f.update("Answer", "inProgress", id);
+    f.finish();
+    await new Promise(resolve => setImmediate(resolve));
+    f.detach(id === conv ? "inProgress" : "completed");
+    return { base, request, poll: `/claudex_completion/${result.data.operation_id}?cursor=0` };
+  };
+  const active = await start(conv);
+  const finished = await start(randomUUID());
+  for (let i = 2; i < 32; i++) await start(randomUUID());
+  const next = f.base.replace(conv, randomUUID());
+  assert.equal((await f.run("POST", "/completion", body(), next)).status, 409);
+  now += 16 * 60_000;
+  const expired = await f.run("GET", active.poll);
+  assert.equal(expired.data.events.at(-1).data.error.type, "completion_outcome_unknown");
+  assert.equal((await f.run("POST", "/completion", body(), next)).status, 200);
+  assert.equal((await f.run("POST", "/stop_response", {
+    completion_request_id: active.request.completion_request_id,
+  })).status, 204);
+  assert.deepEqual(f.calls.filter(call => call.method === "interrupt").map(call => call.args[0]), [conv]);
+  const reopened = await f.run("GET", "", undefined, finished.base);
+  assert.equal(reopened.data.chat_messages.at(-1).text, "Answer");
+  assert.equal(reopened.data.current_leaf_message_uuid, finished.request.turn_message_uuids.assistant_message_uuid);
+  const replay = await f.run("POST", "/completion", finished.request, finished.base);
+  assert.equal(replay.status, 409);
+  assert.equal(replay.data.error.type, "completion_outcome_unknown");
+  assert.equal(f.sends().length, 33);
+});
+
 test("runner semantic and request-alias conflicts never dispatch twice", async (t) => {
   const f = fixture(t);
   await f.run("POST", "/completion", body());
@@ -794,4 +881,339 @@ test("temporary REST sends remain in memory and explicit discard removes them", 
   assert.equal(f.calls.filter(row => row.method === "discardIncognito").length, 1);
   const files = fs.readdirSync(f.root, { recursive: true }).map(String);
   assert.equal(files.some(file => file.includes("receipt")), false);
+});
+
+test("authorized Web engine-chat REST completion accepts web_search_v0 alone and with connectors while strict Web stays closed", async (t) => {
+  const searchTool = { type: "web_search_v0", name: "web_search" };
+
+  const strict = fixture(t, true, true, false);
+  assert.equal((await strict.run("POST", "/completion", { ...body(), tools: [searchTool] })).status, 501);
+  assert.equal(strict.sends().length, 0);
+
+  const searchOnly = fixture(t, true, false, true);
+  assert.equal((await searchOnly.run("POST", "/completion", { ...body(), tools: [connectorTool] })).status, 501);
+  assert.equal((await searchOnly.run("POST", "/completion", { ...body(), tools: [searchTool, connectorTool] })).status, 501);
+  assert.equal(searchOnly.sends().length, 0);
+
+  const denied = fixture(t, true, true, true);
+  denied.setPolicyWebSearch(false);
+  assert.equal((await denied.run("POST", "/completion", { ...body(), tools: [searchTool] })).status, 403);
+  assert.equal(denied.sends().length, 0);
+
+  const f = fixture(t, true, true, true);
+  const first = await f.run("POST", "/completion", { ...body(), tools: [searchTool, connectorTool] });
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  assert.equal(f.sends().length, 1);
+  assert.equal((f.sends()[0].args[0] as { webSearch?: boolean }).webSearch, true);
+  f.update("Web search reply", "completed");
+  f.setConversationWebSearch(true);
+  f.finish();
+  await new Promise((resolve) => setImmediate(resolve));
+  const poll = await f.run("GET", `/claudex_completion/${first.data.operation_id}?cursor=0`);
+  assert.equal(poll.status, 200);
+  assert.equal(poll.data.done, true);
+  assert.equal(poll.data.events.at(-1).event, "message_stop");
+
+  const toggledOff = await f.run("PUT", "?rendering_mode=raw", { settings: { enabled_web_search: false } });
+  assert.equal(toggledOff.status, 200, JSON.stringify(toggledOff.data));
+  assert.equal(toggledOff.data.settings.enabled_web_search, false);
+
+  const { create_conversation_params, ...followUp } = body();
+  const staleSearch = await f.run("POST", "/completion", {
+    ...followUp,
+    completion_request_id: "55555555-5555-4555-8555-555555555555",
+    turn_message_uuids: {
+      human_message_uuid: "66666666-6666-7666-8666-666666666666",
+      assistant_message_uuid: "77777777-7777-7777-8777-777777777777",
+    },
+    tools: [searchTool],
+  });
+  assert.equal(staleSearch.status, 409);
+
+  assert.equal((await strict.run("PUT", "?rendering_mode=raw", { settings: { enabled_web_search: true } })).status, 400);
+  assert.equal((await f.run("PUT", "?rendering_mode=raw", { settings: { enabled_web_search: true, extra: 1 } })).status, 400);
+
+  // Pre-dispatch 409 (staleSearch) did NOT burn the receipt: enabling web search and retrying with the exact same IDs succeeds.
+  const toggledOn = await f.run("PUT", "?rendering_mode=raw", { settings: { enabled_web_search: true } });
+  assert.equal(toggledOn.status, 200);
+  const retriedAfterSearchOn = await f.run("POST", "/completion", {
+    ...followUp,
+    completion_request_id: "55555555-5555-4555-8555-555555555555",
+    turn_message_uuids: {
+      human_message_uuid: "66666666-6666-7666-8666-666666666666",
+      assistant_message_uuid: "77777777-7777-7777-8777-777777777777",
+    },
+    tools: [searchTool],
+  });
+  assert.equal(retriedAfterSearchOn.status, 200, JSON.stringify(retriedAfterSearchOn.data));
+});
+
+test("Web Turn 2+ user message Edit succeeds with chat edit lease, stays 403 without lease, and accepts is_mcp_app + 18.35363.2 mutations", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rest-edit-"));
+  t.after(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const calls: { method: string; args: unknown[] }[] = [];
+  const conversation: any = {
+    id: conv,
+    title: "Multi-turn chat",
+    createdAt: 100,
+    updatedAt: 102,
+    threadId: "fixture-thread",
+    mode: "chat",
+    providerId: "fixture-provider",
+    model: "fixture-model",
+    webSearch: true,
+    research: false,
+    sessionAuthors: { ownerAccountUuid: "one" },
+    turns: [
+      {
+        id: "turn-1",
+        createdAt: 101,
+        prompt: "Turn 1 prompt",
+        attachments: [],
+        status: "completed",
+        items: [{ id: "reply-1", type: "agentMessage", text: "Turn 1 reply" }],
+      },
+      {
+        id: "compact-before-edit", createdAt: 101, prompt: "", attachments: [],
+        items: [], compaction: "manual", status: "completed",
+      },
+      {
+        id: "turn-2",
+        createdAt: 102,
+        prompt: "Turn 2 prompt",
+        attachments: [],
+        status: "completed",
+        items: [{ id: "reply-2", type: "agentMessage", text: "Turn 2 reply" }],
+      },
+    ],
+  };
+  const host: any = {
+    richQuoteActions: true,
+    allowCompletionConnectorMetadata: true,
+    allowCompletionWebSearch: true,
+    webSearchAllowed: () => true,
+    account: () => ({ id: "one", name: "Fixture", email: "fixture@example.invalid" }),
+    settings: () => ({
+      activeProviderId: "fixture-provider",
+      mcpServers: { [connectorName]: { url: connectorUrl } },
+      providers: [{ id: "fixture-provider", name: "Fixture", protocol: "responses", model: "fixture-model", models: ["fixture-model"] }],
+    }),
+    sessionIdentity: () => 1,
+    stateDirectory: () => root,
+    onEvent: () => () => {},
+    appVersion: "test",
+    log() {},
+    createEmptyChat: async (input: any) => ({
+      id: input.id,
+      title: input.title,
+      mode: "chat",
+      providerId: input.provider.id,
+      model: input.model,
+      createdAt: 200,
+      updatedAt: 200,
+      pinned: false,
+      archived: false,
+      turns: [],
+    }),
+  };
+  const dispatch = async (method: string, args: unknown[]) => {
+    calls.push({ method, args });
+    if (method === "snapshot") return { conversations: [conversation], projects: [] };
+    if (method === "conversationTurns") return { turns: conversation.turns, savedBranches: [] };
+    if (method === "modelCatalog")
+      return {
+        defaultModel: "fixture-model",
+        items: [{ id: "fixture-model", displayName: "Fixture", description: "", badges: [], sort: 0, hidden: false, isDefault: true, usageHint: "", webSearch: "native", efforts: ["low", "high"] }],
+      };
+    if (method === "mcpServers")
+      return {
+        servers: [{
+          name: connectorName, displayName: "Fixture Probe", url: connectorUrl, state: "ready",
+          toolList: [{ name: connectorTool.name, enabled: true, definition: { name: connectorTool.name } }],
+        }],
+      };
+    if (method === "editPrompt") return conversation;
+    if (method === "retryResponse") return conversation;
+    if (method === "updateConversation") {
+      Object.assign(conversation, args[1]);
+      return conversation;
+    }
+    if (method === "setConversationResearch") {
+      conversation.research = Boolean(args[1]);
+      return conversation;
+    }
+    if (method === "interrupt") return { status: "accepted" };
+    throw Error("Unexpected mock method " + method);
+  };
+  const adapter = createRunnerOfficialAdapter(
+    host,
+    dispatch,
+    path.resolve("build/official-ui"),
+    { modes: ["chat"] },
+    { allowTextActions: true },
+  );
+  const org = organizationUuid("one");
+  const base = `/api/organizations/${org}/chat_conversations/${conv}`;
+  const editBody = {
+    prompt: "Edited Turn 2 prompt",
+    model: "fixture-model",
+    tools: [{ ...connectorTool, is_mcp_app: true }],
+    attachments: [],
+    files: [],
+    sync_sources: [],
+    rendering_mode: "messages",
+    parent_message_uuid: "turn-1:assistant",
+    turn_message_uuids: {
+      human_message_uuid: "88888888-8888-7888-8888-888888888888",
+      assistant_message_uuid: "99999999-9999-7999-8999-999999999999",
+    },
+    completion_request_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  };
+
+  // Without capabilityLease, Turn 2 edit stays 403 (and does NOT burn receipt).
+  const denied = await adapter({
+    method: "POST",
+    path: base + "/completion",
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify(editBody)),
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(calls.filter((c) => c.method === "editPrompt").length, 0);
+
+  // With capabilityLease, Turn 2 edit succeeds with the SAME UUIDs & is_mcp_app: true!
+  const allowed = await adapter({
+    method: "POST",
+    path: base + "/completion",
+    contentType: "application/json",
+    capabilityLease: "lease-1",
+    body: Buffer.from(JSON.stringify(editBody)),
+  });
+  assert.equal(allowed.status, 200, Buffer.from(allowed.body).toString());
+  const edits = calls.filter((c) => c.method === "editPrompt");
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].args[0], conv);
+  assert.equal(edits[0].args[1], "turn-2");
+  assert.equal(edits[0].args[2], "Edited Turn 2 prompt");
+
+  // Retry > 64 KiB (within 2 MiB limit) succeeds on Web.
+  const largeRetryBody = {
+    prompt: "",
+    model: "fixture-model",
+    tools: [{ ...connectorTool, description: "d".repeat(65_000), is_mcp_app: true }],
+    attachments: [],
+    files: [],
+    sync_sources: [],
+    rendering_mode: "messages",
+    parent_message_uuid: "turn-2:user",
+    paprika_mode: null,
+    turn_message_uuids: {
+      assistant_message_uuid: "bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb",
+    },
+  };
+  assert.ok(Buffer.byteLength(JSON.stringify(largeRetryBody)) > 64 * 1024);
+  conversation.turns.forEach((turn: any) => { turn.status = "completed"; });
+  // Use a fresh adapter so the prior in-memory edit op doesn't block retry.
+  const adapter2 = createRunnerOfficialAdapter(
+    host,
+    dispatch,
+    path.resolve("build/official-ui"),
+    { modes: ["chat"] },
+    { allowTextActions: true },
+  );
+  const bigRetry = await adapter2({
+    method: "POST",
+    path: base + "/retry_completion",
+    contentType: "application/json",
+    capabilityLease: "lease-1",
+    body: Buffer.from(JSON.stringify(largeRetryBody)),
+  });
+  assert.equal(bigRetry.status, 200, Buffer.from(bigRetry.body).toString());
+
+  // PUT ?rendering_mode=raw supports is_starred, name, compass_mode, thinking_mode, effort_level, display_settings,
+  // while rejecting raw project_uuid overrides (project moves must stay on move_many with full project-move guards).
+  for (const payload of [
+    { is_starred: true },
+    { name: "Renamed on raw" },
+    { settings: { thinking_mode: "auto", effort_level: "high" } },
+    { settings: { compass_mode: "advanced" } },
+    { settings: { display_settings: { open_view: { kind: "closed" } } } },
+  ]) {
+    const r = await adapter2({
+      method: "PUT",
+      path: base + "?rendering_mode=raw",
+      contentType: "application/json",
+      body: Buffer.from(JSON.stringify(payload)),
+    });
+    assert.equal(r.status, 200, `${JSON.stringify(payload)} -> ${Buffer.from(r.body).toString()}`);
+  }
+  const rawProjectOverride = await adapter2({
+    method: "PUT",
+    path: base + "?rendering_mode=raw",
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify({ project_uuid: "12345678-1234-4234-8234-1234567890ab" })),
+  });
+  assert.equal(rawProjectOverride.status, 400);
+  assert.equal(conversation.projectId, undefined);
+  assert.equal(conversation.pinned, true);
+  assert.equal(conversation.title, "Renamed on raw");
+  assert.equal(conversation.research, true);
+
+  // Auto-title PUT ?via=auto succeeds for { name } and rejects extra fields.
+  const autoTitle = await adapter2({
+    method: "PUT",
+    path: base + "?via=auto",
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify({ name: "Auto generated title" })),
+  });
+  assert.equal(autoTitle.status, 200, Buffer.from(autoTitle.body).toString());
+  assert.equal(JSON.parse(Buffer.from(autoTitle.body).toString()).uuid, conv);
+  const badAutoTitle = await adapter2({
+    method: "PUT",
+    path: base + "?via=auto",
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify({ is_archived: true })),
+  });
+  assert.equal(badAutoTitle.status, 400);
+
+  // POST .../stop_response?via=join succeeds on Web.
+  const joinStop = await adapter2({
+    method: "POST",
+    path: base + "/stop_response?via=join",
+  });
+  assert.equal(joinStop.status, 204);
+
+  // POST .../reflections/time_spent returns 204 on Web (not 501) and 404 for foreign org.
+  const timeSpent = await adapter2({
+    method: "POST",
+    path: `/api/organizations/${org}/reflections/time_spent`,
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify({ ms: 1000 })),
+  });
+  assert.equal(timeSpent.status, 204);
+  const foreignTimeSpent = await adapter2({
+    method: "POST",
+    path: `/api/organizations/${organizationUuid("other")}/reflections/time_spent`,
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify({ ms: 1000 })),
+  });
+  assert.equal(foreignTimeSpent.status, 404);
+
+  // Eager empty chat creation accepts include_conversation_preferences, paprika_mode, tool_search_mode.
+  const emptyCreate = await adapter2({
+    method: "POST",
+    path: `/api/organizations/${org}/chat_conversations`,
+    contentType: "application/json",
+    body: Buffer.from(JSON.stringify({
+      uuid: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      name: "",
+      model: "fixture-model",
+      include_conversation_preferences: true,
+      paprika_mode: null,
+      tool_search_mode: "on",
+    })),
+  });
+  assert.equal(emptyCreate.status, 200, Buffer.from(emptyCreate.body).toString());
 });

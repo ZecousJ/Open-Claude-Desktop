@@ -341,15 +341,24 @@ test("recorded limit stop reasons remain protocol stop reasons rather than gener
   }
 });
 
-test("search text waits for its own stable citations, preserves Unicode spans and reloads identically", () => {
-  const s = new RestCompletionTextStream({ deferTextForCitations: true });
+test("cited text streams incrementally, attaches final citations with Unicode spans and reloads identically", () => {
+  const s = new RestCompletionTextStream();
   const t = turn(
-    [{ id: "reply", type: "agentMessage", text: "😀 cited" }],
+    [{ id: "reply", type: "agentMessage", text: "😀" }],
     "inProgress",
   );
   s.update(t, "h", "a", "m");
   assert.equal(
     s.events.filter((e) => e.event === "content_block_start").length,
+    1,
+  );
+  assert.equal(reduce(s)[0].text, "😀");
+  assert.deepEqual(reduce(s)[0].citations, []);
+  t.items[0].text = "😀 cited";
+  s.update(t, "h", "a", "m");
+  assert.equal(reduce(s)[0].text, "😀 cited");
+  assert.equal(
+    s.events.filter((e) => e.event === "content_block_retract").length,
     0,
   );
   t.items[0].citations = [
@@ -357,12 +366,16 @@ test("search text waits for its own stable citations, preserves Unicode spans an
   ];
   t.items[0].lifecycleStatus = "completed";
   s.update(t, "h", "a", "m");
+  assert.equal(
+    s.events.filter((e) => e.event === "content_block_retract").length,
+    1,
+  );
   const block: any = reduce(s)[0];
   assert.equal(block.text, "😀 cited");
   assert.equal(block.citations[0].start_index, 2);
   assert.equal(block.citations[0].end_index, 7);
   assert.equal(block.citations[0].metadata.type, "webpage_metadata");
-  assert.equal(s.done, false); // This item's completion does not end the turn.
+  assert.equal(s.done, false);
   t.status = "completed";
   s.update(t, "h", "a", "m");
   assert.equal(s.events.at(-1)?.event, "message_stop");
@@ -374,6 +387,70 @@ test("search text waits for its own stable citations, preserves Unicode spans an
   } as Conversation);
   assert.equal(history.messages[1].content[0].text, block.text);
   assert.deepEqual(history.messages[1].content[0].citations, block.citations);
+});
+
+test("post-tool uncited replies stream progressively with zero retract, and citation finalization fails closed on tampering", () => {
+  const s = new RestCompletionTextStream();
+  const t = turn(
+    [
+      {
+        id: "rag",
+        type: "mcpToolCall",
+        tool: "rag_search",
+        arguments: { query: "ubuntu" },
+        result: { hits: [] },
+        lifecycleStatus: "completed",
+      },
+      {
+        id: "reply",
+        type: "agentMessage",
+        text: "第一步",
+        lifecycleStatus: "inProgress",
+      },
+    ],
+    "inProgress",
+  );
+  s.update(t, "h", "a", "m");
+  assert.equal(reduce(s).at(-1).text, "第一步");
+  t.items[1].text += "，第二步";
+  s.update(t, "h", "a", "m");
+  assert.equal(reduce(s).at(-1).text, "第一步，第二步");
+  t.items[1].text += "，完成。";
+  t.items[1].lifecycleStatus = "completed";
+  t.status = "completed";
+  s.update(t, "h", "a", "m");
+  assert.equal(s.events.at(-1)?.event, "message_stop");
+  assert.equal(
+    s.events.filter((e) => e.event === "content_block_retract").length,
+    0,
+  );
+  assert.equal(reduce(s).at(-1).text, "第一步，第二步，完成。");
+
+  const mutatedText = new RestCompletionTextStream();
+  const mt = turn(
+    [{ id: "r", type: "agentMessage", text: "Alpha", lifecycleStatus: "inProgress" }],
+    "inProgress",
+  );
+  mutatedText.update(mt, "h", "a", "m");
+  mt.items[0].text = "Omega";
+  mt.items[0].citations = [{ url: "https://example.test", start: 0, end: 5 }];
+  mt.items[0].lifecycleStatus = "completed";
+  mutatedText.update(mt, "h", "a", "m");
+  assert.equal(mutatedText.events.at(-1)?.event, "error");
+  assert.equal(
+    mutatedText.events.filter((e) => e.event === "content_block_retract").length,
+    0,
+  );
+
+  const closedMutation = new RestCompletionTextStream();
+  const ct = turn(
+    [{ id: "r", type: "agentMessage", text: "Done", lifecycleStatus: "completed" }],
+    "inProgress",
+  );
+  closedMutation.update(ct, "h", "a", "m");
+  ct.items[0].citations = [{ url: "https://example.test", start: 0, end: 4 }];
+  closedMutation.update(ct, "h", "a", "m");
+  assert.equal(closedMutation.events.at(-1)?.event, "error");
 });
 
 test("Chat removes web citation markers and preserves recorded sources and Markdown code", () => {
@@ -474,7 +551,7 @@ test("citation URLs and surrogate split offsets fail closed, ordinary text stays
 
 test("large stable cited text uses bounded chunks, advances every batch and survives the actual reducer", () => {
   const text = "x".repeat(300 * 1024);
-  const s = new RestCompletionTextStream({ deferTextForCitations: true });
+  const s = new RestCompletionTextStream();
   s.update(
     turn([
       {
@@ -660,8 +737,10 @@ test("normal text then running tool then cited reply preserves ordered messages 
   assert.equal(s.done, false);
   assert.deepEqual(
     reduce(s).map((b) => b.type),
-    ["text", "tool_use", "tool_result"],
+    ["text", "tool_use", "tool_result", "text"],
   );
+  assert.equal(reduce(s)[3].text, "Cited answer");
+  assert.deepEqual(reduce(s)[3].citations, []);
   t.items[2].citations = [
     { url: "https://example.test/source", start: 0, end: 5 },
   ];

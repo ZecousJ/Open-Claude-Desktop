@@ -16,6 +16,7 @@ import { Menu, type MenuEntry } from "../../ui/Menu";
 import { collectionTime } from "../collection-time";
 import { t, tf, useT } from "../../i18n";
 import { cost } from "../../settings/usage-activity/format";
+import { BalanceRecharge } from "../../settings/billing/BalanceRecharge";
 import { NewKeyDialog } from "./NewKeyDialog";
 import { ProviderLogo } from "./ProviderLogo";
 import "../routines/scheduled.css";
@@ -201,6 +202,7 @@ export function ApiPage() {
             </p>
           </div>
         </div>
+        <BalanceRecharge key={app.accountId} email={app.accountEmail} />
         {failure && (
           <p className="routines-notice failed" role="alert">
             <InfoIcon size={12} />

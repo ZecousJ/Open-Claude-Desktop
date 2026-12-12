@@ -154,6 +154,7 @@ function runShell(
     input,
     env: { PATH: process.env.PATH, HOME: home, TMPDIR: home, ...env },
     encoding: "latin1",
+    killSignal: "SIGKILL",
     timeout: 20_000,
   });
   return result.stdout + result.stderr;

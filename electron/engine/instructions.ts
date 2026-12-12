@@ -11,6 +11,11 @@ import { preference, type TaskPermission } from "../../shared/settings-extras";
 import type { CodePermissionMode } from "../../shared/code-session-permissions";
 import type { Mode, Settings } from "../../shared/types";
 
+export const nativeCoworkDeliveryInstructions =
+  "When you create or update a requested deliverable in this workspace, include an inline Markdown download link for it in your final reply. " +
+  "Use the file's exact absolute path inside angle brackets and a descriptive label in the user's language, as in [Download the report](</path/to/Quarterly Report.docx>). " +
+  "Substitute the path of the file you actually saved.";
+
 export function modeInstructions(mode: Mode, settings?: Settings) {
   if (mode === "chat" && settings && !chatExecutionEnabled(settings, mode))
     return chatArtifactsEnabled(settings)

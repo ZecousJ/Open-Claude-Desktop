@@ -45,6 +45,14 @@ const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../..",
 );
+if (argv.includes("--upload")) {
+  const { releaseGateRefusal } = await import("./assert-release-gate.mjs");
+  const refusal = releaseGateRefusal(root);
+  if (refusal) {
+    console.error(refusal);
+    process.exit(1);
+  }
+}
 const appVersion = JSON.parse(
   fs.readFileSync(path.join(root, "package.json"), "utf8"),
 ).version as string;

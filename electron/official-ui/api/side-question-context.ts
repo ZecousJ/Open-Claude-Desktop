@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Attachment, Conversation, Turn } from "../../../shared/types";
+import { isChatMessageTurn } from "../../../shared/branches";
 import {
   assistantMessageId,
   leafMessageId,
@@ -82,7 +83,8 @@ export function sideQuestionContext(
   for (const branch of branches) {
     if (!Array.isArray(branch.turns) || branch.turns.length > 5000)
       throw Error("The side-question history is unavailable.");
-    const target = branch.turns.flatMap((turn, index) => [
+    const turns = branch.turns.filter(isChatMessageTurn);
+    const target = turns.flatMap((turn, index) => [
       ...(userMessageId(turn) === parent
         ? [{ index, role: "user" as const }]
         : []),
@@ -96,11 +98,10 @@ export function sideQuestionContext(
     const { index, role } = target[0];
     const messages: SideQuestionMessage[] = [];
     for (let i = 0; i <= index; i++) {
-      const turn: Turn = branch.turns[i];
+      const turn: Turn = turns[i];
       if (
         typeof turn.prompt !== "string" ||
         !Array.isArray(turn.attachments) ||
-        turn.compaction ||
         turn.shell ||
         turn.review
       )
@@ -160,6 +161,10 @@ export function sideQuestionContext(
       if (
         turn.items.some(
           (item) =>
+            ((item.type === "mcpToolCall" || item.type === "dynamicToolCall") &&
+              (item.status ?? item.lifecycleStatus ?? turn.status) === "completed" &&
+              item.result == null && item.error == null &&
+              item.contentItems === undefined && typeof item.success !== "boolean") ||
             (item.generatedFiles !== undefined &&
               !Array.isArray(item.generatedFiles)) ||
             (item.type === "outputFiles" &&

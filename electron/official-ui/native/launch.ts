@@ -638,17 +638,58 @@ export function registerLaunch(
     });
   });
   on("startBrowserPreview", start);
-  on(
-    "loadHtmlPreview",
-    async (file: string, sessionId: string, cwd?: string) => {
-      const c = sessionId?.startsWith("local_")
+  const loadHtmlPreview = async (
+    file: string,
+    sessionId?: string,
+    cwd?: string,
+  ) => {
+    const c =
+      sessionId?.startsWith("local_") && ctx.localLoadConversation
         ? await scope.guard(() =>
             ctx.localLoadConversation!(sessionId.slice(6)),
           )
         : undefined;
-      if (!c?.cwd)
-        throw Error("Open a local Code session to preview this file.");
-      return start(cwd ?? c.cwd, sessionId, file);
+    if (!c?.cwd || !sessionId)
+      throw Error("Open a local Code session to preview this file.");
+    return start(cwd ?? c.cwd, sessionId, file);
+  };
+  on("loadHtmlPreview", loadHtmlPreview);
+  on(
+    "loadHtmlPreviewExplained",
+    async (raw: { filePath: string; sessionId?: string; cwd?: string }) => {
+      if (!raw || typeof raw !== "object" || typeof raw.filePath !== "string")
+        throw Error("Invalid HTML preview request.");
+      const serverId = await loadHtmlPreview(
+        raw.filePath,
+        raw.sessionId,
+        raw.cwd,
+      );
+      return serverId ? { serverId } : {};
+    },
+  );
+  on(
+    "loadHtmlPreviewContent",
+    (
+      _content: string,
+      file: string,
+      _isSvg: boolean,
+      cwd: string,
+      sessionId: string,
+    ) => loadHtmlPreview(file, sessionId, cwd),
+  );
+  on(
+    "loadHtmlPreviewContentExplained",
+    async (raw: {
+      content: string;
+      path: string;
+      isSvg: boolean;
+      cwd: string;
+      sessionId: string;
+    }) => {
+      if (!raw || typeof raw !== "object" || typeof raw.path !== "string")
+        throw Error("Invalid HTML preview content request.");
+      const serverId = await loadHtmlPreview(raw.path, raw.sessionId, raw.cwd);
+      return serverId ? { serverId } : {};
     },
   );
   on("getPreviewTabs", async (id: string) =>

@@ -5,11 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
+import type { Conversation } from "../shared/types";
 import { registerNativeFileDownloads } from "../electron/official-ui/native/file-downloads";
 import { organizationUuid } from "../electron/official-ui/api/context";
 import { workspaceDownloadRoute } from "../electron/official-ui/api/workspace-download";
 
-async function setup(t: any) {
+async function setup(t: any, delivery?: { conversation: Conversation; digest: string; bytes: Buffer }) {
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), "claudex-download-test-"),
   );
@@ -74,7 +75,21 @@ async function setup(t: any) {
           },
         },
       },
-      ctx: { account: () => ({ id: owner }), sessionIdentity: () => identity },
+      ctx: {
+        account: () => ({ id: owner }), sessionIdentity: () => identity,
+        localLoadConversation: async (id: string) => id === delivery?.conversation.id ? delivery?.conversation : undefined,
+        localCall: async (method: string, argument: unknown) => {
+          if (method === "officialSessionFile") {
+            const file = delivery?.conversation.turns[0].items[0].generatedFiles?.[0];
+            assert.deepEqual(argument, { operation: "resolveCowork", sessionId: delivery?.conversation.id, path: file?.path });
+            return { status: "ok", path: file?.path };
+          }
+          assert.equal(method, "readGeneratedFile");
+          assert.equal(argument, delivery?.digest);
+          onRead?.();
+          return delivery?.bytes.toString("base64");
+        },
+      },
       on: (name: string, fn: any) => handlers.set(name, fn),
     } as any,
     {
@@ -247,4 +262,59 @@ test("disk write failure removes an incomplete download", async (t) => {
   });
   await assert.rejects(f.download("test.txt"), /Disk full/);
   assert.deepEqual(fs.readdirSync(f.directory), []);
+});
+
+test("Cowork reply downloads save the captured bytes for the owning turn and account", async t => {
+  const name = "阿禾的故事.docx";
+  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x80, 0xff]);
+  const digest = "d".repeat(64);
+  const conversation: Conversation = {
+    id: "task", mode: "cowork", providerId: "p", model: "m", title: "Story",
+    pinned: false, archived: false, createdAt: 1, updatedAt: 1,
+    turns: [{ id: "turn", prompt: "Write", createdAt: 1, attachments: [], status: "completed", items: [
+      { id: "doc", type: "outputFiles", generatedFiles: [{
+        id: "file", name, path: path.resolve(name), state: "ready", operation: "create",
+        language: "docx", bytes: bytes.length, blob: true, digest,
+      }] },
+    ] }],
+  };
+  const f = await setup(t, { conversation, digest, bytes });
+  const url = `/__claudex/cowork-delivery/${organizationUuid("owner")}/local_task/turn/file/${encodeURIComponent(name)}`;
+  const first = await f.download(name, url);
+  const second = await f.download(name, url);
+  assert.equal(first, path.join(f.directory, name));
+  assert.equal(second, path.join(f.directory, "阿禾的故事 (1).docx"));
+  assert.deepEqual(fs.readFileSync(first), bytes);
+  assert.deepEqual(fs.readFileSync(second), bytes);
+  assert.deepEqual(f.opened, []);
+  f.reveal(second);
+  assert.deepEqual(f.revealed, [second]);
+  await assert.rejects(f.download(name, url.replace("/turn/", "/other-turn/")));
+  await assert.rejects(f.download(name, url.replace(organizationUuid("owner"), organizationUuid("other"))));
+  const file = conversation.turns[0].items[0].generatedFiles![0];
+  file.state = "deleted";
+  await assert.rejects(f.download(name, url));
+  file.state = "ready";
+
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "claudex-cowork-output-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  file.path = path.join(workspace, name);
+  fs.writeFileSync(file.path, bytes);
+  file.capturedAt = Date.now();
+  file.tooLarge = true;
+  delete file.blob;
+  delete file.digest;
+  const fromWorkspace = await f.download(name, url);
+  assert.deepEqual(fs.readFileSync(fromWorkspace), bytes);
+  fs.utimesSync(file.path, new Date(), new Date(file.capturedAt + 2000));
+  await assert.rejects(f.download(name, url), /DELIVERY_UNAVAILABLE/);
+  file.bytes = 64 * 1024 * 1024 + 1;
+  await assert.rejects(f.download(name, url), /DELIVERY_TOO_LARGE/);
+
+  file.blob = true;
+  file.digest = digest;
+  file.bytes = bytes.length;
+  f.retireOnRead();
+  await assert.rejects(f.download(name, url), /account changed/);
+  assert.equal(fs.readdirSync(f.directory).length, 3);
 });

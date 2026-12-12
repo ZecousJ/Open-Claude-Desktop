@@ -1,6 +1,11 @@
-import electron from "electron";
+import * as electron from "electron";
 import type { BrowserWindow } from "electron";
 import { uiScheme } from "../../shared/ui-pack";
+import {
+  normalizeReleaseChannel,
+  type ReleaseChannel,
+} from "../../shared/update-policy";
+import { getActiveReleaseChannel } from "../updates/updater";
 import {
   aboutActions,
   aboutPage,
@@ -13,7 +18,7 @@ export interface AboutWindowOptions {
   name: string;
   version: string;
   commitHash?: string;
-  channel?: "latest";
+  channel?: ReleaseChannel;
   /** The packaged build timestamp shown under the version. */
   buildDate?: Date;
   locale?: string;
@@ -21,6 +26,14 @@ export interface AboutWindowOptions {
   /** A data: address for the app icon, when the file is there. */
   icon?: string;
   openHelp: () => void;
+}
+
+/** Official 18.35363.2 `AboutWindow.ancientJournal()` channel label ("latest" or null). */
+export function aboutWindowAncientJournal(
+  channel?: ReleaseChannel,
+): "latest" | null {
+  const effective = normalizeReleaseChannel(channel ?? getActiveReleaseChannel());
+  return effective === "latest" ? "latest" : null;
 }
 
 declare const __CLAUDEX_BUILD_TIMESTAMP__: string | undefined;
@@ -51,10 +64,11 @@ export function showAboutWindow(options: AboutWindowOptions) {
   }
   const { BrowserWindow, clipboard, nativeTheme, session } = electron;
   const translate = options.translate ?? ((text: string) => text);
+  const displayChannel = aboutWindowAncientJournal(options.channel) ?? undefined;
   const version = aboutVersionText(
     options.version,
     options.commitHash,
-    options.channel,
+    displayChannel,
   );
   const copiedLabel = JSON.stringify(translate("Copied version to clipboard"));
   const versionLabel = JSON.stringify(
@@ -64,7 +78,7 @@ export function showAboutWindow(options: AboutWindowOptions) {
     name: options.name,
     version: options.version,
     commitHash: options.commitHash,
-    channel: options.channel,
+    channel: displayChannel,
     buildDate: options.buildDate,
     locale: options.locale,
     translate,

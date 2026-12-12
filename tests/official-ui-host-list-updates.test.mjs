@@ -1,21 +1,27 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
 import test from "node:test";
 import { EventEmitter } from "node:events";
-import { brandedModule } from "../scripts/official-web-assets.mjs";
-import { deriveOfficialUiUserContent } from "../scripts/official-ui-host-usercontent.mjs";
-import { deriveOfficialUiHostListUpdatesModule, hostListUpdatesTarget, listUpdatesEffect } from "../scripts/official-ui-host-list-updates.mjs";
+import { deriveOfficialUiHostListUpdatesModule, hostListUpdatesTarget } from "../scripts/official-ui-host-list-updates.mjs";
+import { frame, original, query, rendererImports } from "./support/official-project-runtime.mjs";
 
-const assets = path.resolve(process.env.CLAUDEX_OFFICIAL_EXTRACTED ?? ".restore/archive-extracted", "claude-frontend-4.4212.0/src/cloud/assets/v1");
-function originalClient() {
-  const code = fs.readFileSync(path.join(assets, "vendor-query-CdfkcLg6.js"), "utf8")
-    .replace(/^import\s*\{[\s\S]*?from "\.\/vendor-frame-iz8L1jC9.js";/, "")
-    .replace(/export \{[\s\S]*$/, "");
-  const scope = vm.createContext({ console, setTimeout, clearTimeout, queueMicrotask, AbortController,
-    i: () => ({ Provider: {} }), e() {}, t() {}, n() {}, r() {}, a() {}, o() {}, s() {}, c() {} });
-  return vm.runInContext(`${code}\n${listUpdatesEffect}\n({ Client: Ue, Observer: V, watch: claudexObserveConversationLists })`, scope);
+const source = deriveOfficialUiHostListUpdatesModule(hostListUpdatesTarget, original(hostListUpdatesTarget));
+const start = source.indexOf("function claudexObserveConversationLists(");
+const shell = source.slice(start, source.indexOf("function YOt(", start));
+const { m: Client, v: Observer, f: QueryClientProvider } = query;
+const { S: createRoot, Wo: { flushSync }, Qo: jsx } = frame;
+
+function originalClient(target = new EventTarget(), orgUuid = "account-a") {
+  const state = vm.runInNewContext(shell + "\n({ Shell: JOt, watch: claudexObserveConversationLists })", {
+    ...rendererImports(source),
+    window: target,
+    Cd: () => undefined, GOt: () => 0, qOt: () => 0, KOt: () => undefined,
+    Dne: () => () => {}, Wee: () => false, bl: () => false, __: () => false, sve: () => false,
+    vl: () => ({ account: { uuid: "user" }, activeOrganization: { uuid: orgUuid } }),
+    Bde: () => ({ off: false }), Mee() {},
+  });
+  return { Client, Observer, ...state };
 }
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 async function until(check) {
@@ -25,13 +31,24 @@ async function until(check) {
 const eventName = "claudex:conversation-lists-invalidated";
 function signal(target, revision) { target.__claudexConversationListsRevision = revision; target.dispatchEvent(new Event(eventName)); }
 
-test("the pinned shell retains its original behavior and mounts the list notification effect", () => {
-  const raw = fs.readFileSync(path.join(assets, hostListUpdatesTarget), "utf8");
-  const input = brandedModule(deriveOfficialUiUserContent(hostListUpdatesTarget, raw));
-  const output = deriveOfficialUiHostListUpdatesModule(hostListUpdatesTarget, input);
-  assert.ok(output.includes("k_(() => claudexObserveConversationLists(e, v), [e, v]);"));
-  assert.throws(() => deriveOfficialUiHostListUpdatesModule(hostListUpdatesTarget, input + " "), /input mismatch/);
-  assert.equal(deriveOfficialUiHostListUpdatesModule("other.js", "original"), "original");
+test("the official shell refreshes Code sidebar sessions and project groups for its own organization", async t => {
+  const target = new EventTarget();
+  target.__claudexConversationListsRevision = 0;
+  const { Shell } = originalClient(target);
+  const client = new Client();
+  const node = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(node);
+  t.after(() => { flushSync(() => root.unmount()); node.remove(); client.clear(); });
+  const keys = org => [
+    ["epitaxy-sidebar-ath", org, "mine", ["desktop"]],
+    ["epitaxy-sidebar-ath", "projects", org, "all"],
+    ["cc-project-grouping-sessions", org, "project"],
+  ];
+  for (const key of [...keys("account-a"), ...keys("account-b")]) client.setQueryData(key, []);
+  flushSync(() => root.render(jsx(QueryClientProvider, { client, children: jsx(Shell, {}) })));
+  signal(target, 1);
+  await until(() => keys("account-a").every(key => client.getQueryState(key)?.isInvalidated));
+  for (const key of keys("account-b")) assert.equal(client.getQueryState(key)?.isInvalidated, false);
 });
 
 test("a cloud resync replaces a pending initial list using the actual original QueryClient", async t => {

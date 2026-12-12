@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { assertAccountOperationCurrent, type AccountOperationCurrent } from "../account/operation-lease";
 import { drawsOnly, type ServiceGroup } from "../account/api-groups";
 import type {
@@ -10,7 +12,7 @@ import {
   type ClaudexDeviceRegistration,
 } from "../../shared/claudex-contract";
 import { groupKeyId, type GroupModels } from "../../shared/provider-routes";
-import { type ModelCatalog } from "../../shared/model-catalog-api";
+import { catalogForModels, type ModelCatalog } from "../../shared/model-catalog-api";
 import { type GatewayRefusal } from "../../server/sub2api-errors";
 import type { RemoteReply } from "../engine/provider-service-client";
 import type { WeeklyDismissal } from "../conversations/weekly-usage";
@@ -20,7 +22,7 @@ import { deviceId, type PlanChoice } from "./provision";
 import type { BannerPolicy } from "./quota";
 import type { RemoteSession } from "./session";
 import { SubscriptionUsage, type UsageSource } from "./usage-source";
-import { protocolFor } from "./backend-support";
+import { protocolFor, publishedCatalog } from "./backend-support";
 import * as backendModels from "./backend-models";
 import { installMethods } from "./install-methods";
 
@@ -37,10 +39,98 @@ export interface KeyStore {
     apiKey?: string,
     current?: AccountOperationCurrent,
   ): Promise<RemoteReply>;
+  /** Optional batch gateway read sharing a single provider child process and connection pool. */
+  remoteBatch?(
+    requests: ReadonlyArray<{ provider: Provider; route: "models" | "usage"; apiKey?: string }>,
+    current?: AccountOperationCurrent,
+  ): Promise<PromiseSettledResult<RemoteReply>[]>;
   /** False without OS encryption: the key is then kept in memory for this run. */
   readonly canPersist: boolean;
   /** The vault holds a key for this provider. */
   has?(id: string): boolean;
+}
+
+export interface VaultOwnerRecord {
+  version: 1;
+  accountId: string;
+  baseUrl: string;
+  keyIds: string[];
+}
+
+export interface BackendStartupCache {
+  version: 1;
+  accountId: string;
+  baseUrl: string;
+  savedAt: number;
+  kind: "claudex";
+  plan: PlanChoice;
+  groups: KeyGroup[];
+  lists: GroupModels[];
+  bootstrapRaw: Record<string, unknown>;
+  bootstrapEtag?: string;
+  provider: Provider;
+  keyIds: string[];
+}
+
+const startupCacheMaxAgeMs = 7 * 86400_000;
+
+function vaultOwnerPath(dataRoot: string) {
+  return path.join(dataRoot, "backend", "vault-owner.json");
+}
+
+function startupCachePath(dataRoot: string, accountId: string) {
+  return path.join(dataRoot, "profiles", accountId, "startup-cache.json");
+}
+
+export function readVaultOwner(dataRoot: string): VaultOwnerRecord | undefined {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(vaultOwnerPath(dataRoot), "utf8")) as Partial<VaultOwnerRecord>;
+    if (
+      parsed?.version === 1 &&
+      typeof parsed.accountId === "string" &&
+      typeof parsed.baseUrl === "string" &&
+      Array.isArray(parsed.keyIds) &&
+      parsed.keyIds.every((id) => typeof id === "string")
+    ) {
+      return parsed as VaultOwnerRecord;
+    }
+  } catch {}
+  return undefined;
+}
+
+export function readBackendStartupCache(
+  dataRoot: string,
+  accountId: string,
+  baseUrl: string,
+  now = Date.now(),
+): BackendStartupCache | undefined {
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(startupCachePath(dataRoot, accountId), "utf8"),
+    ) as Partial<BackendStartupCache>;
+    if (
+      parsed?.version === 1 &&
+      parsed.kind === "claudex" &&
+      parsed.accountId === accountId &&
+      parsed.baseUrl === baseUrl &&
+      typeof parsed.savedAt === "number" &&
+      now - parsed.savedAt >= 0 &&
+      now - parsed.savedAt <= startupCacheMaxAgeMs &&
+      parsed.plan &&
+      typeof parsed.plan.groupId === "number" &&
+      parsed.provider &&
+      typeof parsed.provider.id === "string" &&
+      Array.isArray(parsed.provider.models) &&
+      parsed.provider.models.length > 0 &&
+      parsed.bootstrapRaw &&
+      Array.isArray(parsed.groups) &&
+      Array.isArray(parsed.lists) &&
+      Array.isArray(parsed.keyIds)
+    ) {
+      return parsed as BackendStartupCache;
+    }
+  } catch {}
+  return undefined;
 }
 
 /** A service group whose device key this device holds besides the plan's (MG). */
@@ -205,11 +295,16 @@ export class RemoteBackend {
       this.memoryKey = "";
       this.memoryGroupKeys = {};
       // Entries of groups the account no longer has leave the vault.
+      const keyIds = [provider.id, ...Object.keys(groupKeys)];
       await keys.setKeys(
         { [provider.id]: key, ...groupKeys },
         vaultProviders(provider, Object.keys(groupKeys)), current,
       );
       assertAccountOperationCurrent(current);
+      if (typeof keys.has === "function") {
+        if (key) this.writeVaultOwner(keyIds);
+        else this.clearVaultOwner();
+      }
     } else {
       this.memoryKey = key;
       this.memoryGroupKeys = groupKeys;
@@ -222,10 +317,100 @@ export class RemoteBackend {
       this.memoryGroupKeys = {};
       await keys.setKeys({ [provider.id]: key }, [provider], current);
       assertAccountOperationCurrent(current);
+      if (typeof keys.has === "function") {
+        if (key) this.writeVaultOwner([provider.id]);
+        else this.clearVaultOwner();
+      }
     } else {
       this.memoryKey = key;
       this.memoryGroupKeys = {};
     }
+  }
+  /** Non-secret ownership marker so same-account restarts know the shared vault holds their keys. */
+  writeVaultOwner(keyIds: string[]) {
+    try {
+      const file = vaultOwnerPath(this.dataRoot);
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      const record: VaultOwnerRecord = {
+        version: 1,
+        accountId: this.session.accountId,
+        baseUrl: this.accounts.baseUrl,
+        keyIds: [...new Set(keyIds)],
+      };
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(record), { mode: 0o600 });
+      fs.renameSync(tmp, file);
+    } catch {}
+  }
+  clearVaultOwner() {
+    try {
+      fs.rmSync(vaultOwnerPath(this.dataRoot), { force: true });
+    } catch {}
+  }
+  vaultOwnedByCurrentAccount(): boolean {
+    const owner = readVaultOwner(this.dataRoot);
+    return Boolean(
+      owner &&
+        owner.accountId === this.session.accountId &&
+        owner.baseUrl === this.accounts.baseUrl,
+    );
+  }
+  savedVaultKeyIds(): string[] {
+    const owner = readVaultOwner(this.dataRoot);
+    if (
+      owner &&
+      owner.accountId === this.session.accountId &&
+      owner.baseUrl === this.accounts.baseUrl
+    ) {
+      return owner.keyIds;
+    }
+    return [];
+  }
+  writeStartupCache(keyIds: string[]) {
+    const bootstrapRaw = this.bootstrap.rawData();
+    if (!bootstrapRaw || this.kind !== "claudex" || !this.plan || !this.provider || !this.provider.models.length) {
+      return;
+    }
+    try {
+      const file = startupCachePath(this.dataRoot, this.session.accountId);
+      if (!fs.existsSync(path.dirname(file))) return;
+      const cache: BackendStartupCache = {
+        version: 1,
+        accountId: this.session.accountId,
+        baseUrl: this.accounts.baseUrl,
+        savedAt: this.now(),
+        kind: "claudex",
+        plan: this.plan,
+        groups: this.groups,
+        lists: this.lists,
+        bootstrapRaw,
+        bootstrapEtag: this.bootstrap.tag,
+        provider: this.provider,
+        keyIds: [...new Set(keyIds)],
+      };
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(cache), { mode: 0o600 });
+      fs.renameSync(tmp, file);
+    } catch {}
+  }
+  clearStartupCache() {
+    try {
+      fs.rmSync(startupCachePath(this.dataRoot, this.session.accountId), { force: true });
+    } catch {}
+  }
+  hydrateFromStartupCache(cache: BackendStartupCache): boolean {
+    if (!this.bootstrap.hydrate(cache.bootstrapRaw, cache.bootstrapEtag)) return false;
+    this.kind = cache.kind;
+    this.plan = cache.plan;
+    this.groups = cache.groups;
+    this.lists = cache.lists;
+    this.listCatalog = publishedCatalog(this.bootstrap.current());
+    this.provider = { ...cache.provider };
+    this.registered = true;
+    this.problem = undefined;
+    this.catalog = catalogForModels(this.listCatalog, this.provider.models).catalog;
+    this.preferGroups(this.preferredGroups);
+    return true;
   }
   /** The key the gateway starts with when it is not in the vault. */
   sessionKey(providerId: string) {

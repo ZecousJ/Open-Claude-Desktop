@@ -136,6 +136,7 @@ test("Cowork session reads stay in mode and never infer an external folder grant
     await handlers.get("LocalAgentModeSessions.start")!({ message: "hi" }),
     { sessionId: "local_cowork" },
   );
+  assert.equal(lastInput.coworkPermissionMode, "auto");
   assert.equal(sends, 1, "local Cowork must use the desktop local handler");
   const sessionId = "local_2f3a06f5-a30a-46a0-a914-5021272f6c23";
   assert.deepEqual(
@@ -183,7 +184,8 @@ test("Cowork session reads stay in mode and never infer an external folder grant
     true,
     [],
     undefined,
-    { personSent: true },
+    { personSent: true, amberThistle: true },
+    true,
   );
   assert.equal(lastInput.thinkingMode, "extended");
 });
@@ -280,5 +282,179 @@ test("Cowork command permissions hydrate and resolve with the original request's
   assert.deepEqual(
     (await run("getSession", "local_cowork")).pendingToolPermissions,
     [],
+  );
+});
+
+test("start and sendMessage preserve optimistic messageUuid across early events and pending turn IDs", async () => {
+  const convId = "a23d127b-b8da-4630-a73a-eeabd9c8f894";
+  const sessionId = `local_${convId}`;
+  const firstOptUuid = "opt-first-msg-uuid";
+  const secondOptUuid = "opt-second-msg-uuid";
+  const handlers = new Map<string, (...args: any[]) => any>();
+  const emitted: any[] = [];
+  let listener!: (event: AppEvent) => void;
+  let stored: Conversation | undefined;
+  let releaseSend!: () => void;
+
+  registerExperimentalCoworkSessions({
+    ctx: {
+      account: () => ({ id: "fixture" }),
+      localLoadConversation: async (id: string) =>
+        stored && id === stored.id ? stored : undefined,
+      localListConversations: async () => (stored ? [stored] : []),
+      onEvent(fn: (event: AppEvent) => void) {
+        listener = fn;
+        return () => {};
+      },
+      settings: () => ({
+        providers: [{ id: "p", model: "m" }],
+        activeProviderId: "p",
+      }),
+      log() {},
+      async localCall(method: string, input?: any) {
+        if (method === "snapshot") return { approvals: [] };
+        if (method === "coworkFolderAccess") return { state: "default" };
+        if (method === "mcpServers") return { servers: [] };
+        if (method === "send") {
+          if (!stored) {
+            // Simulate turn starting with a provisional pending ID and firing
+            // a conversation event BEFORE localCall("send") resolves.
+            stored = {
+              id: convId,
+              title: input.text,
+              mode: "cowork",
+              cwd: process.cwd(),
+              providerId: "p",
+              model: "m",
+              pinned: false,
+              archived: false,
+              createdAt: 1,
+              updatedAt: 1,
+              turns: [
+                {
+                  id: "pending-turn-1",
+                  prompt: input.text,
+                  attachments: [],
+                  status: "inProgress",
+                  createdAt: 1,
+                  items: [],
+                },
+              ],
+            };
+            listener({ type: "conversation", conversation: stored });
+            await new Promise<void>((resolve) => {
+              releaseSend = resolve;
+            });
+            return stored;
+          }
+          // Follow-up returns with provisional pending ID, then resolves later.
+          stored = {
+            ...stored,
+            updatedAt: 3,
+            turns: [
+              ...stored.turns,
+              {
+                id: "pending-turn-2",
+                prompt: input.text,
+                attachments: [],
+                status: "inProgress",
+                createdAt: 3,
+                items: [],
+              },
+            ],
+          };
+          return stored;
+        }
+        return undefined;
+      },
+    },
+    on(name: string, fn: (...args: any[]) => any) {
+      handlers.set(name, fn);
+    },
+    emit(_domain: string, _channel: string, event: any) {
+      emitted.push(event);
+    },
+  } as never);
+
+  const startPromise = handlers.get("LocalAgentModeSessions.start")!({
+    sessionId,
+    message: "能承受大负载的有哪些舵机？",
+    messageUuid: firstOptUuid,
+  });
+
+  // Wait for localCall("send") to emit the early event, then promote to the real
+  // turn ID BEFORE start() even resolves (Race A + Race B combined).
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(stored);
+  stored = {
+    ...stored,
+    updatedAt: 2,
+    turns: [
+      {
+        id: "01a25658-6e3b-74e1-83f8-0958da3fc12a",
+        prompt: "能承受大负载的有哪些舵机？",
+        attachments: [],
+        status: "inProgress",
+        createdAt: 1,
+        items: [],
+      },
+    ],
+  };
+  listener({ type: "conversation", conversation: stored });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  releaseSend();
+  await startPromise;
+
+  const firstUserEvents = emitted.filter(
+    (e) => e.type === "message" && e.message?.type === "user",
+  );
+  assert.equal(firstUserEvents.length, 1);
+  assert.equal(firstUserEvents[0].message.uuid, firstOptUuid);
+
+  // Mark turn 1 completed so follow-up takes the normal send path.
+  stored = {
+    ...stored,
+    turns: [
+      {
+        ...stored.turns[0],
+        status: "completed",
+        items: [{ id: "ans-1", type: "agentMessage", text: "Done" }],
+      },
+    ],
+  };
+
+  // Send follow-up whose send() returns while turn ID is still pending-turn-2.
+  await handlers.get("LocalAgentModeSessions.sendMessage")!(
+    sessionId,
+    "再给一个选型表",
+    [],
+    [],
+    secondOptUuid,
+  );
+  // Real turn ID arrives asynchronously after sendMessage() already returned.
+  stored = {
+    ...stored,
+    updatedAt: 4,
+    turns: [
+      stored.turns[0],
+      {
+        id: "02b36769-7f4c-85f2-94a9-1a69eb4fd23b",
+        prompt: "再给一个选型表",
+        attachments: [],
+        status: "inProgress",
+        createdAt: 3,
+        items: [],
+      },
+    ],
+  };
+  listener({ type: "conversation", conversation: stored });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const allUserEvents = emitted.filter(
+    (e) => e.type === "message" && e.message?.type === "user",
+  );
+  assert.deepEqual(
+    allUserEvents.map((e) => e.message.uuid),
+    [firstOptUuid, secondOptUuid],
   );
 });

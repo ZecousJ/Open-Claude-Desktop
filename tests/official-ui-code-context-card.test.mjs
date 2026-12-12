@@ -4,16 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
-import { brandedModule } from "../scripts/official-web-assets.mjs";
-import { deriveOfficialUiHostCodeTakebackModule } from "../scripts/official-ui-host-code-takeback.mjs";
+import { pathToFileURL } from "node:url";
+import { resolveOfficial18Root } from "../scripts/official-ui-packaged-resources.mjs";
 
-const assets = path.resolve(
-  process.env.CLAUDEX_OFFICIAL_UI_SOURCE ?? ".restore/archive-extracted/claude-frontend-4.4212.0",
-  "src/cloud/assets/v1",
-);
-const target = "ce96f5751-COTRMpp4.js";
-const input = brandedModule(fs.readFileSync(path.join(assets, target), "utf8"));
-const output = deriveOfficialUiHostCodeTakebackModule(target, input);
+const assets = path.resolve("build/official-ui/ui/assets/v1");
+const target = "ce96f5751-UKe5bZx4.js";
+const input = fs.readFileSync(path.join(resolveOfficial18Root(), "ion-dist/assets/v1", target), "utf8");
+const output = fs.readFileSync(path.join(assets, target), "utf8");
 function functions(source, names) {
   const ast = ts.createSourceFile("original.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   return names.map(name => {
@@ -22,12 +19,13 @@ function functions(source, names) {
     return fn.getText(ast);
   }).join("\n");
 }
-const classifiers = functions(
-  fs.readFileSync(path.join(assets, "shared-m-0-DnMCTYBX.js"), "utf8"),
-  ["Zu", "HI", "Wl"],
-);
+const classifiers = await import(pathToFileURL(path.join(assets, "c094b416e-DmHuCpbg.js")).href);
+const frame = fs.readFileSync(path.join(assets, "vendor-frame-Dj8s_jIO.js"), "utf8");
+const tuple = /\b(\w+) as Zo\b/.exec(frame)[1];
 function projector(source) {
-  return vm.runInNewContext(`${classifiers}\nconst y=Zu,b=HI,x=Wl,R=6;\n${functions(source, ["N", "P", "z"])}\nz`);
+  const script = [functions(frame, [tuple]), `const d = ${tuple};`, functions(source, ["B", "K", "fe"]), "fe"].join("\n");
+  const fe = vm.runInNewContext(script, { F: classifiers.l, I: classifiers.o, P: classifiers.c });
+  return (usage, { liveTokens, compact = false }) => fe(usage, undefined, undefined, liveTokens, compact);
 }
 const project = projector(output);
 const summary = {
@@ -58,6 +56,10 @@ for (const liveTokens of [34100, 150000, 0, 300000, null]) {
     assert.equal(result.meterValues["used-0"], used);
     assert.equal(result.barTotal, Math.max(258400, used));
     assert.equal(result.meterCategories.length, 1);
+    const compact = project(cached, { liveTokens, compact: true });
+    assert.equal(compact.usedTokens, used);
+    assert.equal(compact.meterValues["used-0"], used);
+    assert.equal(compact.barTotal, result.barTotal);
     assert.deepEqual(cached, summary);
   });
 }

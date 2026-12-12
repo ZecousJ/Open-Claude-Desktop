@@ -91,7 +91,7 @@ export function details(
       values[field.key] ?? object(manifest.user_config[field.key]).default;
     if (valueSchema.safeParse(value).success) {
       if (field.sensitive) {
-        if (Object.hasOwn(values, field.key)) savedSecrets.push(field.key);
+        if (Object.hasOwn(values, field.key) && value !== "") savedSecrets.push(field.key);
       } else publicValues[field.key] = value;
     }
   }

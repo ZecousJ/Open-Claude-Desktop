@@ -8,16 +8,27 @@ export interface StartupPaint {
   composerTop: number | null;
 }
 
-export function readStartupPaint(document: Document, chat: boolean, collapsed: boolean): StartupPaint {
+export function readStartupPaint(
+  document: Document,
+  chat: boolean,
+  collapsed: boolean,
+  waitForSerifFont = true,
+): StartupPaint {
   const shown = (element: Element | null) =>
     !!element?.checkVisibility({ visibilityProperty: true, opacityProperty: true });
   const sidebar = document.querySelector('[data-testid="sidebar"]');
-  const header = document.querySelector('[data-testid="chat-header"]');
-  const composer = document.querySelector('[data-testid="chat-input"]');
-  const transcript = document.querySelector('[data-testid="transcript-list"], [data-testid="conversation-loading-placeholder"]');
+  const header = document.querySelector('[data-testid="chat-header"], [data-testid="page-header"]');
+  const composer = document.querySelector('[data-testid="chat-input"], [data-testid="code-prompt-input"]');
+  const transcript = document.querySelector(
+    '[data-testid="transcript-list"], [data-testid="conversation-loading-placeholder"], [data-testid="chat-message-skeleton"], [data-testid="transcript-rows"], [data-testid="epitaxy-virtual-transcript"]',
+  );
+  const fontReady =
+    !waitForSerifFont ||
+    !document.fonts?.check ||
+    document.fonts.check("500 20px anthropic-serif");
   const ready: StartupSection[] = [];
   if (collapsed || (shown(sidebar) && shown(document.querySelector('[data-nav-item]')) &&
-      document.fonts.check("500 20px anthropic-serif"))) ready.push("sidebar");
+      fontReady)) ready.push("sidebar");
   if (!chat || shown(header)) ready.push("header");
   if (!chat || shown(transcript)) ready.push("content");
   if (shown(composer)) ready.push("composer");
@@ -25,8 +36,9 @@ export function readStartupPaint(document: Document, chat: boolean, collapsed: b
     type: "claudex:official-boot-progress",
     ready,
     sidebarWidth: shown(sidebar) ? sidebar!.getBoundingClientRect().width
-      : shown(header) ? (header!.closest('[role="toolbar"]') ?? header!).getBoundingClientRect().left : collapsed ? 0 : null,
-    composerTop: shown(composer) ? (composer!.closest(".rounded-composer") ?? composer!).getBoundingClientRect().top : null,
+      : collapsed ? 0
+      : shown(header) ? (header!.closest('[role="toolbar"]') ?? header!).getBoundingClientRect().left : null,
+    composerTop: shown(composer) ? (composer!.closest('[data-cds-part="composer-card"], .rounded-composer') ?? composer!).getBoundingClientRect().top : null,
   };
 }
 

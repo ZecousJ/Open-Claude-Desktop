@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   bridgeArtifacts,
   claudexArtifacts,
-  claudexReleasePayload,
+  claudexBetaOffer,
   encodeKeyPath,
   publicUrl,
   r2Credentials,
@@ -70,7 +70,7 @@ test("the bridge's feed and exe share one folder (ZecousAI derives the feed from
 });
 
 test("the admin payloads", () => {
-  const release = claudexReleasePayload({
+  const release = claudexBetaOffer({
     version: "0.0.2",
     downloads: {
       "darwin-arm64": {
@@ -78,10 +78,13 @@ test("the admin payloads", () => {
         sha256: "a".repeat(64),
       },
     },
-    publishedAt: "2026-09-26T00:00:00.000Z",
   });
-  assert.equal(release.channels.stable.latest_version, "0.0.2");
-  assert.equal(release.enforce_minimum_on_gateway, false);
+  assert.deepEqual(release, {
+    latest_version: "0.0.2",
+    downloads: { "darwin-arm64": { url: "https://all.zecous.cn/a.zip", sha256: "a".repeat(64) } },
+    release_notes_url: "",
+    release_notes_md: "",
+  });
   assert.equal(
     publicUrl("https://all.zecous.cn/", "zecous/downloads/a b.exe"),
     "https://all.zecous.cn/zecous/downloads/a%20b.exe",

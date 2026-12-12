@@ -40,6 +40,7 @@ import {
   type ChatLeafTarget,
 } from "../../shared/branches";
 import { finishTurn } from "../../shared/activity";
+import { recordTurnWorkspaceBaseline } from "./engine-events";
 import { randomUUID } from "node:crypto";
 import { effortForMode } from "../../shared/code-effort";
 import { codexModelSupportsSummaries } from "./codex-model-catalog";
@@ -85,6 +86,7 @@ import { interrupt } from "./engine-handoff";
 import { organizationProjectChatFor } from "./organization-project-chat";
 import { modelProtocol } from "../../shared/provider-routes";
 import { nativeCoworkSearchIntents } from "./official-cowork-send";
+import { nativeCoworkDeliveryInstructions } from "./instructions";
 import { pendingCodeHelperReports } from "./code-helper-reports";
 
 export async function send(
@@ -296,7 +298,7 @@ export async function send(
     this.searchCapabilities(provider.id, input.model)?.webSearch === "native";
   if (
     (mode === "code" && (!this.launcher || this.environment.kind === "space" || options.codeSendStart)) ||
-    (mode === "cowork" && input.dispatchDeliveryId)
+    (mode === "cowork" && (input.dispatchDeliveryId || options.codeSendStart))
   ) {
     const store = this.store;
     const heldByNative = Boolean(
@@ -447,15 +449,13 @@ export async function send(
     checkCurrent();
     if (cwd) input = { ...input, cwd };
   }
-  // A new Code session on this computer without a folder works in an empty
-  // folder of its own under the default workspace, made once here, rather
-  // than the one folder every such session shared (owner, 2026-10-21: a new
-  // session found an earlier session's files there).
+  // A new local session without an explicit folder works in an empty folder of
+  // its own under the default workspace rather than sharing one flat directory
+  // across concurrent Chat, Cowork, and Code conversations.
   if (
     !this.launcher &&
     this.environment.kind === "local" &&
     !input.conversationId &&
-    input.mode === "code" &&
     !input.cwd &&
     !project?.cwd
   ) {
@@ -658,7 +658,7 @@ export async function send(
             throw Error("The remote Code folder is no longer trusted.");
         };
         const plan = remoteIntent.plan ?? await planRemoteCodeWorktree(remoteIntent.origin,
-          store.settings.codeWorktreeLocation ?? "", store.settings.codeBranchPrefix || "claude");
+          store.settings.codeWorktreeLocation ?? "", store.settings.codeBranchPrefix || "claudex");
         checkCurrent();
         remoteIntent.plan = plan;
         store.write("conversations.json", store.conversations.filter(c => !c.incognito));
@@ -682,7 +682,7 @@ export async function send(
         operations,
         options: {
           location: this.store.settings.codeWorktreeLocation ?? "",
-          prefix: this.store.settings.codeBranchPrefix || "claude",
+          prefix: this.store.settings.codeBranchPrefix || "claudex",
           branchHint: input.worktreeBranchHint,
           signal: codeStart?.signal,
         },
@@ -913,6 +913,16 @@ export async function send(
       this.store.conversations.unshift(c);
     }
     projectConversation ??= c;
+    if (nativeCowork && input.conversationId) {
+      const nextResearch = input.research === true && !c.incognito;
+      const nextWebSearch = Boolean(input.webSearch || nextResearch);
+      if (Boolean(c.research) !== nextResearch || Boolean(c.webSearch) !== nextWebSearch) {
+        if (c.threadId) this.loaded.delete(c.threadId);
+      }
+      if (nextResearch) c.research = true;
+      else delete c.research;
+      c.webSearch = nextWebSearch;
+    }
     if (input.mode === "chat" && !c.deviceChatOrigin?.active && input.taskPermission && input.taskPermission !== "bypass") {
       if (!this.policy().permissionModes.includes(input.taskPermission === "auto" ? "auto" : "manual"))
         throw new Error("This permission mode is not allowed.");
@@ -943,6 +953,7 @@ export async function send(
       project,
       nativeCowork ? nativeWebSearch() : undefined,
     );
+    if (nativeCowork) threadOptions.developerInstructions += "\n\n" + nativeCoworkDeliveryInstructions;
     const skillCwd = typeof threadOptions.cwd === "string" ? threadOptions.cwd : cwd;
     const spaceSkills = skillReferences.some(reference => reference.kind === "local") &&
       this.environment.kind === "space"
@@ -1081,6 +1092,13 @@ export async function send(
         createdAt: Date.now(),
       });
     displayTurn = c.turns.at(-1);
+    if (!this.launcher && displayTurn) {
+      recordTurnWorkspaceBaseline(
+        displayTurn,
+        c.cwd ?? path.join(this.spaceRoot, "workspace"),
+        path.join(this.spaceRoot, "workspace"),
+      );
+    }
     if (nativeCowork && displayTurn)
       nativeCoworkSearchIntents.set(displayTurn, !explicitWebSearchOff);
     if (displayTurn) displayTurn.contextUsageModel = input.model;
@@ -1245,7 +1263,11 @@ export async function send(
       let promote!: (id: string) => void;
       const promoted = new Promise<string>(resolve => { promote = resolve; });
       codeStart.dispatched(async (stillCurrent) => {
-        const id = await Promise.race([promoted, startResponse.then(result => result.turn.id, error => {
+        const id = await Promise.race([promoted, startResponse.then(result => {
+          if (turn.id.startsWith("pending-") && typeof result?.turn?.id === "string")
+            turn.id = result.turn.id;
+          return result.turn.id;
+        }, error => {
           if (admission && error instanceof CodexRequestTimeout) return promoted;
           throw error;
         })]);
@@ -1282,6 +1304,9 @@ export async function send(
       await codeStart.stop();
       checkCurrent(true);
       return structuredClone(c);
+    }
+    if (codeStart?.cancelledBeforeDispatch && !input.conversationId && !early && c && c.turns.length === 0) {
+      this.store.conversations = this.store.conversations.filter((entry) => entry !== c);
     }
     checkCurrent();
     if (error instanceof CodeRunAdmissionError && c && displayTurn && !turnStartAttempted &&

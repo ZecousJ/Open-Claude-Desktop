@@ -161,26 +161,19 @@ export function claudexDownloadUrl(base: string, key: string) {
   return publicUrl(base, key.slice(prefix.length));
 }
 
-/** Body for PUT /api/v1/admin/claudex/release (the admin release page's JSON). */
-export function claudexReleasePayload(options: {
+/** Installer fields to merge into the beta channel when staging a release. */
+export function claudexBetaOffer(options: {
   version: string;
   downloads: Partial<Record<PlatformKey, { url: string; sha256: string }>>;
   minimumVersion?: string;
   releaseNotesMd?: string;
-  publishedAt?: string;
 }) {
   return {
-    channels: {
-      stable: {
-        latest_version: options.version,
-        minimum_version: options.minimumVersion ?? "",
-        published_at: options.publishedAt ?? new Date().toISOString(),
-        release_notes_url: "",
-        release_notes_md: options.releaseNotesMd ?? "",
-        downloads: options.downloads,
-      },
-    },
-    enforce_minimum_on_gateway: false,
+    latest_version: options.version,
+    ...(options.minimumVersion !== undefined && { minimum_version: options.minimumVersion }),
+    release_notes_url: "",
+    release_notes_md: options.releaseNotesMd ?? "",
+    downloads: options.downloads,
   };
 }
 

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import path from "node:path";
+import { organizationUuid } from "../electron/official-ui/api/context";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import type { CodeTranscriptRow } from "../electron/official-ui/native/code-transcript";
 import { registerExperimentalCoworkSessions } from "../electron/official-ui/native/cowork-sessions";
-import type { AppEvent, Conversation, Turn } from "../shared/types";
+import type { AppEvent, Conversation, GeneratedFile, Turn } from "../shared/types";
 
 function fixture() {
   const sessionId = "local_task";
@@ -70,6 +72,24 @@ function fixture() {
   const stream = () => messages().filter(message => message.type === "stream_event").map(message => message.event);
   return { c, turn, events, windowEvents, call, publish, messages, stream };
 }
+
+test("back-to-back local snapshots deliver each reply prefix before the terminal transcript", async () => {
+  const f = fixture();
+  const item = { type: "agentMessage", id: "reply", text: "One", lifecycleStatus: "inProgress" } as const;
+  f.turn.items = [item];
+  const first = f.publish();
+  f.turn.items = [{ ...item, text: "One two" }];
+  const second = f.publish();
+  f.turn.items = [{ ...item, text: "One two three", lifecycleStatus: "completed" }];
+  f.turn.status = "completed";
+  const last = f.publish();
+  assert.deepEqual(f.stream().flatMap(event => event.delta?.text ?? []), ["One", " two"]);
+  await Promise.all([first, second, last]);
+  const answers = f.messages().filter(message => message.type === "assistant");
+  assert.equal(answers.length, 1);
+  assert.equal(answers[0].message.content[0].text, "One two three");
+  assert.equal(f.stream().at(-1).type, "message_stop");
+});
 
 test("Cowork streams partial text before Stop and preserves it once in the stopped transcript", async () => {
   const f = fixture();
@@ -197,4 +217,225 @@ test("reopening a running Cowork session resumes the partial only in the mountin
   await f.publish();
   assert.equal(f.stream().at(-1).delta.text, " files");
   assert.equal(f.windowEvents.length, 3);
+});
+
+test("Cowork assigns message.id on tool_use rows, defers hollow webSearch, formats Links:, and preserves cited final answers and follow-ups", async () => {
+  const f = fixture();
+  f.turn.items = [
+    { id: "c1", type: "agentMessage", text: "Searching Hiwonder", lifecycleStatus: "completed" },
+    { id: "ws1", type: "webSearch", query: "", lifecycleStatus: "inProgress" },
+  ];
+  await f.publish();
+
+  // Hollow webSearch (no query, no action) must not freeze an empty WebSearch row.
+  assert.equal(
+    f.messages().some(row => row.type === "assistant" && row.message?.content?.[0]?.name === "WebSearch"),
+    false,
+  );
+  // Commentary assistant row has message.id and pause_turn so action bar stays hidden mid-turn.
+  const commentary = f.messages().find(row => row.uuid === "turn:item:c1");
+  assert.equal(commentary?.message.id, "turn:item:c1");
+  assert.equal(commentary?.message.stop_reason, "pause_turn");
+
+  // Once webSearch settles with query + sources, and openPage settles, emit real WebSearch (with Links:) and WebFetch.
+  f.turn.items = [
+    f.turn.items[0],
+    {
+      id: "ws1",
+      type: "webSearch",
+      query: "Hiwonder company profile",
+      action: { type: "search", query: "Hiwonder company profile", queries: ["Hiwonder company profile"] },
+      sources: [{ url: "https://www.hiwonder.com/pages/about" }],
+      lifecycleStatus: "completed",
+    },
+    {
+      id: "ws2",
+      type: "webSearch",
+      query: "https://www.36kr.com/p/1722537476097",
+      action: { type: "openPage", url: "https://www.36kr.com/p/1722537476097" },
+      sources: [],
+      lifecycleStatus: "completed",
+    },
+    { id: "ws3", type: "webSearch", query: "", lifecycleStatus: "inProgress" },
+  ];
+  await f.publish();
+
+  const searchUse = f.messages().find(
+    row => row.type === "assistant" && row.message?.content?.[0]?.name === "WebSearch",
+  );
+  assert.ok(searchUse);
+  assert.equal(searchUse.message.id, searchUse.uuid);
+  assert.equal(searchUse.message.stop_reason, "tool_use");
+  assert.equal(searchUse.message.content[0].input.query, "Hiwonder company profile");
+
+  const searchResult = f.messages().find(
+    row => row.type === "user" && row.message?.content?.[0]?.tool_use_id === searchUse.message.content[0].id,
+  );
+  assert.ok(searchResult);
+  const resultText = searchResult.message.content[0].content as string;
+  assert.match(resultText, /Links:\s*\[/);
+  const parsedLinks = JSON.parse(resultText.slice(resultText.indexOf("Links:") + "Links:".length).trim());
+  assert.equal(parsedLinks.length, 1);
+  assert.equal(parsedLinks[0].url, "https://www.hiwonder.com/pages/about");
+  assert.ok(parsedLinks[0].title.length > 0);
+
+  const fetchUse = f.messages().find(
+    row => row.type === "assistant" && row.message?.content?.[0]?.name === "WebFetch",
+  );
+  assert.ok(fetchUse);
+  assert.equal(fetchUse.message.id, fetchUse.uuid);
+  assert.equal(fetchUse.message.content[0].input.url, "https://www.36kr.com/p/1722537476097");
+
+  // Stream cited final_answer, then complete Turn 1 with web citations.
+  f.turn.items = [
+    f.turn.items[0],
+    f.turn.items[1],
+    f.turn.items[2],
+    { id: "ans1", type: "agentMessage", text: "| 公司 | 幻尔科技 |", lifecycleStatus: "inProgress" },
+  ];
+  await f.publish();
+  f.turn.items[3] = {
+    id: "ans1",
+    type: "agentMessage",
+    text: "| 公司 | 幻尔科技 |",
+    citations: [{ url: "https://www.hiwonder.com/pages/about", title: "About – Hiwonder", start: 0, end: 10 }],
+    lifecycleStatus: "completed",
+  };
+  f.turn.status = "completed";
+  await f.publish();
+
+  const ans1 = f.messages().find(row => row.uuid === "turn:item:ans1");
+  assert.ok(ans1, "cited final_answer must be emitted instead of dropped as message-resources");
+  assert.equal(ans1.message.content[0].text, "| 公司 | 幻尔科技 |");
+  assert.equal(f.messages().at(-1)?.type, "result");
+
+  // Reopening transcript must succeed without throwing on web citations.
+  const reopened: CodeTranscriptRow[] = (await f.call("getTranscriptRead")).messages;
+  assert.ok(reopened.some(row => row.uuid === "turn:item:ans1"));
+
+  // Follow-up turn must emit user message BEFORE its assistant reply.
+  f.c.turns.push({
+    id: "turn2",
+    prompt: "继续",
+    status: "inProgress",
+    createdAt: 2,
+    attachments: [],
+    items: [{ id: "ans2", type: "agentMessage", text: "续表", lifecycleStatus: "completed" }],
+  });
+  f.c.turns[1].status = "completed";
+  await f.publish();
+  const userIdx = f.messages().findIndex(row => row.uuid === "turn2:user");
+  const ans2Idx = f.messages().findIndex(row => row.uuid === "turn2:item:ans2");
+  assert.ok(userIdx >= 0 && ans2Idx > userIdx, "follow-up user row must precede follow-up answer");
+});
+
+test("Cowork keeps search details across partial snapshots and transcript reads", async () => {
+  const f = fixture();
+  f.turn.items = [{
+    id: "search", type: "webSearch", query: "", action: { type: "search" }, lifecycleStatus: "inProgress",
+  }];
+  const blocks = () => f.messages().flatMap(row => row.message?.content ?? []);
+  await f.publish();
+  assert.equal(blocks().some(block => block.name === "WebSearch"), false);
+
+  f.turn.items[0].action.queries = ["CAA"];
+  await f.publish();
+  f.turn.items[0].action.queries.push("FIB");
+  await f.publish();
+  const uses = blocks().filter(block => block.name === "WebSearch");
+  assert.deepEqual(uses.map(block => block.input.query), ["CAA", "CAA · FIB"]);
+  assert.equal(uses[0].id, uses[1].id);
+
+  const source = { url: "https://www.rfc-editor.org/rfc/rfc8659" };
+  f.turn.items[0].lifecycleStatus = "completed";
+  f.turn.items[0].sources = [source];
+  await f.publish();
+  const history = (await f.call("getTranscriptRead")).messages;
+  const result = history.find((row: CodeTranscriptRow) => row.toolUseResult?.query === "CAA · FIB");
+  assert.deepEqual(result.toolUseResult.results, [{ content: [{ ...source, title: "www.rfc-editor.org/rfc/rfc8659" }] }]);
+  assert.deepEqual(f.messages().find(row => row.uuid === result.uuid), result);
+});
+
+test("Cowork reopens searches recorded with only sources or without details", async () => {
+  const f = fixture();
+  const source = { title: "DNS", url: "https://example.test/dns" };
+  f.turn.items = [
+    { id: "urls", type: "webSearch", sources: [source], lifecycleStatus: "completed" },
+    { id: "empty", type: "webSearch", lifecycleStatus: "completed" },
+  ];
+  const { messages } = await f.call("getTranscriptRead");
+  const results = messages.flatMap((row: CodeTranscriptRow) => row.toolUseResult ? [row.toolUseResult] : []);
+  assert.deepEqual(results[0].results, [{ content: [source] }]);
+  assert.deepEqual(results[1], { query: "", queries: [], results: [{ content: [] }] });
+});
+
+test("Cowork binds a finished reply's Markdown link when its recorded document arrives", async () => {
+  const f = fixture();
+  const name = "阿禾的故事 (1).docx";
+  const file: GeneratedFile = {
+    id: "doc", name, path: path.resolve("Application Support", "工作区", name),
+    operation: "create", state: "ready", language: "docx", blob: true, digest: "d".repeat(64),
+  };
+  const earlierFile = { ...file, path: path.resolve("older session", name) };
+  f.c.turns.unshift({
+    ...f.turn, id: "earlier", status: "completed",
+    items: [{ id: "old-files", type: "outputFiles", generatedFiles: [earlierFile] }],
+  });
+  const link = `[下载 **Word** 文档](<${file.path}> "DOCX")`;
+  const examples = [
+    `\`${link}\``, "\`\`\`md", link, "\`\`\`",
+    `![thumbnail](<${file.path}>)`, `[较早的文档](<${earlierFile.path}>)`,
+    `[同名文档](${name.replaceAll(" ", "%20")})`,
+  ];
+  const raw = [link, ...examples].join("\n");
+  f.turn.items = [{ id: "answer", type: "agentMessage", text: raw, lifecycleStatus: "inProgress" }];
+  await f.publish();
+  assert.deepEqual(f.stream().flatMap(event => event.delta?.text ?? []), [raw]);
+
+  f.turn.items[0].lifecycleStatus = "completed";
+  await f.publish();
+  const answers = () => f.messages().filter(row => row.uuid === "turn:item:answer");
+  assert.equal(answers()[0].message.content[0].text, raw);
+  f.turn.items.push({ id: "files", type: "outputFiles", generatedFiles: [file] });
+  f.turn.status = "completed";
+  await f.publish();
+  await f.publish();
+  const href = `/__claudex/cowork-delivery/${organizationUuid("owner")}/local_task/turn/doc/${encodeURIComponent(name).replace("(", "%28").replace(")", "%29")}`;
+  const linked = [`[下载 **Word** 文档](${href} "DOCX")`, ...examples].join("\n");
+  assert.deepEqual(answers().map(row => row.message.content[0].text), [raw, linked]);
+  const history = (await f.call("getTranscriptRead")).messages;
+  const reopened = history.find((row: CodeTranscriptRow) => row.uuid === "turn:item:answer");
+  assert.deepEqual(reopened, answers().at(-1));
+  assert.equal(f.turn.items[0].text, raw);
+
+  f.turn.items[1].generatedFiles![0].state = "deleted";
+  await f.publish();
+  assert.equal(answers().at(-1).message.content[0].text, raw);
+});
+
+test("Cowork previews only delivered file changes and does not duplicate a captured output", async () => {
+  const f = fixture();
+  const file: GeneratedFile = {
+    id: "saved", name: "草稿.txt", path: path.resolve("工作区", "草稿.txt"),
+    operation: "create", state: "ready", language: "text", content: "草稿", bytes: 6,
+  };
+  const helper = { ...file, id: "private", path: path.resolve("工作区", "辅助.txt") };
+  f.turn.status = "completed";
+  f.turn.items = [
+    { id: "write", type: "fileChange", status: "completed", changes: [
+      { path: file.path, kind: "add", diff: "草稿" },
+    ], generatedFiles: [file, helper] },
+    { id: "answer", type: "agentMessage", lifecycleStatus: "completed",
+      text: `[预览](<${file.path}>) [下载](<${file.path}>)` },
+  ];
+  const cards = (messages: any[]) => messages.flatMap(m => m.toolUseResult?.attachments ?? []);
+  await f.publish();
+  assert.deepEqual(cards(f.messages()).map(f => f.path), [file.path]);
+  assert.equal(f.turn.items.length, 2);
+  assert.deepEqual(cards((await f.call("getTranscriptRead")).messages).map(f => f.path), [file.path]);
+  f.turn.items.push({ id: "captured", type: "outputFiles", generatedFiles: [file] });
+  assert.deepEqual(cards((await f.call("getTranscriptRead")).messages).map(f => f.path), [file.path]);
+  f.turn.items.pop();
+  file.state = "deleted";
+  assert.deepEqual(cards((await f.call("getTranscriptRead")).messages), []);
 });

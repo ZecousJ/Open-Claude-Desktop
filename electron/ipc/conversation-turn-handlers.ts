@@ -73,6 +73,7 @@ export function registerConversationTurnHandlers(
   handle("send", async (raw: any, extra?: {
     setup?: unknown;
     folderBranch?: unknown;
+    initialMessageUuid?: string;
     slashInput?: { text: string; uuid?: string };
     [dispatchDeliverySend]?: { id: string; current: () => boolean };
     [remoteCodeSend]?: { eventId: string; current: () => boolean; start: CodeSendStart };
@@ -185,18 +186,23 @@ export function registerConversationTurnHandlers(
     }
     const nativeStart = extra?.[officialCodeSendStart];
     const codeEnvironment = existing?.environment?.kind ?? input.environment?.kind ?? "local";
-    const nativeNewTaskInput = nativeStart && existing && (codeEnvironment === "local" || codeEnvironment === "ssh") ? extra?.[officialCodeNewTaskInput] : undefined;
-    const slashInput = nativeStart && (codeEnvironment === "local" || codeEnvironment === "ssh") ? extra?.slashInput : undefined;
+    const nativeNewTaskInput = nativeStart && !nativeCowork && existing && (codeEnvironment === "local" || codeEnvironment === "ssh") ? extra?.[officialCodeNewTaskInput] : undefined;
+    const slashInput = nativeStart && !nativeCowork && (codeEnvironment === "local" || codeEnvironment === "ssh") ? extra?.slashInput : undefined;
     if (
       nativeStart &&
+      !nativeCowork &&
       (input.mode !== "code" ||
         (existing && existing.mode !== "code") ||
         (codeEnvironment !== "local" && codeEnvironment !== "wsl" && codeEnvironment !== "ssh"))
     )
       throw Error("This Code send is no longer local.");
-    const sessionEnvironment = nativeStart && !input.conversationId ? extra?.[officialCodeSessionEnvironment] : undefined;
-    const folderBranch = nativeStart && !existing && codeEnvironment === "local" && !input.worktree
+    const sessionEnvironment = nativeStart && !nativeCowork && !input.conversationId ? extra?.[officialCodeSessionEnvironment] : undefined;
+    const folderBranch = nativeStart && !nativeCowork && !existing && codeEnvironment === "local" && !input.worktree
       ? folderBranchName.optional().parse(extra?.folderBranch)
+      : undefined;
+    const initialCodeUuid = nativeStart && !nativeCowork && !existing && !slashInput &&
+      typeof extra?.initialMessageUuid === "string" && extra.initialMessageUuid
+      ? extra.initialMessageUuid
       : undefined;
     const codeFollowup = extra?.[officialCodeFollowupSend];
     const coworkEventId = extra?.[officialCoworkFollowupEvent];
@@ -304,6 +310,7 @@ export function registerConversationTurnHandlers(
           ...(existing ? { cwd: existing.cwd } : {}),
           attachments,
           ...(dispatchDeliveryId ? { dispatchDeliveryId } : {}),
+          ...(initialCodeUuid ? { officialCodeEventId: initialCodeUuid } : {}),
           ...(remoteCode ? { officialCodeEventId: remoteCode.eventId } : {}),
         },
         undefined,
@@ -312,7 +319,7 @@ export function registerConversationTurnHandlers(
           current: sendCurrent,
           ...(codeSendStart ? { codeSendStart } : {}),
           ...(nativeNewTaskInput ? { nativeNewTaskInput } : {}),
-          ...(input.continueCodeSession || dispatchDeliveryId ? { newTaskResolved: true } : {}),
+          ...(input.continueCodeSession || dispatchDeliveryId || remoteCode ? { newTaskResolved: true } : {}),
         },
       );
       lease.check();
@@ -387,6 +394,7 @@ export function registerConversationTurnHandlers(
           officialCodeDisplayText: slashInput.text,
           ...(slashInput.uuid ? { officialCodeEventId: slashInput.uuid } : {}),
         } : {}),
+        ...(initialCodeUuid ? { officialCodeEventId: initialCodeUuid } : {}),
         ...(codeFollowup ? { officialCodeEventId: codeFollowup.eventId } : {}),
         ...(coworkEventId ? { officialCodeEventId: coworkEventId } : {}),
         ...(remoteCode ? { officialCodeEventId: remoteCode.eventId } : {}),
@@ -400,7 +408,7 @@ export function registerConversationTurnHandlers(
         current: () =>
           sendCurrent() &&
           (!codeFollowup || context.store.conversations.includes(codeFollowup.conversation)),
-        ...(input.continueCodeSession || codeFollowup || dispatchDeliveryId ? { newTaskResolved: true } : {}),
+        ...(input.continueCodeSession || codeFollowup || dispatchDeliveryId || remoteCode ? { newTaskResolved: true } : {}),
         ...(codeSendStart ? { codeSendStart } : {}),
         ...(nativeNewTaskInput ? { nativeNewTaskInput } : {}),
         ...(nativeCowork ? { nativeCowork: true as const } : {}),

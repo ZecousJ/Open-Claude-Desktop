@@ -7,6 +7,9 @@ import { mainWindowChrome } from "./main-window-chrome";
 import { mainWindowPlacement, type MainWindowState } from "./main-window-state";
 import { zoomFactorOf } from "./window-zoom";
 import type { StealthWindow } from "../updates/stealth";
+import { sourceLocale } from "../../shared/locales";
+import { savedOfficialLocale } from "../official-ui/startup-recovery";
+export { savedOfficialLocale };
 
 export function officialWindowPlacement(
   state: MainWindowState | undefined,
@@ -130,12 +133,12 @@ function sidebarShapes(width: number) {
   });
   return [
     ...[36, 56, 60, 72].flatMap((width, i) => {
-      const top = 60 + i * 26;
-      return [row(top - 1, 14, 16, 16), row(top, 34, width)];
+      const top = 56 + i * 34;
+      return [row(top - 1, 14, 16, 16), row(top, 38, width)];
     }),
-    row(188, 14, 88, 10),
+    row(204, 14, 88, 10),
     ...[0.68, 0.54, 0.44, 0.68, 0.54].flatMap((fraction, i) => {
-      const top = 218 + i * 26;
+      const top = 230 + i * 34;
       return [
         { ...row(top + 3, 19, 6, 6), radius: 3 },
         row(top, 38, Math.round(Math.max(0, width - 20) * fraction)),
@@ -144,8 +147,9 @@ function sidebarShapes(width: number) {
   ];
 }
 
+const eipcUuid = "c7ffe15e-17f6-65bd-8514-a9166dbe74e3";
 const titleBar =
-  "$eipc_message$_2c52b292-adb9-4097-9941-2e3e2dd496b2_$_claude.internal.ui_$_MainWindowTitleBar_$_";
+  `$eipc_message$_${eipcUuid}_$_claude.internal.ui_$_MainWindowTitleBar_$_`;
 
 export function showOfficialStartupShell(options: {
   root: string;
@@ -207,25 +211,51 @@ export function showOfficialStartupShell(options: {
   });
   let ready = false;
   let failed = false;
+  let failureReason: string | undefined;
+  let cachedLocale: { locale: string; messages: Record<string, string> } | undefined;
+  const resolveLocale = () => {
+    if (cachedLocale) return cachedLocale;
+    try {
+      cachedLocale = options.locale();
+    } catch {
+      cachedLocale = { locale: sourceLocale, messages: {} };
+    }
+    return cachedLocale;
+  };
+  function formatHint(raw: string | undefined, isZh: boolean): string {
+    if (!raw) return isZh ? "请尝试重新加载页面。" : "Try reloading the page.";
+    if (/ERR_PROXY|PROXY|TUNNEL/i.test(raw))
+      return isZh
+        ? "本地界面被系统代理拦截，请将 localhost 加入代理绕过列表后点击重新加载。"
+        : "Your system proxy blocked localhost. Bypass localhost in proxy settings and reload.";
+    if (/EADDRINUSE|EACCES|origin/i.test(raw))
+      return isZh
+        ? "本地端口暂时被占用，请点击重新加载重试。"
+        : "The local interface port was busy. Try reloading.";
+    return isZh ? "请尝试重新加载页面。" : "Try reloading the page.";
+  }
   function report() {
     if (ready && !win.isDestroyed()) {
-      if (failed)
+      if (failed) {
+        const isZh = resolveLocale().locale.toLowerCase().startsWith("zh");
         win.webContents.send(titleBar + "showLoadError", {
-          errorTitle: "Claudex couldn’t load",
-          errorDescription: "Try reloading the page.",
+          errorTitle: isZh ? "Claudex 无法加载" : "Claudex couldn’t load",
+          errorDescription: formatHint(failureReason, isZh),
           retrying: false,
         });
-      else win.webContents.send(titleBar + "hideLoadError");
+      } else win.webContents.send(titleBar + "hideLoadError");
     }
   }
   win.webContents.ipc.handle(
-    "$eipc_message$_2c52b292-adb9-4097-9941-2e3e2dd496b2_$_claude.hybrid_$_DesktopIntl_$_getInitialLocale",
-    options.locale,
+    `$eipc_message$_${eipcUuid}_$_claude.hybrid_$_DesktopIntl_$_getInitialLocale`,
+    () => resolveLocale(),
   );
+  win.webContents.ipc.handle("artifact-window-open-gate:state", () => ({ active: false }));
   win.webContents.ipc.handle(titleBar + "titleBarReady", () => {
     ready = true;
     report();
   });
+  win.webContents.ipc.handle(titleBar + "firstPaintPresented", () => undefined);
   win.webContents.ipc.handle(titleBar + "requestReloadMainView", () => {
     if (!failed) return;
     failed = false;
@@ -255,8 +285,9 @@ export function showOfficialStartupShell(options: {
         zoomLevel: zoom,
       };
     },
-    failed() {
+    failed(reason?: string) {
       failed = true;
+      failureReason = reason;
       report();
     },
     close() {

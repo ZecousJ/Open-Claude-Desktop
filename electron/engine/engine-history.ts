@@ -16,6 +16,7 @@ import { isOutboxTurn } from "../ssh/outbox";
 import { limitsKey, hasThreadMcp, reloadOptions } from "./thread-options";
 import type { Engine } from "./engine";
 import { CodeSendCancelled, CodeSendStart, trackCodeSendStart, type CodeRunAdmission } from "./code-send-start";
+import { CodexRequestTimeout, CodexRPC } from "./rpc";
 import { interrupt } from "./engine-handoff";
 
 /**
@@ -155,7 +156,11 @@ export async function compactConversation(
       const threadId = c.threadId!;
       const request = this.forward("thread/compact/start", { threadId });
       start.dispatched(async (stillCurrent) => {
-        await request;
+        try {
+          await request;
+        } catch {
+          return { status: "already_finished" };
+        }
         const active = () => stillCurrent() && this.rpc === rpc &&
           c.threadId === threadId && c.turns.at(-1) === turn;
         if (!active() || turn.id.startsWith("pending-")) return { status: "mismatch" };
@@ -172,18 +177,45 @@ export async function compactConversation(
     } catch (error) {
       // Transport rejection may follow acceptance. Keep the attempt and its ID,
       // including when turn/started has not arrived, rather than silently replaying it.
+      // A definitive JSON-RPC rejection on a live connected CodexRPC (before turn/started)
+      // never started compaction and must not wedge the conversation inProgress.
+      const definitiveRejection =
+        dispatched &&
+        !turn.compactionAccepted &&
+        turn.id.startsWith("pending-") &&
+        !turn.items.length &&
+        !(error instanceof CodexRequestTimeout) &&
+        (rpc instanceof CodexRPC
+          ? rpc.connected
+          : requestId === undefined &&
+            (rpc as { connected?: boolean } | undefined)?.connected !== false);
       if ((!hostCurrent || hostCurrent()) && this.store === store &&
           store.conversations.includes(c) && c.turns.includes(turn) &&
           !(hosted && dispatched && (turn.compactionAccepted || !turn.id.startsWith("pending-")))) {
-        if (turn.status === "inProgress") {
-          if (dispatched) turn.compactionUncertain = true;
-          else finishTurn(turn, "failed");
-          turn.error = dispatched
-            ? "Compaction could not be confirmed and may still be running. Wait for its result or restart the agent before sending again."
-            : "Compaction did not start. Check the session before trying again.";
+        if (definitiveRejection) {
+          admission?.abandon();
+          if (requestId === undefined) {
+            c.turns = c.turns.filter(t => t !== turn);
+            c.updatedAt = previousUpdatedAt;
+          } else if (turn.status === "inProgress") {
+            finishTurn(turn, "failed");
+            turn.error = error instanceof Error && error.message
+              ? error.message
+              : "Compaction did not start. Check the session before trying again.";
+            store.flush();
+          }
+          this.changed(c, true);
+        } else {
+          if (turn.status === "inProgress") {
+            if (dispatched) turn.compactionUncertain = true;
+            else finishTurn(turn, "failed");
+            turn.error = dispatched
+              ? "Compaction could not be confirmed and may still be running. Wait for its result or restart the agent before sending again."
+              : "Compaction did not start. Check the session before trying again.";
+          }
+          if (requestId !== undefined) store.flush();
+          this.changed(c, true);
         }
-        if (requestId !== undefined) store.flush();
-        this.changed(c, true);
       }
       throw error;
     }
@@ -849,7 +881,7 @@ async function forkHistory(
       if (!isCode || !source.worktree || options.cwd !== undefined || forkSource.kind !== "native")
         throw Error("This Code session cannot fork into a separate worktree.");
       forkWorktree = await prepareCodeForkWorktree(source, store.settings.codeWorktreeLocation ?? "",
-        store.settings.codeBranchPrefix || "claude", current);
+        store.settings.codeBranchPrefix || "claudex", current);
       targetCwd = forkWorktree.cwd;
       current();
     }

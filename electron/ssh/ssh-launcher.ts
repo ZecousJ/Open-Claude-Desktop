@@ -69,6 +69,27 @@ export class SshLauncher implements EngineLauncher {
   }
   closing = false;
   askpassSession: AskpassSession | undefined;
+  lastExitCode: number | null | undefined;
+  lastExitWasSigkill = false;
+
+  /** Surfaces policy & probed remote host notices (`sshHostProgramsPreinstalled`, `sshHostSandboxUnavailable`). */
+  hostNotices(): {
+    programsPreinstalled: boolean;
+    sandboxUnavailable: boolean;
+    notices: string[];
+    programsNeeded: ReturnType<SshConnection["hostCapabilities"]>["programsNeeded"];
+  } {
+    const connection = this.options.ssh()?.existing(this.options.hostId);
+    if (!connection) {
+      return {
+        programsPreinstalled: false,
+        sandboxUnavailable: false,
+        notices: [],
+        programsNeeded: null,
+      };
+    }
+    return connection.hostCapabilities();
+  }
 
   constructor(readonly options: SshLauncherOptions) {
     this.environment = { kind: "ssh", hostId: options.hostId };
@@ -242,12 +263,20 @@ export class SshLauncher implements EngineLauncher {
    * The engine's ssh process ended without being asked. A dropped
    * connection reconnects by itself (the master's exit, or on Windows this
    * channel, which is the connection); otherwise Codex itself stopped.
+   * Exit code 137 (SIGKILL / OOM / host restart) clears stale launcher state
+   * and surfaces a clear recoverable restart message.
    */
-  exited(): void {
+  exited(exitCode?: number | null): void {
+    this.lastExitCode = exitCode;
+    this.lastExitWasSigkill = exitCode === 137;
     if (this.closing) return;
     void this.closeForward();
     this.askpassSession?.close();
     this.askpassSession = undefined;
+    if (exitCode === 137) {
+      this.currentEngine = undefined;
+      this.remoteAttachmentDirectory = undefined;
+    }
     const connection = this.options.ssh()?.existing(this.options.hostId);
     if (!connection) return;
     if (!this.shares) {
@@ -261,7 +290,10 @@ export class SshLauncher implements EngineLauncher {
         connection.setStatus({
           state: "error",
           code: "engine-exited",
-          message: errorMessage("engine-exited", connection.host.label),
+          message:
+            exitCode === 137
+              ? `The remote session on ${connection.host.label} was terminated (exit 137). Send a message or reconnect to restart.`
+              : errorMessage("engine-exited", connection.host.label),
         });
     }, this.options.exitGraceMs ?? 500);
     timer.unref?.();

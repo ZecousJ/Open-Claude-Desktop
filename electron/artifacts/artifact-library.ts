@@ -81,7 +81,7 @@ export const notePatchSchema = z
   .object({
     conversationId: z.string().min(1).max(500).optional(),
     name: z.string().trim().min(1).max(limits.nameChars).optional(),
-    viewed: z.literal(true).optional(),
+    viewed: z.boolean().optional(),
     comments: z.array(commentSchema).max(limits.comments).optional(),
   })
   .strict();
@@ -131,8 +131,7 @@ export class ArtifactNotesStore {
     const key = noteKeySchema.parse(rawKey);
     const patch: ArtifactNotePatch = notePatchSchema.parse(rawPatch);
     const notes = { ...this.load() };
-    if (!notes[key] && Object.keys(notes).length >= limits.notes)
-      evictOneViewed(notes);
+
     const note: ArtifactNote = { ...notes[key] };
     if (patch.conversationId) note.conversationId = patch.conversationId;
     if (patch.name !== undefined) {
@@ -140,8 +139,13 @@ export class ArtifactNotesStore {
       note.renamedAt = this.now();
     }
     if (patch.viewed) note.viewedAt = this.now();
+    if (patch.viewed === false) delete note.viewedAt;
     if (patch.comments) note.comments = patch.comments;
-    notes[key] = note;
+    if (Object.keys(note).length) {
+      if (!notes[key] && Object.keys(notes).length >= limits.notes)
+        evictOneViewed(notes);
+      notes[key] = note;
+    } else delete notes[key];
     this.save(notes);
     return structuredClone(note);
   }

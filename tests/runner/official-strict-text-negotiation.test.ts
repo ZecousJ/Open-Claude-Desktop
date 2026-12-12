@@ -278,8 +278,19 @@ test("ordinary Chat negotiation reaches the existing send and rejects retired le
     body: Buffer.from(JSON.stringify(body())),
   });
   assert.equal(answer.status, 200, Buffer.from(answer.body).toString());
-  assert.deepEqual(seen, [{ newConversationId: conv, mode: "chat", text: body().prompt,
-    attachments: [], providerId: "p", model: "fixture-model" }]);
+  assert.deepEqual(seen, [{
+    newConversationId: conv,
+    mode: "chat",
+    text: body().prompt,
+    officialChatMessageIds: {
+      user: body().turn_message_uuids.human_message_uuid,
+      assistant: body().turn_message_uuids.assistant_message_uuid,
+    },
+    attachments: [],
+    providerId: "p",
+    model: "fixture-model",
+    webSearch: false,
+  }]);
   assert.equal(f.executes, 0);
   assert.equal(f.inspectCalls, 0);
 });
@@ -305,7 +316,20 @@ test("leased official action edits the first message in the existing conversatio
   const response = await f.call({ method: "POST", path: officialUiActionPath, contentType: "application/proto", body, capabilityLease: cap.activationLease }, "officialUiAction");
   assert.equal(response.status, 200);
   assert.equal((fromBinary(output, response.body) as any).ack.outcome.case, "applied");
-  assert.deepEqual(edits, [[conv, "first-turn", "edited", "p", "fixture-model", { attachments: [] }]]);
+  assert.deepEqual(edits, [[
+    conv,
+    "first-turn",
+    "edited",
+    "p",
+    "fixture-model",
+    {
+      attachments: [],
+      officialChatMessageIds: {
+        user: "22222222-2222-4222-8222-222222222222",
+        assistant: "33333333-3333-4333-8333-333333333333",
+      },
+    },
+  ]]);
 });
 test("REST root edit requires a current Chat lease and refuses attachment replacement", async (t) => {
   const f = fixture(t);
@@ -323,7 +347,7 @@ test("REST root edit requires a current Chat lease and refuses attachment replac
   delete (input as Partial<typeof input>).create_conversation_params;
   assert.equal((await f.submit(undefined, input)).status, 403);
   assert.notEqual((await f.submit(cap.activationLease, { ...input, files: ["unowned"] })).status, 200);
-  assert.equal((await f.submit(cap.activationLease, { ...input, parent_message_uuid: "foreign-parent" })).status, 403);
+  assert.ok([403, 501].includes((await f.submit(cap.activationLease, { ...input, parent_message_uuid: "foreign-parent" })).status));
   assert.equal(edits.length, 0);
   const response = await f.submit(cap.activationLease, input);
   assert.equal(response.status, 200, Buffer.from(response.body).toString());

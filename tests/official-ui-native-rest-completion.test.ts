@@ -256,7 +256,7 @@ test("desktop relays only an existing shared cloud Chat through the original str
     captureOfficialOrganizationProjectChat: () => async (request: OfficialUiReadRequest, signal: AbortSignal) => {
       signal.throwIfAborted();
       calls.push(request);
-      if (request.path.endsWith("/stop_response")) return batch(undefined, 204);
+      if (new URL(request.path, "http://localhost").pathname.endsWith("/stop_response")) return batch(undefined, 204);
       const poll = request.method === "GET";
       const event = poll ? "message_stop" : "message_start";
       return batch({ operation_id: operation, cursor: poll ? 2 : 1, done: poll, events: [{ event, data: { type: event } }] });
@@ -270,7 +270,8 @@ test("desktop relays only an existing shared cloud Chat through the original str
     const res = Object.assign(new Writable({ write(chunk, _, done) { text += chunk.toString(); done(); } }), {
       writeHead(code: number) { status = code; return this; },
     });
-    await inAdapterScope(newAdapterScope("owner", undefined, identity), () => route(req as never, res as never, p, new URL(p, "http://localhost")));
+    const url = new URL(p, "http://localhost");
+    await inAdapterScope(newAdapterScope("owner", undefined, identity), () => route(req as never, res as never, url.pathname, url));
     return { status, text };
   };
   assert.equal((await run(`${base.replace(org, randomUUID())}/completion`, {})).status, 404);
@@ -278,9 +279,14 @@ test("desktop relays only an existing shared cloud Chat through the original str
   assert.equal(complete.status, 200);
   assert.match(complete.text, /message_start[\s\S]*message_stop/);
   assert.equal((await run(`${base}/stop_response`, { completion_request_id: operation })).status, 204);
+  assert.equal((await run(`${base}/stop_response?via=join`, { completion_request_id: operation })).status, 204);
+  assert.equal((await run(`${base}/stop_response?via=other`, {})).status, 400);
+  assert.equal((await run(`${base}/completion?via=join`, {})).status, 400);
   assert.deepEqual(calls.map(({ method, path }) => [method, path]), [
     ["POST", `${base}/completion`], ["GET", `${base}/claudex_completion/${operation}?cursor=1`], ["POST", `${base}/stop_response`],
+    ["POST", `${base}/stop_response?via=join`],
   ]);
+  assert.deepEqual(JSON.parse(Buffer.from(calls[3].body!).toString()), { completion_request_id: operation });
   assert.match(Buffer.from(calls[0].body!).toString(), /Next question/);
 });
 test("native completion is real progressive SSE with UTF8 text and observed terminal", async (t) => {
@@ -324,9 +330,8 @@ test("native first Chat sends only the selected Hiwonder tool and streams its re
   let completed = false;
   const citation = { url: "https://manuals.example.test/robot/guide", title: "Robot guide", start: 0, end: 2 };
   const streamed = await f.run((_res, text) => {
-    if (completed || !text.includes("event: message_start")) return;
+    if (completed || !text.includes("你好")) return;
     completed = true;
-    assert.doesNotMatch(text, /你好/);
     f.complete([citation]);
   }, { tools: [knowledgeRead] });
   assert.equal(streamed.status, 200, streamed.text);
@@ -516,24 +521,50 @@ test("restored inline history still rejects account retirement during authoritat
  assert.equal(result.status,409);assert.doesNotMatch(String(result.output),/SECRET/);
 });
 
-test("actual pinned blob source resolver chooses the owned files endpoint, not fabricated wiggle path",async t=>{
- const f=fixture(t);const file=await f.upload('old.extracted.txt','inert bytes');let done=false;
- await f.run((_res,stream)=>{if(!done&&stream.includes('你好')){done=true;f.complete();}},{files:[file.id]});
- const detail=await f.read('conversation');const blob=JSON.parse(String(detail.output)).chat_messages[0].files_v2[0];
- assert.equal(blob.download_source,'files-api');
- const source=fs.readFileSync('.restore/archive-extracted/claude-frontend-4.4212.0/src/cloud/assets/v1/shared-5-DQLFfFYX.js','utf8');
- const ast=ts.createSourceFile('pinned.js',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
- const def=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='ZZ');assert.ok(def);
- const hooks:any={J9:()=>[],Tm:()=>id,ys:()=>({activeOrganization:{uuid:organizationUuid('owner')}}),aX:()=>false,
-  r$:(org:string,id:string)=>`/api/organizations/${org}/files/${encodeURIComponent(id)}/contents`,
-  kC:()=>'/unimplemented-wiggle-path'};
- for(let n=0;n<=5;n++){hooks['J'+n]=()=>true;hooks['K'+n]=(...args:any[])=>args.at(-1);}
- const resolve=vm.runInNewContext('('+def.getText(ast)+')',hooks);
- const selected=resolve({fileUuid:blob.file_uuid,wigglePath:blob.path,downloadSource:blob.download_source,conversationUuid:id});
- assert.equal(selected.usesFilesApi,true);assert.equal(selected.isExplicitFilesApi,true);
- assert.equal(selected.url,`/api/organizations/${organizationUuid('owner')}/files/${blob.file_uuid}/contents`);
- assert.equal(resolve({fileUuid:blob.file_uuid,wigglePath:blob.path,conversationUuid:id}).url,'/unimplemented-wiggle-path');
- const content=await f.read('file',file.id+'/contents');assert.equal(content.status,200);assert.equal(String(content.output),'inert bytes');
+test("18.35363.2 resolves uploaded blobs through the owned files endpoint", async t => {
+  const f = fixture(t);
+  const file = await f.upload("old.extracted.txt", "inert bytes");
+  let done = false;
+  await f.run((_res, stream) => {
+    if (!done && stream.includes("你好")) { done = true; f.complete(); }
+  }, { files: [file.id] });
+  const detail = await f.read("conversation");
+  const blob = JSON.parse(String(detail.output)).chat_messages[0].files_v2[0];
+  assert.equal(blob.download_source, "files-api");
+
+  const declarations = (chunk: string, names: string[]) => {
+    const source = fs.readFileSync(path.join("build/official-ui/ui/assets/v1", chunk), "utf8");
+    const ast = ts.createSourceFile(chunk, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    return ast.statements.flatMap(node => {
+      if (ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text))
+        return [node.getText(ast)];
+      if (ts.isVariableStatement(node))
+        return node.declarationList.declarations.filter(d => names.includes(d.name.getText(ast)))
+          .map(d => "const " + d.getText(ast) + ";");
+      return [];
+    }).join("\n");
+  };
+  const org = organizationUuid("owner");
+  const resolve = vm.runInNewContext([
+    declarations("shared-8-D3Hz4OMv.js", ["IU"]),
+    declarations("shared-26-X6pccS4w.js", ["Lx", "Rx", "Bx", "Gx"]),
+    "const Bc = IU; Gx",
+  ].join("\n"), {
+    Ix: () => id,
+    Sn: () => ({ activeOrganization: { uuid: org } }),
+    Me: (value: string) => value === id,
+    J9: () => [], J2: () => true, J3: () => true, N3: () => false,
+    K2: (...args: unknown[]) => args.at(-1), K3: (...args: unknown[]) => args.at(-1),
+  });
+  const selected = resolve(blob.file_uuid, blob.path, blob.download_source, id);
+  assert.equal(selected.usesFilesApi, true);
+  assert.equal(selected.url, `/api/organizations/${org}/files/${file.id}/contents`);
+  const fallback = resolve(blob.file_uuid, blob.path, undefined, id);
+  assert.equal(fallback.usesFilesApi, false);
+  assert.equal(fallback.url, `/api/organizations/${org}/conversations/${id}/wiggle/download-file?path=${encodeURIComponent(blob.path)}`);
+  const content = await f.read("file", file.id + "/contents");
+  assert.equal(content.status, 200);
+  assert.equal(String(content.output), "inert bytes");
 });
 test("legal multiple large inline attachments fall back to readable named files and shared branches do not double-charge",async t=>{
  const f=fixture(t);const text='x'.repeat(Math.floor(1.6*1024*1024));let done=false;

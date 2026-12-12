@@ -31,11 +31,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Computer use driver
 
-Computer use runs through **Open Computer Use 0.3.5** (npm package `open-computer-use`, MIT License, Copyright (c) 2026 Leo, https://github.com/iFurySt/open-codex-computer-use, commit `386a260d1ab8b690adbbb27f7471595cf0c2b752`). `scripts/computer-use/fetch-driver.mjs` installs the native runtime for the target platform, checked against the SHA-256 hashes pinned in `scripts/computer-use/drivers.json`, into the package's `resources/computer-use` directory, together with the upstream `LICENSE` and a `NOTICES.md` that carries the notices below in full. Details are in `docs/computer-use.md`.
+Computer use runs by default through **Cua Driver 0.73.3** (`cua-driver-rs`, MIT License, Copyright (c) 2025 Cua AI, Inc., https://github.com/trycua/cua, tag `cua-driver-rs-v0.73.3`, commit `f59b340e09a48a9bad90ef96ee5fdbe17c4c8c9a`). `scripts/computer-use/fetch-driver.mjs` installs only the standalone native executable (`cua-driver` universal binary on macOS, `cua-driver.exe` on Windows x64/arm64), checked against the SHA-256 hashes pinned in `scripts/computer-use/drivers.json`, into the package's `resources/computer-use` directory, together with `LICENSE` and `NOTICES.md`. Details are in `docs/computer-use.md`.
 
-- The macOS runtime contains code derived from **Cua Driver** (https://github.com/trycua/cua, MIT, Copyright (c) 2025 Cua AI, Inc.) and **yabai** (https://github.com/asmvik/yabai, MIT, Copyright (c) 2019 Åsmund Vikane), as recorded in the upstream notices. Claudex does not include any other part of Cua; in particular it does not include the AGPL-3.0 `cua-perception` extension.
-- The Windows runtime is a Go program and links the Go standard library and runtime (BSD 3-Clause License, Copyright 2009 The Go Authors).
-- Claudex packages the runtime unchanged except that, on macOS, it leaves out the image `official-software-cursor-window-252.png`, which upstream extracted from another vendor's application and which the MIT license does not cover, and signs the helper bundle again. The driver then draws its own cursor.
+- Claudex invokes `cua-driver` directly in embedded stdio MCP mode (`cua-driver mcp --direct --embedded`) and excludes optional SDK/cursor-theme/uiAccess companion artifacts from the release archive.
+- Claudex does **not** include any AGPL-3.0 component from the Cua repository; in particular it does not include `cua-perception`.
+
+An alternative driver entry for **Open Computer Use 0.3.5** (npm package `open-computer-use`, MIT License, Copyright (c) 2026 Leo, https://github.com/iFurySt/open-codex-computer-use, commit `386a260d1ab8b690adbbb27f7471595cf0c2b752`) remains pinned in `scripts/computer-use/drivers.json` for opt-in fallback (`--driver open-computer-use`). When selected:
+
+- Its macOS runtime contains code derived from **Cua Driver** (https://github.com/trycua/cua, MIT, Copyright (c) 2025 Cua AI, Inc.) and **yabai** (https://github.com/asmvik/yabai, MIT, Copyright (c) 2019 Åsmund Vikane), as recorded in `scripts/computer-use/licenses/open-computer-use-NOTICES.md`.
+- Its Windows runtime is a Go program and links the Go standard library and runtime (BSD 3-Clause License, Copyright 2009 The Go Authors).
+- Claudex leaves out `official-software-cursor-window-252.png` on macOS (not covered by the MIT license) and re-signs the helper bundle.
 
 ## Claudex server: a modified Sub2API (LGPL-3.0)
 

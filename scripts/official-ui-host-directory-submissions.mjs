@@ -2,37 +2,81 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 
-export const hostDirectorySubmissionsRevision = "claudex-directory-submissions-v1";
-const portal = "c00ee8fcb-DCpQbDQW.js";
-const forms = "cd9350303-BYClhzi3.js";
-const access = "cd1ce60ab-JbFW4GQV.js";
-const routes = "c55fb6ff2-DRLtfCCG.js";
-const layout = "c68c4283d-B6iLcgAK.js";
-const listings = "ca00fcdfd-B-Qw7-FD.js";
-const detail = "c214ec848-Df6UAUUH.js";
-export const hostDirectorySubmissionsInputHashes = {
-  [portal]: "2e90ddc31136897f4389bac1cc7de8a6631f8c8295c2eecb22b559675dc1c8ff",
-  [forms]: "746810545eba2f939ab732965a3d7f5e0bfa4ef3ec8e667ec22a247481c48739",
-  [access]: "207e4c442bfad9a7b52103a8a2ae8454d07895c5d6b698183cd336abc21472e1",
-  [routes]: "c9fa11ed0fd7c06a1085ec73f61280732165d3f49f4d7ced7f3accb00ec18ccf",
-  [layout]: "5295ea964c19331e579623fcffbefa7ba3a463951096e27a833989a6435113b2",
-  [listings]: "43840cf20d829110c126da25a273a0afedfca64fd926d3eee2afb69d5fb4fdad",
-  [detail]: "875aab901c2adf2013367116373d07241f40e35d02ca87368d684445166d2c79",
-};
-export const hostDirectorySubmissionsOriginalHashes = {
-  ...hostDirectorySubmissionsInputHashes,
-  [portal]: "629f704299f1ac55d7ef13d0b77a417a207149306580f62e695f57af106a291e",
-  [forms]: "b4bc4652d5d6c41969df742be52976d23002e59d36ea1a3adba20e5226d9c264",
-  [listings]: "1b8660bebf656bade82a8125ec2895e304147a94c07cad28c5837c2668a0983c",
-  [detail]: "ece14e536809534ee0c8c26dfcfa8935a6ebeebc8708fae604d558ffef9f1920",
+export const hostDirectorySubmissionsRevision =
+  "claudex-directory-submissions-v1";
+
+const accessChunk = "cb7314775-BhSVIfeb.js";
+const routesChunk = "c93a43536-DoexlA8J.js";
+const layoutChunk = "cce9b4d41-BRIVzw7G.js";
+const portalChunk = "c00ee8fcb-DF9AS8Sx.js";
+
+const defaultSharedImports = {
+  account: { file: "shared-0-Bs78JH-j.js", exported: "Eh" },
+  navigate: { file: "vendor-all-0-BjcVqNcb.js", exported: "Lr" },
 };
 
-const accountImport = 'import {ce as __directoryAccount} from "./shared-l-p-m-w-2-BMCa56Vr.js";';
-const hostEnabled = "__directoryAccount().account?.claudex_directory_submissions === true";
+export const hostDirectorySubmissionsOriginalHashes = {
+  [accessChunk]:
+    "e76ef861cf0d3a08df9191a29111595b7252b1cdd7181a37ce9c297882172bfc",
+  [routesChunk]:
+    "29963c5b3dec4dac6bbfdfb975e5145751d7841577a1897724f4d2978f29c0a2",
+  [layoutChunk]:
+    "0234d7e869a4bec3aa7311183b28bc81a1e73c181bcdb3c099f42817ff02c1e2",
+  [portalChunk]:
+    "3edb3070a40524a3fd855f4b00b19a168bcc49594388eb2f6ead078e5cbe750d",
+};
+
+export const hostDirectorySubmissionsInputHashes = {
+  ...hostDirectorySubmissionsOriginalHashes,
+};
+
+const chunkSpecs = [
+  {
+    role: "access",
+    defaultFile: accessChunk,
+    includes: [
+      'access:"unsupported_org"',
+      'access:"free_upsell"',
+      'readOnlyReason:"staff_preview"',
+      "plugin_directory_submission",
+    ],
+  },
+  {
+    role: "routes",
+    defaultFile: routesChunk,
+    includes: [
+      '"cxdir_v2_manage_portal"',
+      '"/directory/manage"',
+      "manage-mcp-claude-ai_main",
+      "plugin_directory_submission",
+    ],
+  },
+  {
+    role: "layout",
+    defaultFile: layoutChunk,
+    includes: [
+      '"directory_manage"',
+      '"manage-portal-header"',
+      '"/admin-settings/directory/submissions"',
+      "mcp_submission.wizard.opened",
+    ],
+  },
+  {
+    role: "portal",
+    defaultFile: portalChunk,
+    includes: [
+      "ManagePortalPageBody",
+      "mcp_auto_review_enabled_main",
+      "softwareDirectoryTerms",
+      "editable_as_owner",
+    ],
+  },
+];
+
 const originalForms = `
 function __pluginFormData(row, initialData) {
   const data = { ...initialData };
-  for (const field of Object.keys(Ii({ ...ka, anthropicContact: "", pluginSha: "",
+  for (const field of Object.keys(pE({ ...QD, anthropicContact: "", pluginSha: "",
     pluginTagline: "", licenseType: "", collectsUserData: false,
     termsOfServiceUrl: "", privacyPolicyUrl: "" }))) {
     if (row?.[field] != null) data[field.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())] = row[field];
@@ -44,49 +88,49 @@ function __pluginSubmissionUrl(org, id) {
   return id ? base + "/" + encodeURIComponent(id) : base;
 }
 function __pluginSubmissionDetail({ id, canWrite, edit, render, initialData }) {
-  const { activeOrganization } = he();
+  const { activeOrganization } = Qe();
   const org = activeOrganization?.uuid;
-  const read = A(__pluginSubmissionUrl(org, id), {
+  const read = Ne(__pluginSubmissionUrl(org, id), {
     enabled: !!org, queryKey: ["pluginSubmissions", { orgUuid: org }, id],
   });
-  const erase = j(__pluginSubmissionUrl(org, id), "DELETE", { enabled: !!org });
-  const { addError } = xe();
-  const query = __directoryQueryClient();
+  const erase = Ee(__pluginSubmissionUrl(org, id), "DELETE", { enabled: !!org });
+  const { addError } = Yt();
+  const query = wn();
   const navigate = __directoryNavigate();
-  const [confirm, setConfirm] = t(false);
-  const { hrefs } = Wn();
-  if (read.isLoading || read.isPending) return render(c(__directorySkeleton, { eyebrow: true }));
-  if (read.isError) return render(r("div", {
+  const [confirm, setConfirm] = _(false);
+  const { hrefs } = ma();
+  if (read.isLoading || read.isPending) return render(y(da, { eyebrow: true }));
+  if (read.isError) return render(d("div", {
     className: "flex flex-col items-start gap-sm",
     children: [
-      c("p", { role: "alert", children: c(q, { defaultMessage: "Failed to load submissions.", id: "mro/uk" }) }),
-      c(w, { variant: "secondary", onClick: () => read.refetch(),
-        children: c(q, { defaultMessage: "Reload", id: "fdCS5/" }) }),
+      y("p", { role: "alert", children: y(Z, { defaultMessage: "Failed to load submissions.", id: "mro/uk1/On" }) }),
+      y(U, { variant: "secondary", onClick: () => read.refetch(),
+        children: y(Z, { defaultMessage: "Reload", id: "fdCS5/" }) }),
     ],
   }));
   const row = read.data;
   const editable = canWrite && (row.status === "draft" || row.status === "rejected");
   const editHref = hrefs.pluginEdit(row.uuid);
-  if (edit && editable) return c(qa, {
+  if (edit && editable) return y(bO, {
     initialData: __pluginFormData(row, initialData), row,
-    task: c(q, { defaultMessage: "Edit listing", id: "q2PeTg" }), render,
+    task: y(Z, { defaultMessage: "Edit listing", id: "q2PeTgXfyC" }), render,
   }, row.uuid);
-  const title = Ji(row) || c(q, { defaultMessage: "Untitled plugin", id: "F8JJ7U" });
-  return render(r(i, {
+  const title = BE(row) || y(Z, { defaultMessage: "Untitled plugin", id: "F8JJ7UFlmk" });
+  return render(d(h, {
     children: [
-      c(__directoryHeader, {
+      y(dE, {
         title,
-        subtitle: c(Xi, { plugin: row, hideName: true }),
-        status: c(T, { variant: Zi(row.status), children: c(Qi, { status: row.status }) }),
-        primaryAction: editable ? c(w, { variant: "primary", href: editHref, children:
+        subtitle: y(HE, { plugin: row, hideName: true }),
+        status: y(P, { variant: UE(row.status), children: y(WE, { status: row.status }) }),
+        primaryAction: editable ? y(U, { variant: "primary", href: editHref, children:
           row.status === "draft"
-            ? c(q, { defaultMessage: "Continue draft", id: "claudex-directory-continue-draft" })
-            : c(q, { defaultMessage: "Edit", id: "wEQDC6Wv3/" }),
+            ? y(Z, { defaultMessage: "Continue draft", id: "claudex-directory-continue-draft" })
+            : y(Z, { defaultMessage: "Edit", id: "wEQDC6Wv3/" }),
         }) : undefined,
       }),
-      canWrite && !["approved", "published"].includes(row.status) && c(w, { variant: "secondary", onClick: () => setConfirm(true),
-        children: c(q, { defaultMessage: "Delete", id: "K3r6DQW7h+" }) }),
-      c(__directoryDeleteDialog, {
+      canWrite && !["approved", "published"].includes(row.status) && y(U, { variant: "secondary", onClick: () => setConfirm(true),
+        children: y(Z, { defaultMessage: "Delete", id: "K3r6DQW7h+" }) }),
+      y(IC, {
         open: confirm, onOpenChange: setConfirm,
         onConfirm: async () => {
           try {
@@ -95,7 +139,7 @@ function __pluginSubmissionDetail({ id, canWrite, edit, render, initialData }) {
             void query.invalidateQueries({ queryKey: ["pluginSubmissions", { orgUuid: org }] });
             await navigate({ to: hrefs.home });
           } catch (error) {
-            addError(c(q, { defaultMessage: "Failed to delete the submission. Try again.", id: "claudex-directory-delete-failed" }), { error });
+            addError(y(Z, { defaultMessage: "Failed to delete the submission. Try again.", id: "claudex-directory-delete-failed" }), { error });
           }
         },
       }),
@@ -104,387 +148,838 @@ function __pluginSubmissionDetail({ id, canWrite, edit, render, initialData }) {
 }
 `;
 
+// Note: in official 18.35363.2, `c00ee8fcb` consolidates legacy portal/forms/listings/detail,
+// `mcp_server_spec_submit_main` and legacy reviewer credential-sharing copy (`OMQQ9C`/`gA/wvt`)
+// were removed natively, and serverSpec authoring respects our disabled credential/managed-auth flags.
 export const hostDirectorySubmissionsRules = [
-  [access, "host-directory-access", '    d = v();\n  return a || !s', `    d = v(),
-    host = aAccount().account?.claudex_directory_submissions === true;
-  if (host && !a && s) return { access: "ok" };
-  return a || !s`],
-  [access, "host-account-import", 'function f() {', accountImport.replace("__directoryAccount", "aAccount") + '\nfunction f() {'],
-  [routes, "host-portal-readiness", 'function X() {\n', accountImport + `
-function X() {
-  const account = __directoryAccount().account;
-`],
-  [routes, "host-portal-availability", '  return s && !d ? "pending" : i && o ? "on" : "off";', `  return account?.claudex_host_authentication
-    ? account.claudex_directory_submissions === true ? "on" : "off"
-    : s && !d ? "pending" : i && o ? "on" : "off";`],
-  [layout, "host-portal-layout", 'function ae() {', `${accountImport}
-function ae() {`],
-  [layout, "host-original-portal-hrefs", '    mcpDetail: (e) => R({ kind: "mcpDetail", slug: e }),', `    mcpDetail: (e) => R({ kind: "mcpDetail", slug: e }),
-    mcpEdit: (e) => R({ kind: "mcpEdit", slug: e }),`],
-  [layout, "host-plugin-edit-href", '    pluginSource: (e) => R({ kind: "pluginSource", id: e }),', `    pluginSource: (e) => R({ kind: "pluginSource", id: e }),
-    pluginEdit: (e) => R({ kind: "pluginEdit", id: e }),`],
-  [layout, "host-portal-context-hrefs", '  return J3($, 0, n, t, e)\n    ? K3($, 0, n, t, e, e === "directory_manage" ? { mount: e, hrefs: n ? Te : U, entry: t } : De)', `  const hosted = ${hostEnabled};
-  const showDetails = n || hosted;
-  return J3($, 0, showDetails, t, e)
-    ? K3($, 0, showDetails, t, e, e === "directory_manage" ? { mount: e, hrefs: showDetails ? Te : U, entry: t } : De)`],
-  [layout, "host-original-page-layout", '    v = de(),', `    hosted = ${hostEnabled},
-    v = de(),`],
-  [layout, "host-original-page-header", 'if ((x(d === void 0 ? _ : `${d} \\u00B7 ${_}`), v === !0)) {', 'if ((x(d === void 0 ? _ : `${d} \\u00B7 ${_}`), v === !0 || hosted)) {'],
-  [portal, "host-classic-body", 'function ze(e) {', `${accountImport}
-import { __pluginSubmissionDetail } from "./${forms}";
-import { zt as __directoryLoadMcp } from "./${listings}";
-import { c as __directorySkeleton } from "./${layout}";
-function ze(e) {
-  return ${hostEnabled} ? i(__hostDirectoryPortal, e) : i(__vendorDirectoryPortal, e);
-}
-function __vendorDirectoryPortal(e) {`],
-  [portal, "host-classic-routes", 'function Ue(e) {', `
+  // access
+  {
+    file: accessChunk,
+    role: "access",
+    name: "host-directory-access",
+    before: "d=m();return o||!c?",
+    after:
+      'd=m(),host=__directoryAccount().account?.claudex_directory_submissions===true;if(host&&!o&&c)return{access:"ok"};return o||!c?',
+  },
+
+  // routes
+  {
+    file: routesChunk,
+    role: "routes",
+    name: "host-portal-availability",
+    before:
+      'function f(){let e=l(),t=s(),{activeOrganization:n}=c(),{on:r,inPayload:i}=u("cxdir_v2_manage_portal"),a=d(),o=!e&&!i,f=_(o&&!t,n?.uuid);return o&&!f?"pending":r&&a?"on":"off"}',
+    after:
+      'function f(){let e=l(),t=s(),{account:__dirAccount,activeOrganization:n}=c(),{on:r,inPayload:i}=u("cxdir_v2_manage_portal"),a=d(),o=!e&&!i,f=_(o&&!t,n?.uuid);return __dirAccount?.claudex_host_authentication?__dirAccount.claudex_directory_submissions===true?"on":"off":o&&!f?"pending":r&&a?"on":"off"}',
+  },
+
+  // layout
+  {
+    file: layoutChunk,
+    role: "layout",
+    name: "host-original-portal-hrefs",
+    before: 'mcpDetail:e=>D({kind:"mcpDetail",slug:e})',
+    after:
+      'mcpDetail:e=>D({kind:"mcpDetail",slug:e}),mcpEdit:e=>D({kind:"mcpEdit",slug:e})',
+  },
+  {
+    file: layoutChunk,
+    role: "layout",
+    name: "host-plugin-edit-href",
+    before: 'pluginSource:e=>D({kind:"pluginSource",id:e})',
+    after:
+      'pluginSource:e=>D({kind:"pluginSource",id:e}),pluginEdit:e=>D({kind:"pluginEdit",id:e})',
+  },
+  {
+    file: layoutChunk,
+    role: "layout",
+    name: "host-portal-context-hrefs",
+    before:
+      'function z(){let $=J9(4),{mount:e,entry:t,devPortal:n}=l(N);return N3($,0,n,t,e,0)||($[3]=e==="directory_manage"?{mount:e,hrefs:n?de:R,entry:t}:fe)}',
+    after:
+      'function z(){let $=J9(4),{mount:e,entry:t,devPortal:n}=l(N),hosted=__directoryAccount().account?.claudex_directory_submissions===true,showDetails=n||hosted;return N3($,0,showDetails,t,e,0)||($[3]=e==="directory_manage"?{mount:e,hrefs:showDetails?de:R,entry:t}:fe)}',
+  },
+  {
+    file: layoutChunk,
+    role: "layout",
+    name: "host-original-page-layout",
+    before: "ee=F(),S=g()===!1&&h!==void 0,",
+    after:
+      "hosted=__directoryAccount().account?.claudex_directory_submissions===true,ee=F(),S=g()===!1&&h!==void 0,",
+  },
+  {
+    file: layoutChunk,
+    role: "layout",
+    name: "host-original-page-header",
+    before: "if(y(p===void 0?b:`${p} \\u00B7 ${b}`),ee===!0){",
+    after: "if(y(p===void 0?b:`${p} \\u00B7 ${b}`),ee===!0||hosted){",
+  },
+
+  // portal + forms + listings + detail (consolidated in c00ee8fcb)
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "host-classic-body",
+    before: "function OO(e){",
+    after:
+      "function OO(e){return Qe().account?.claudex_directory_submissions===true?y(__hostDirectoryPortal,e):y(__vendorDirectoryPortal,e);}function __vendorDirectoryPortal(e){",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "host-classic-routes",
+    before: "function MO(e){",
+    after: `
 function __hostDirectoryPortal({ route }) {
-  const kinds = E();
-  const { account } = __directoryAccount();
-  if (!D(route, kinds) || !["home", "new", "newConnector", "newPlugin", "mcpDetail", "mcpEdit", "pluginDetail", "pluginEdit"].includes(route.kind))
-    return i(f, {});
+  const kinds = Oi();
+  const { account } = Qe();
+  if (!Ni(route, kinds) || !["home", "new", "newConnector", "newPlugin", "mcpDetail", "mcpEdit", "pluginDetail", "pluginEdit"].includes(route.kind))
+    return y(yn, {});
   const scope = account?.uuid;
   switch (route.kind) {
     case "newConnector":
-      return i(__hostMcpWizard, {}, scope + ":newConnector");
+      return y(__hostMcpWizard, {}, scope + ":newConnector");
     case "mcpEdit":
     case "mcpDetail":
-      return i(__hostMcpRoute, { route }, scope + ":" + Ke(route));
+      return y(__hostMcpRoute, { route }, scope + ":" + FO(route));
     case "newPlugin": {
       const initialData = { submitterEmail: account?.email_address ?? "" };
-      return i(Oe, { initialData, task: i(x, { ...U.submitPlugin }),
-        render: (children, actions) => i(z, { page: "newPlugin", crumbs: re, actions, children }),
+      return y(bO, { initialData, task: y(Z, { ...sa.submitPlugin }),
+        render: (children, actions) => y(aa, { page: "newPlugin", crumbs: na, actions, children }),
       }, scope);
     }
     case "pluginDetail":
     case "pluginEdit":
-      return i(__hostPluginSubmission, { route }, scope + ":" + route.id + ":" + route.kind);
+      return y(__hostPluginSubmission, { route }, scope + ":" + route.id + ":" + route.kind);
     default:
-      return i(Ue, { route, canWrite: true, kinds }, scope + ":" + Ke(route));
+      return y(MO, { route, canWrite: true, kinds }, scope + ":" + FO(route));
   }
 }
 function __hostMcpRoute({ route }) {
-  const read = __directoryLoadMcp(route.slug, { quietNotFound: true });
+  const read = vp(route.slug, { quietNotFound: true });
   const draft = read.data?.submission_data?.claudex_draft;
-  if (read.isPending) return i(z, {
-    page: route.kind, crumbs: oe, children: i(__directorySkeleton, { eyebrow: true }),
+  if (read.isPending) return y(aa, {
+    page: route.kind, crumbs: oa, children: y(da, { eyebrow: true }),
   });
   if (read.data?.status === "draft" && draft && route.kind === "mcpEdit")
-    return i(__hostMcpWizard, { row: read.data }, read.data.id);
+    return y(__hostMcpWizard, { row: read.data }, read.data.id);
   return route.kind === "mcpEdit"
-    ? i(xe, { slug: route.slug, canWrite: true })
-    : i(be, { slug: route.slug, canWrite: true });
+    ? y(CT, { slug: route.slug, canWrite: true })
+    : y(ST, { slug: route.slug, canWrite: true });
 }
 function __hostMcpWizard({ row }) {
-  const { account } = __directoryAccount();
-  const task = i(x, { ...U.submitConnector });
+  const { account } = Qe();
+  const task = y(Z, { ...sa.submitConnector });
   const initialData = {
     primaryContactName: account?.full_name ?? "",
     primaryContactEmail: account?.email_address ?? "",
     ...row?.submission_data?.claudex_draft?.form_data,
   };
-  return i(Ee, {
-    task, initialData, sections: j, row,
-    render: (children, actions) => i(z, {
-      page: row ? "mcpEdit" : "newConnector", crumbs: oe, actions, children,
+  return y(FD, {
+    task, initialData, sections: PS, row,
+    render: (children, actions) => y(aa, {
+      page: row ? "mcpEdit" : "newConnector", crumbs: oa, actions, children,
     }),
   });
 }
 function __hostPluginSubmission({ route }) {
-  const { account } = __directoryAccount();
-  return i(__pluginSubmissionDetail, {
+  const { account } = Qe();
+  return y(__pluginSubmissionDetail, {
     id: route.id, canWrite: true, edit: route.kind === "pluginEdit",
     initialData: { submitterEmail: account?.email_address ?? "" },
-    render: (children, actions) => i(z, {
-      page: route.kind, crumbs: route.kind === "pluginEdit" ? re : [],
+    render: (children, actions) => y(aa, {
+      page: route.kind, crumbs: route.kind === "pluginEdit" ? na : [],
       actions, children,
     }),
   });
 }
-function Ue(e) {`],
-  [forms, "classic-mcp-host-state", 'function xa({ initialData: e, sections: a, onDraftSaved: l, task: f, onFinished: p }) {', 'function xa({ initialData: e, sections: a, onDraftSaved: l, task: f, onFinished: p, row, render }) {'],
-  [forms, "classic-mcp-scope", '    Te = d(() => Ot(A), [A]),', `    draftIdentity = row ? A + ":" + row.id : A,
-    draft = row?.submission_data?.claudex_draft,
-    Te = d(() => Ot(draftIdentity), [draftIdentity]),`],
-  [forms, "classic-mcp-original-steps", '    ae = ne("mcp_auto_review_enabled_main"),\n    oe = ye(),', `    offeredAutoReview = ne("mcp_auto_review_enabled_main"),
-    ae = !render && offeredAutoReview,
-    useNewForm = ye(),
-    oe = !!render || useNewForm,`],
-  [forms, "classic-mcp-disable-vendor-checks", '    H = ne("mcp_server_spec_submit_main"),\n    U = on(),', `    offeredServerSpec = ne("mcp_server_spec_submit_main"),
-    H = !render && offeredServerSpec,
-    offeredAuthProbe = on(),
-    U = render ? "off" : offeredAuthProbe,`],
-  [forms, "classic-mcp-disable-managed-auth", '    ze = Wt(),\n    Be = gt(),\n    Ve = pe(),\n    He = de(je.serverSpec?.mode === "authoring" && je.serverSpec.oauth?.idJagDeclared === !0);', `    offeredCredentials = Wt(),
-    ze = !render && offeredCredentials,
-    offeredGlobalHeaders = gt(),
-    Be = !render && offeredGlobalHeaders,
-    offeredManagedAuth = pe(),
-    Ve = !render && offeredManagedAuth,
-    offeredIdJag = de(je.serverSpec?.mode === "authoring" && je.serverSpec.oauth?.idJagDeclared === !0),
-    He = !render && offeredIdJag;`],
-  [forms, "classic-mcp-disable-ema-enrollment", '    St = fe(),', `    offeredEma = fe(),
-    St = !render && offeredEma,`],
-  [forms, "classic-mcp-draft-row", '    M = n(null),\n    P = n(!1),', '    M = n(row ?? null),\n    P = n(!1),'],
-  [forms, "classic-mcp-initial-snapshot", '    [Me, Ne] = t(void 0),\n    [Pe, Fe]', '    [Me, Ne] = t(row?.submission_data?.server_snapshot),\n    [Pe, Fe]'],
-  [forms, "classic-mcp-keep-restored-snapshot", '    (Ne(void 0), Fe({ key: "none", draft: At }), (z.current = {}));', '    (Ne(row?.submission_data?.server_snapshot), Fe({ key: "none", draft: At }), (z.current = {}));'],
-  [forms, "classic-mcp-resume-progress", '  let [Ue, We] = Se(Te.currentStep, W[0].steps[0]),\n    Y = fn(a ?? it, W, Ue),\n    [Ge, Ke] = Se(Te.touchedSteps, []),', `  let [Ue, We] = Se(Te.currentStep, draft?.current_step ?? W[0].steps[0]),
-    Y = fn(a ?? it, W, Ue),
-    [Ge, Ke] = Se(Te.touchedSteps, draft?.touched_steps ?? []),`],
-  [forms, "classic-mcp-probe-after-resume", '    { tools: yt, widgetReads: bt } = Fn(J, Ye, { enabled: E === null && M.current === null }),', '    { tools: yt, widgetReads: bt } = Fn(J, Ye, { enabled: E === null && (!!render || M.current === null) }),'],
-  [forms, "classic-mcp-persisted-draft", '  let rr = s(', `  const navigate = __directoryNavigate();
-  const request = __directoryRequest("Mutation error");
-  const [confirmDelete, setConfirmDelete] = t(false);
-  async function writeMcp(data, final, warnings, includeSnapshot = true) {
-    const existing = M.current;
+function MO(e){`,
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-host-state",
+    before:
+      "function ID(e){let $=J9(467),{initialData:t,sections:n,onDraftSaved:r,task:i,onFinished:a}=e,",
+    after:
+      "function ID(e){let $=J9(467),{initialData:t,sections:n,onDraftSaved:r,task:i,onFinished:a,row,render}=e,",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-original-steps",
+    before: "f=$i(),{account:v,activeOrganization:w}=Qe(),",
+    after:
+      "__offeredUnified=$i(),f=!!render||__offeredUnified,{account:v,activeOrganization:w}=Qe(),",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-draft-row",
+    before: "{0:j,1:M}=_(null),N=D===null&&j===null,",
+    after:
+      "{0:j,1:M}=_(row??null),__claudexMcpRowRef=g(row??null),N=D===null&&(!!render||j===null),",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-disable-vendor-checks",
+    before:
+      'z=We("mcp_auto_review_enabled_main"),te=Ze(),ne=We("directory_categories_v2_ui_visible"),re=Nv(),',
+    after:
+      '__offeredAutoReview=We("mcp_auto_review_enabled_main"),z=!render&&__offeredAutoReview,te=Ze(),ne=We("directory_categories_v2_ui_visible"),__offeredAuthProbe=Nv(),re=render?"off":__offeredAuthProbe,',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-scope",
+    before: "ue=J1($,17,k)?K1($,17,k,ry(k)):$[18],",
+    after:
+      '__draftIdentity=row?k+":"+row.id:k,ue=J1($,17,__draftIdentity)?K1($,17,__draftIdentity,ry(__draftIdentity)):$[18],',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-initial-snapshot",
+    before: "{0:Se,1:Ce}=_(void 0),",
+    after: "{0:Se,1:Ce}=_(row?.submission_data?.server_snapshot),",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-disable-managed-auth",
+    before:
+      'Ae=Jc(),je=Yc(),Me=Oa(),Ne=ka(xe.serverSpec?.mode==="authoring"&&xe.serverSpec.oauth?.idJagDeclared===!0),',
+    after:
+      '__offeredCredentials=Jc(),Ae=!render&&__offeredCredentials,__offeredGlobalHeaders=Yc(),je=!render&&__offeredGlobalHeaders,__offeredManagedAuth=Oa(),Me=!render&&__offeredManagedAuth,__offeredIdJag=ka(xe.serverSpec?.mode==="authoring"&&xe.serverSpec.oauth?.idJagDeclared===!0),Ne=!render&&__offeredIdJag,',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-resume-progress",
+    before:
+      "let[ze,Be]=Nt(ue.currentStep,B[0].steps[0]),Ve=n??NS,K=J3($,53,ze,Ve,B)?K3($,53,ze,Ve,B,LS(Ve,B,ze)):$[56],q=N0($,57,0)||($[57]=[]),[Ue,Ge]=Nt(ue.touchedSteps,q),",
+    after:
+      "let __draft=row?.submission_data?.claudex_draft,[ze,Be]=Nt(ue.currentStep,__draft?.current_step??B[0].steps[0]),Ve=n??NS,K=J3($,53,ze,Ve,B)?K3($,53,ze,Ve,B,LS(Ve,B,ze)):$[56],q=N0($,57,0)||($[57]=[]),[Ue,Ge]=Nt(ue.touchedSteps,__draft?.touched_steps??q),",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-disable-ema-enrollment",
+    before: "ct=li(),lt=fv(G.serverSnapshot),",
+    after: "__offeredEma=li(),ct=!render&&__offeredEma,lt=fv(G.serverSnapshot),",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-persisted-draft",
+    before:
+      "An=N5($,257,o,vt,ne,qe,j,K,pe,fe,V,G,ce,u,a,at,Dn,ke,xt,me,f,kn,async()=>{",
+    after: `
+  __mcpQuery = wn(),
+  __mcpNavigate = __directoryNavigate(),
+  __mcpRequest = Le("Mutation error"),
+  [__confirmDelete, __setConfirmDelete] = _(false),
+  writeMcp = async function writeMcp(data, final, warnings, includeSnapshot = true) {
+    const existing = __claudexMcpRowRef.current;
     const storedSlug = existing && existing.slug !== existing.id ? existing.slug : "";
-    const slug = final ? (J.slug || storedSlug || pn(J.name ?? "")) : storedSlug;
-    const answers = final ? __directoryMcpPayload(data, warnings) : {
-      data: { type: "remote", name: J.name, one_liner: J.oneLiner, description: J.description,
-        icon_url: J.iconUrl, remote: { url: J.remoteUrl, transport: J.remoteTransport } },
-      submission_data: { server_snapshot: includeSnapshot ? J.serverSnapshot : undefined, claudex_draft: {
-        form_data: ke, current_step: Ue, touched_steps: Ge,
+    const slug = final ? (G.slug || storedSlug || eu(G.name ?? "")) : storedSlug;
+    const answers = final ? Hf(data, warnings) : {
+      data: { type: "remote", name: G.name, one_liner: G.oneLiner, description: G.description,
+        icon_url: G.iconUrl, remote: { url: G.remoteUrl, transport: G.remoteTransport } },
+      submission_data: { server_snapshot: includeSnapshot ? G.serverSnapshot : undefined, claudex_draft: {
+        form_data: _e, current_step: ze, touched_steps: Ue,
       } },
     };
-    const base = "/api/organizations/" + A + "/directory/mcp-servers";
+    const base = "/api/organizations/" + k + "/directory/mcp-servers";
     let saved;
     try {
-      saved = await request(existing ? base + "/" + existing.id : base, {
+      saved = await __mcpRequest(existing ? base + "/" + existing.id : base, {
         method: existing ? "PATCH" : "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug, ...answers }),
       });
     } catch (error) {
-      if (includeSnapshot && data.serverSnapshot && Bt(error))
+      if (includeSnapshot && data.serverSnapshot && Dg(error))
         return writeMcp({ ...data, serverSnapshot: undefined }, final, warnings, false);
       throw error;
     }
-    M.current = saved;
-    void k.invalidateQueries({ queryKey: ["mcp-submissions"] });
+    __claudexMcpRowRef.current = saved;
+    M(saved);
+    void __mcpQuery.invalidateQueries({ queryKey: ["mcp-submissions"] });
     return saved;
-  }
-  async function saveMcpAndExit() {
+  },
+  saveMcpAndExit = async function saveMcpAndExit() {
     if (P.current) return;
     P.current = true;
-    I(true);
+    F(true);
     try {
-      await writeMcp(J, false);
-      Je();
-      await navigate({ to: _.home });
+      await writeMcp(G, false);
+      qe();
+      await __mcpNavigate({ to: c.home });
     } catch (error) {
-      m(c(q, { defaultMessage: "Failed to save the draft. Try again.", id: "claudex-directory-save-failed" }), { error });
+      o(y(Z, { defaultMessage: "Failed to save the draft. Try again.", id: "claudex-directory-save-failed" }), { error });
     } finally {
       P.current = false;
-      I(false);
+      F(false);
     }
-  }
-  async function deleteMcpDraft() {
+  },
+  deleteMcpDraft = async function deleteMcpDraft() {
     if (P.current) return;
     P.current = true;
-    I(true);
+    F(true);
     try {
-      await request("/api/organizations/" + A + "/directory/mcp-servers/" + row.id, { method: "DELETE" });
-      Je();
-      setConfirmDelete(false);
-      void k.invalidateQueries({ queryKey: ["mcp-submissions"] });
-      await navigate({ to: _.home });
+      await __mcpRequest("/api/organizations/" + k + "/directory/mcp-servers/" + row.id, { method: "DELETE" });
+      qe();
+      __setConfirmDelete(false);
+      void __mcpQuery.invalidateQueries({ queryKey: ["mcp-submissions"] });
+      await __mcpNavigate({ to: c.home });
     } catch (error) {
-      m(c(q, { defaultMessage: "Failed to delete the submission. Try again.", id: "claudex-directory-delete-failed" }), { error });
+      o(y(Z, { defaultMessage: "Failed to delete the submission. Try again.", id: "claudex-directory-delete-failed" }), { error });
     } finally {
       P.current = false;
-      I(false);
+      F(false);
     }
-  }
-  let rr = s(`],
-  [forms, "classic-mcp-complete-draft-on-submit", '              l = M.current;\n            if (!l)', `              l = M.current;
-            if (render) {
-              try {
-                l = await writeMcp(n, true, e);
-                Je();
-              } catch (error) {
-                m(ht(kt, error), { error, messageForLogging: "mcp-submission save failed" });
-                return;
-              }
-            }
-            if (!l)`],
-  [forms, "classic-mcp-current-draft-final-submit", '    }, [Re, kr, Fr, X, Y, G, be, Dr, Nr, Or, Oe, K, Ee, J, V, y, Je, m, kt, hn, vt, p]),', '    }, [Re, kr, Fr, X, Y, G, be, Dr, Nr, Or, Oe, K, Ee, J, V, y, Je, m, kt, hn, vt, p, render, writeMcp]),'],
-  [forms, "classic-mcp-original-wizard-shell", '  return E !== null && y\n    ? c($i, {', '  const wizard = E !== null && (y || render)\n    ? c($i, {'],
-  [forms, "classic-mcp-save-and-exit-control", '        });\n}\nfunction Sa(e) {', `        });
-  if (!render) return wizard;
-  if (E !== null) return render(wizard);
-  const save = c(__directorySaveAndExit, { kind: "connector", onSave: saveMcpAndExit });
-  return render(wizard, row ? r(i, {
-    children: [
-      c(w, { variant: "secondary", onClick: () => setConfirmDelete(true),
-        children: c(q, { defaultMessage: "Delete", id: "K3r6DQW7h+" }) }),
-      save,
-      c(__directoryDeleteDialog, {
-        open: confirmDelete, onOpenChange: setConfirmDelete, onConfirm: deleteMcpDraft,
-      }),
-    ],
-  }) : save);
-}
-function Sa(e) {`],
-  [forms, "original-plugin-detail", 'export { Gi as a, Wi as i, xa as n, Li as o, Hi as r, qa as t };', `
-import { u as __directoryNavigate } from "./vendor-router-B8AYN-9t.js";
-import { h as __directoryQueryClient } from "./vendor-query-CdfkcLg6.js";
-import { rs as __directoryRequest } from "./shared-l-p-m-w-1-O9prfPUL.js";
-import { DT as __directorySessionStorage } from "./shared-l-p-m-w-0-C_nAiu5o.js";
-import { $t as __directoryHeader, __directoryDeleteDialog, __directoryMcpPayload } from "./${listings}";
-import { c as __directorySkeleton } from "./${layout}";
-import { q as __directorySaveAndExit } from "./c214ec848-Df6UAUUH.js";
-${originalForms}
-export { Gi as a, Wi as i, xa as n, Li as o, Hi as r, qa as t, __pluginSubmissionDetail };`],
-  [forms, "plugin-detail-reuse-list-copy", 'var Xi = l(function ({ plugin: e }) {', 'var Xi = l(function ({ plugin: e, hideName = false }) {'],
-  [forms, "plugin-detail-title-once", '      c("span", {\n        className: "truncate text-body text-primary",\n        title: t || void 0,', '      !hideName && c("span", {\n        className: "truncate text-body text-primary",\n        title: t || void 0,'],
-  [forms, "plugin-scoped-wizard-state", '    { initialData: a, task: o } = e,', '    { initialData: a, task: o, row, render } = e,'],
-  [forms, "plugin-session-identity", '    h = J1($, 0, m) ? K1($, 0, m, Ha(m)) : $[1],', `    draftScope = row ? m + ":" + row.uuid : m,
-    h = J1($, 0, draftScope) ? K1($, 0, draftScope, Ha(draftScope)) : $[1],`],
-  [forms, "plugin-server-draft-initial-state", '    [v, y] = Se(h.currentStep, "introduction"),', `    [v, y] = Se(h.currentStep, row?.current_step ?? (row?.status === "rejected" ? "pluginInfo" : "introduction")),`],
-  [forms, "plugin-server-draft-progress", '    [T, E] = Se(h.touchedSteps, C),', '    [T, E] = Se(h.touchedSteps, row?.touched_steps ?? C),'],
-  [forms, "plugin-draft-mutations", '  let le = I === 0,', `  const query = __directoryQueryClient();
-  const navigate = __directoryNavigate();
-  const request = __directoryRequest("Mutation error");
-  const [savedId, setSavedId] = Se(h.formData + ":id", row?.uuid);
-  const pending = n(false);
-  const savedIdRef = n(savedId);
-  const pluginListKey = ["pluginSubmissions", { orgUuid: m }];
+  },
+  An=async()=>{`,
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-complete-draft-on-submit",
+    before: ',s=await Dn({request:n,slug:G.slug||eu(G.name??""),',
+    after: `;if(render){let __saved;try{__saved=await writeMcp(n.data,true,e);qe();}catch(error){o(y_(error),{error,messageForLogging:"mcp-submission save failed"});return;}try{const __submitted=await __mcpRequest("/api/organizations/"+k+"/directory/mcp-servers/"+__saved.id+"/submit",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});void __mcpQuery.invalidateQueries({queryKey:["mcp-submissions"]});i(__submitted?.slug||__saved.slug,!0);}catch(error){o(y_(error),{error,messageForLogging:"mcp-submission submit failed"});i(__saved.slug,!1);}return;}let s=await Dn({request:n,slug:G.slug||eu(G.name??""),`,
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-current-draft-final-submit",
+    before: 'elapsed_ms:pe()}),i(e.slug,!0);return}}})}}),jn=N1($,278,An,',
+    after: 'elapsed_ms:pe()}),i(e.slug,!0);return}}})}},jn=N1($,278,An,',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-original-wizard-shell",
+    before:
+      'return G1($,385,y(sD,{testId:"mcp-submission-result",title:e,actions:o,children:s}))}',
+    after:
+      'const __done=G1($,385,y(sD,{testId:"mcp-submission-result",title:e,actions:o,children:s}));return render?render(__done):__done;}',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "classic-mcp-save-and-exit-control",
+    before:
+      'return G2($,466,d("div",{"data-size":Gn,children:C(Kn,pr)}))}function LD(e){',
+    after: `const __wizard=G2($,466,d("div",{"data-size":Gn,children:C(Kn,pr)}));
+  if(!render)return __wizard;
+  const __save=y(nD,{kind:"connector",onSave:saveMcpAndExit});
+  return render(__wizard,row?d(h,{children:[
+    y(U,{variant:"secondary",onClick:()=>__setConfirmDelete(true),children:y(Z,{defaultMessage:"Delete",id:"K3r6DQW7h+"})}),
+    __save,
+    y(IC,{open:__confirmDelete,onOpenChange:__setConfirmDelete,onConfirm:deleteMcpDraft}),
+  ]}):__save);
+}function LD(e){`,
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-detail-reuse-list-copy",
+    before: "var HE=w(function(e){let $=J9(14),{plugin:t}=e,",
+    after: "var HE=w(function(e){let $=J9(14),{plugin:t,hideName=!1}=e,",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-detail-title-once",
+    before:
+      's=G1($,8,y("span",{className:"truncate text-body text-primary",title:a,children:o})),',
+    after:
+      's=!hideName&&G1($,8,y("span",{className:"truncate text-body text-primary",title:a,children:o})),',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-scoped-wizard-state",
+    before: "function bO(e){let $=J9(106),{initialData:t,task:n}=e,",
+    after: "function bO(e){let $=J9(106),{initialData:t,task:n,row,render}=e,",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-session-identity",
+    before: "c=J1($,0,s)?K1($,0,s,hO(s)):$[1],",
+    after:
+      '__draftScope=row?s+":"+row.uuid:s,c=J1($,0,__draftScope)?K1($,0,__draftScope,hO(__draftScope)):$[1],',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-server-draft-initial-state",
+    before: '[d,f]=Nt(c.currentStep,"introduction"),',
+    after:
+      '[d,f]=Nt(c.currentStep,row?.current_step??(row?.status==="rejected"?"pluginInfo":"introduction")),',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-server-draft-progress",
+    before: "[w,T]=Nt(c.touchedSteps,b),",
+    after: "[w,T]=Nt(c.touchedSteps,row?.touched_steps??b),",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-draft-mutations",
+    before: "let ce=z===0,le=z===R.length-1,",
+    after: `
+  const __pluginQuery = wn();
+  const __pluginNavigate = __directoryNavigate();
+  const __pluginRequest = Le("Mutation error");
+  const [__savedId, __setSavedId] = Nt(c.formData + ":id", row?.uuid);
+  const __pending = g(false);
+  const __savedIdRef = g(__savedId);
+  const __pluginListKey = ["pluginSubmissions", { orgUuid: s }];
   function clearDraft() {
-    for (const key of [...Object.values(h), h.formData + ":id"]) __directorySessionStorage.removeItem(Wa + key);
+    for (const key of [...Object.values(c), c.formData + ":id"]) Ie.removeItem(_O + key);
   }
   async function writeDraft(status) {
-    const values = { ...Ii(x), submitted_via: "claude_ai", status,
-      current_step: v, touched_steps: T };
-    const id = savedIdRef.current;
-    const saved = await request(__pluginSubmissionUrl(m, id), {
+    const values = { ...pE(m), submitted_via: "claude_ai", status,
+      current_step: d, touched_steps: w };
+    const id = __savedIdRef.current;
+    const saved = await __pluginRequest(__pluginSubmissionUrl(s, id), {
       method: id ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values),
     });
-    savedIdRef.current = saved.uuid;
-    setSavedId(saved.uuid);
-    query.setQueryData([...pluginListKey, saved.uuid], saved);
-    void query.invalidateQueries({ queryKey: pluginListKey });
+    __savedIdRef.current = saved.uuid;
+    __setSavedId(saved.uuid);
+    __pluginQuery.setQueryData([...__pluginListKey, saved.uuid], saved);
+    void __pluginQuery.invalidateQueries({ queryKey: __pluginListKey });
     return saved;
   }
   async function saveAndExit() {
-    if (pending.current) return;
-    pending.current = true;
-    ne(true);
+    if (__pending.current) return;
+    __pending.current = true;
+    F(true);
     try {
       await writeDraft("draft");
       clearDraft();
-      await navigate({ to: l.home });
+      await __pluginNavigate({ to: i.home });
     } catch (error) {
-      s(c(q, { defaultMessage: "Failed to save the draft. Try again.", id: "claudex-directory-save-failed" }), { error });
+      r(y(Z, { defaultMessage: "Failed to save the draft. Try again.", id: "claudex-directory-save-failed" }), { error });
     } finally {
-      pending.current = false;
-      ne(false);
+      __pending.current = false;
+      F(false);
     }
   }
   async function submitPlugin(data) {
-    if (!render) return d(data);
-    const id = savedIdRef.current ?? (await writeDraft("draft")).uuid;
+    if (!render) return a(data);
+    const id = __savedIdRef.current ?? (await writeDraft("draft")).uuid;
     let saved;
     try {
-      saved = await request(__pluginSubmissionUrl(m, id), {
+      saved = await __pluginRequest(__pluginSubmissionUrl(s, id), {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...Ii(data), status: "pending" }),
+        body: JSON.stringify({ ...pE(data), status: "pending" }),
       });
     } catch (error) {
-      const confirmed = await request(__pluginSubmissionUrl(m, id), { method: "GET" }).catch(() => undefined);
+      const confirmed = await __pluginRequest(__pluginSubmissionUrl(s, id), { method: "GET" }).catch(() => undefined);
       if (!confirmed || ["draft", "rejected"].includes(confirmed.status)) throw error;
       saved = confirmed;
     }
-    void query.invalidateQueries({ queryKey: pluginListKey, exact: true });
+    void __pluginQuery.invalidateQueries({ queryKey: __pluginListKey, exact: true });
     clearDraft();
     return saved;
   }
-  let le = I === 0,`],
-  [forms, "plugin-submit-existing-draft", '              let e = await d(x);', '              let e = await submitPlugin(x);'],
-  [forms, "plugin-submit-current-render", '    ge = J5($, 56, s, d, R, L, x, P, m, y, S, E, B)\n      ? K5($, 56, s, d, R, L, x, P, m, y, S, E, B, async () => {\n          if (P) return;', `    ge = async () => {
-          if (P || pending.current) return;`],
-  [forms, "plugin-submit-preserve-feedback", '                Ga(m),', '                Ga(draftScope),'],
-  [forms, "plugin-submit-bind-current-draft", '        })\n      : $[67],\n    _e = J1($, 68, z)', '        },\n    _e = J1($, 68, z)'],
-  [forms, "plugin-success-original-confirmation", '  if (g)\n    return J1($, 75, _e)', `  if (g && render) return render(c(Va, {
-    onSubmitAnother: row ? () => navigate({ to: l.newPlugin() }) : () => {
-      savedIdRef.current = undefined;
-      setSavedId(undefined);
-      _e();
-    },
-    submissionsHref: l.home,
-  }));
-  if (g)
-    return J1($, 75, _e)`],
-  [forms, "plugin-original-save-control", '  return J2($, 117, ge, Me) ? K2($, 117, ge, Me, c(Y, { onSubmit: ge, children: Me })) : $[119];', `  const form = c(Y, { onSubmit: ge, children: Me });
-  return render ? render(form, c(__directorySaveAndExit, { kind: "plugin", onSave: saveAndExit })) : form;`],
-  [forms, "classic-mcp-no-vendor-held-credentials", '  let g = t.authType,', `  const hosted = he().account?.claudex_directory_submissions === true;
-  let g = t.authType,`],
-  [forms, "classic-mcp-auth-modes", 'children: [N, ne, I, z, ae]', 'children: hosted ? [N, ne, ae] : [N, ne, I, z, ae]'],
-  [forms, "classic-mcp-hide-vendor-auth-enrollment", 'children: [E, V, se, ce, U, le]', 'children: [E, V, se, ce, U, hosted ? null : le]'],
-  [forms, "mcp-listing-release-copy", 'After review, approved servers appear at <dirLink>Claudex/directory</dirLink> for other Claudex organizations to install.', 'Publish approved servers to make them available in <dirLink>the directory</dirLink>.'],
-  [forms, "plugin-directory-discovery-copy", 'Reviewed plugins are available for anyone to install from the marketplace.', 'Published plugins appear in the directory.'],
-  [forms, "plugin-directory-discovery-message", 'id: "14c/Qu"', 'id: "claudex-directory-plugin-listing"'],
-  [forms, "plugin-service-terms-context", '  La = l((e) => {', `  La = l((e) => {
-    const account = he().account;
-    const hosted = account?.claudex_directory_submissions === true;
-    const termsUrl = account?.claudex_directory_terms_url;
-    const termsLabel = { defaultMessage: "Terms of Service", id: "claudex-directory-terms-link" };
-    const terms = hosted ? {
-      defaultMessage: "By submitting, I agree to the {termsLink} and authorize Claudex to contact me about this plugin. If approved, the plugin listing may appear in the directory.",
-      id: "claudex-directory-plugin-terms",
-    } : Ia.terms;`],
-  [forms, "plugin-service-terms-label", 'a.formatMessage(Ia.terms, {', 'a.formatMessage(terms, {'],
-  [forms, "plugin-service-terms-accessible-label", 'termsLink: a.formatMessage(Ia.termsLink),', 'termsLink: a.formatMessage(hosted ? termsLabel : Ia.termsLink),'],
-  [forms, "plugin-service-terms-visible-label", '              ...Ia.terms,', '              ...terms,'],
-  [forms, "plugin-service-terms-url", '                termsLink: c(E, {\n                  href: Fa.softwareDirectoryTerms,\n                  external: !0,\n                  className: "text-secondary",\n                  children: c(q, { ...Ia.termsLink }),\n                }),', `                termsLink: hosted && !termsUrl
-                  ? c(q, termsLabel)
-                  : c(E, {
-                      href: hosted ? termsUrl : Fa.softwareDirectoryTerms,
-                      external: !0,
-                      className: "text-secondary",
-                      children: c(q, hosted ? termsLabel : Ia.termsLink),
-                    }),`],
-  [forms, "plugin-source-review-copy", 'Plugins are typically served via a GitHub repo. For each submission we will take the latest commit (tagged via SHA) and copy this into our official marketplace for serving after a security screening.', 'Link to the GitHub repository that contains your plugin.'],
-  [forms, "plugin-source-review-message", 'id: "JfyKcD"', 'id: "claudex-directory-plugin-source"'],
-  [detail, "host-mcp-editor-actions", '  let k = r && (!d || p.editable_as_owner === !0),', `  let k = r && (!d || p.editable_as_owner === !0) &&
-      (!hosted || ["draft", "changes_requested"].includes(p.status)),`],
-  [detail, "host-mcp-account-import", 'function wt() {', accountImport + '\nfunction wt() {'],
-  [detail, "host-mcp-detail-author-capability", '    { slug: t, canWrite: r } = e,\n    o = S(),', `    { slug: t, canWrite: r } = e,
-    hosted = ${hostEnabled},
-    o = S(),`],
-  [listings, "mcp-reviewer-setup-example", 'Sign up at example.com/signup with email reviewer@anthropic.com, then connect via OAuth using client_id=…', 'Sign up at example.com/signup, then follow the setup guide to connect a test account.'],
-  [listings, "mcp-reviewer-setup-example-message", 'id: "OMQQ9C"', 'id: "claudex-directory-mcp-review-setup-example"'],
-  [listings, "mcp-reviewer-setup", "We reserve the right to manually review all servers. Provide clear test-account setup and access instructions. We’re working to automate this process to reduce the time it takes to get your server into the directory — write these instructions so they contain every link, credential, and step needed to autonomously access the MCP server. For enterprise accounts or servers that require a fully populated account, provide test credentials that grant access to a fully populated account for review.", "Provide links and steps for creating a test account with the data needed to review the server. Keep passwords, tokens, and client secrets out of the submission."],
-  [listings, "mcp-reviewer-setup-message", 'id: "gA/wvt"', 'id: "claudex-directory-mcp-review-setup"'],
-  [listings, "reuse-original-confirmation", 'export {\n', 'export {\n  rb as __directoryDeleteDialog,\n  Rd as __directoryMcpPayload,\n'],
-].map(([file, name, before, after]) => ({ file, name, before, after }));
+  let ce=z===0,le=z===R.length-1,`,
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-submit-current-render",
+    before: "he=N5($,49,r,a,d,ie,re,m,I,ee,s,f,v,T,B,async()=>{if(ee)return;",
+    after: "he=async()=>{if(ee||__pending.current)return;",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-submit-existing-draft",
+    before: "let e=await a(m);B({event_key:ta.SUBMITTED,",
+    after: "let e=await submitPlugin(m);B({event_key:ta.SUBMITTED,",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-submit-preserve-feedback",
+    before: "vO(s),u(!0)}",
+    after: "vO(__draftScope),u(!0)}",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-submit-bind-current-draft",
+    before:
+      'errorContext:{tags:{source:"plugin_directory_submission"}}})}})}),ge=N1($,63,ae,',
+    after:
+      'errorContext:{tags:{source:"plugin_directory_submission"}}})}})},ge=N1($,63,ae,',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-success-original-confirmation",
+    before:
+      "if(l)return G1($,70,y(mO,{onSubmitAnother:ge,submissionsHref:i.home}));",
+    after:
+      "if(l&&render)return render(y(mO,{onSubmitAnother:row?()=>__pluginNavigate({to:i.newPlugin()}):()=>{__savedIdRef.current=void 0;__setSavedId(void 0);ge();},submissionsHref:i.home}));if(l)return G1($,70,y(mO,{onSubmitAnother:ge,submissionsHref:i.home}));",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-original-save-control",
+    before: "return G1($,105,y(Xr,{onSubmit:Se,onKeyDown:Ce,children:Me}))}",
+    after:
+      'const __form=y(Xr,{onSubmit:Se,onKeyDown:Ce,children:Me});return render?render(__form,y(nD,{kind:"plugin",onSave:saveAndExit})):__form;}',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "mcp-listing-release-copy",
+    before:
+      /After review, approved servers appear at <dirLink>(?:claude\.ai|Claudex)\/directory<\/dirLink> for other (?:Claude|Claudex) organizations to install\./,
+    after:
+      "Publish approved servers to make them available in <dirLink>the directory</dirLink>.",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-directory-discovery-copy",
+    before:
+      "Reviewed plugins are available for anyone to install from the marketplace.",
+    after: "Published plugins appear in the directory.",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-directory-discovery-message",
+    before: 'id:"14c/QurJSL"',
+    after: 'id:"claudex-directory-plugin-listing"',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-service-terms-context",
+    before: "rO=w(e=>{let $=J9(28),{formData:t,onChange:n,errors:r}=e,",
+    after: `rO=w(e=>{let $=J9(28),{formData:t,onChange:n,errors:r}=e,__account=Qe().account,__hosted=__account?.claudex_directory_submissions===true,__termsUrl=__account?.claudex_directory_terms_url,__termsLabel={defaultMessage:"Terms of Service",id:"claudex-directory-terms-link"},__terms=__hosted?{defaultMessage:"By submitting, I agree to the {termsLink} and authorize Claudex to contact me about this plugin. If approved, the plugin listing may appear in the directory.",id:"claudex-directory-plugin-terms"}:nO.terms,`,
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-service-terms-url",
+    before:
+      "D=N0($,22,0)||($[22]=y(Z,{...nO.terms,values:{privacyLink:iO,termsLink:aO}})),",
+    after:
+      'D=__hosted?y(Z,{...__terms,values:{termsLink:__termsUrl?y(ve,{href:__termsUrl,external:!0,className:"text-secondary",children:y(Z,__termsLabel)}):y(Z,__termsLabel)}}):N0($,22,0)||($[22]=y(Z,{...nO.terms,values:{privacyLink:iO,termsLink:aO}})),',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-source-review-copy",
+    before:
+      "Plugins are typically served via a GitHub repo. For each submission we will take the latest commit (tagged via SHA) and copy this into our official marketplace for serving after a security screening.",
+    after: "Link to the GitHub repository that contains your plugin.",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "plugin-source-review-message",
+    before: 'id:"JfyKcDyUzk"',
+    after: 'id:"claudex-directory-plugin-source"',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "host-mcp-detail-author-capability",
+    before: "function ST(e){let $=J9(51),{slug:t,canWrite:n}=e,",
+    after:
+      "function ST(e){let $=J9(51),{slug:t,canWrite:n}=e,__hosted=Qe().account?.claudex_directory_submissions===true,",
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "host-mcp-editor-actions",
+    before: "let T=n&&(!o||s.editable_as_owner===!0),",
+    after:
+      'let T=n&&(!o||s.editable_as_owner===!0)&&(!__hosted||["draft","changes_requested"].includes(s.status)),',
+  },
+  {
+    file: portalChunk,
+    role: "portal",
+    name: "original-plugin-detail",
+    before: /export\{OO as ManagePortalPageBody(?:,[^}]+)?\};/,
+    after: (matched) => `${originalForms}\nexport{__pluginSubmissionDetail};\n${matched}`,
+  },
+];
 
 const sha = (source) => createHash("sha256").update(source).digest("hex");
 
-export function deriveOfficialUiHostDirectorySubmissionsModule(file, source) {
-  if (!Object.hasOwn(hostDirectorySubmissionsInputHashes, file)) return source;
-  if (sha(source) !== hostDirectorySubmissionsInputHashes[file])
-    throw Error("Pinned directory submission input mismatch: " + file);
-  for (const rule of hostDirectorySubmissionsRules.filter((rule) => rule.file === file)) {
-    const index = source.indexOf(rule.before);
-    if (index < 0 || source.indexOf(rule.before, index + rule.before.length) >= 0)
-      throw Error("Pinned directory submission anchor mismatch: " + rule.name);
-    source = source.slice(0, index) + rule.after + source.slice(index + rule.before.length);
+function matchesSpec(file, source, spec) {
+  if (spec.prefix && typeof file === "string" && !file.startsWith(spec.prefix)) {
+    return false;
   }
-  return source;
+  if (spec.includes) {
+    for (const needle of spec.includes) {
+      if (!source.includes(needle)) return false;
+    }
+  }
+  return true;
 }
 
-export function applyOfficialUiHostDirectorySubmissions(directory) {
-  const modules = Object.keys(hostDirectorySubmissionsInputHashes).map((file) => {
-    const location = path.join(directory, file);
-    const input = fs.readFileSync(location, "utf8");
-    const output = deriveOfficialUiHostDirectorySubmissionsModule(file, input);
-    return { file, location, output, inputSha256: sha(input), outputSha256: sha(output) };
+function assertWritableDir(directory) {
+  const real = fs.realpathSync(directory);
+  if (real.split(path.sep).includes(".restore")) {
+    throw Error("Recovered sources are immutable");
+  }
+  if (real.split(path.sep).join("/").includes("/work/official-18.35363.2")) {
+    throw Error("Official 18.35363.2 source directory is immutable");
+  }
+  return real;
+}
+
+function toChunkIndex(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const dir = assertWritableDir(dirOrIndex);
+    const files = fs
+      .readdirSync(dir)
+      .filter((name) => name.endsWith(".js"))
+      .sort();
+    const map = new Map();
+    for (const file of files) {
+      map.set(file, fs.readFileSync(path.join(dir, file), "utf8"));
+    }
+    return {
+      dir,
+      files,
+      map,
+      get: (file) => map.get(file),
+      has: (file) => map.has(file),
+      set: (file, source) => {
+        if (!map.has(file)) files.push(file);
+        map.set(file, source);
+      },
+      entries: () => map.entries(),
+    };
+  }
+  if (dirOrIndex instanceof Map) {
+    const files = [...dirOrIndex.keys()]
+      .filter((name) => name.endsWith(".js"))
+      .sort();
+    return {
+      dir: null,
+      files,
+      map: dirOrIndex,
+      get: (file) => dirOrIndex.get(file),
+      has: (file) => dirOrIndex.has(file),
+      set: (file, source) => {
+        if (!dirOrIndex.has(file)) files.push(file);
+        dirOrIndex.set(file, source);
+      },
+      entries: () => dirOrIndex.entries(),
+    };
+  }
+  if (dirOrIndex && dirOrIndex.map instanceof Map) {
+    return dirOrIndex;
+  }
+  throw Error("Expected a chunk directory path, Map, or ChunkIndex.");
+}
+
+function findUniqueChunk(index, spec) {
+  const hits = [];
+  for (const [file, source] of index.entries()) {
+    if (matchesSpec(file, source, spec)) hits.push({ file, source });
+  }
+  if (hits.length !== 1) {
+    throw Error(
+      `Semantic directory submission chunk resolution failed (${spec.role}): expected 1 match, got ${hits.length}`,
+    );
+  }
+  return hits[0];
+}
+
+function parseNamedExports(source) {
+  const localToExport = new Map();
+  for (const match of source.matchAll(/\bexport\s*\{([^}]*)\}(?!\s*from\b)/g)) {
+    for (const part of match[1].split(",")) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const asMatch = /^([A-Za-z0-9_$]+)\s+as\s+([A-Za-z0-9_$]+)$/.exec(trimmed);
+      if (asMatch) localToExport.set(asMatch[1], asMatch[2]);
+      else if (/^[A-Za-z0-9_$]+$/.test(trimmed)) localToExport.set(trimmed, trimmed);
+    }
+  }
+  return localToExport;
+}
+
+function resolveSharedImports(index) {
+  const acctHit = findUniqueChunk(index, {
+    role: "useAccount",
+    prefix: "shared-",
+    includes: ["Must call inside CurrentAccountProvider"],
   });
-  for (const { location, output } of modules) fs.writeFileSync(location, output);
+  const acctMatch =
+    /([A-Za-z0-9_$]+)=\(\)=>\{let [A-Za-z0-9_$]+=[A-Za-z0-9_$]+\([A-Za-z0-9_$]+\);if\(![A-Za-z0-9_$]+\)throw [^;]+Must call inside CurrentAccountProvider/.exec(
+      acctHit.source,
+    );
+  if (!acctMatch) {
+    throw Error(`Could not resolve useAccount declaration in ${acctHit.file}`);
+  }
+  const acctExported = parseNamedExports(acctHit.source).get(acctMatch[1]);
+  if (!acctExported) {
+    throw Error(
+      `Could not resolve exported useAccount symbol "${acctMatch[1]}" in ${acctHit.file}`,
+    );
+  }
+
+  const navHit = findUniqueChunk(index, {
+    role: "useNavigate",
+    prefix: "vendor-all-",
+    includes: ["from:n.from??"],
+  });
+  const navMatch =
+    /function ([A-Za-z0-9_$]+)\([A-Za-z0-9_$]+\)\{let [A-Za-z0-9_$]+=[A-Za-z0-9_$]+\(\);return [A-Za-z0-9_$]+\([A-Za-z0-9_$]+=>[A-Za-z0-9_$]+\.navigate\(\{\.\.\.[A-Za-z0-9_$]+,from:/.exec(
+      navHit.source,
+    );
+  if (!navMatch) {
+    throw Error(`Could not resolve useNavigate declaration in ${navHit.file}`);
+  }
+  const navExported = parseNamedExports(navHit.source).get(navMatch[1]);
+  if (!navExported) {
+    throw Error(
+      `Could not resolve exported useNavigate symbol "${navMatch[1]}" in ${navHit.file}`,
+    );
+  }
+
+  return {
+    account: { file: acctHit.file, exported: acctExported },
+    navigate: { file: navHit.file, exported: navExported },
+  };
+}
+
+function replaceUnique(source, before, after, name) {
+  if (typeof before === "string") {
+    const index = source.indexOf(before);
+    if (index < 0 || source.indexOf(before, index + before.length) >= 0) {
+      throw Error("Pinned directory submission anchor mismatch: " + name);
+    }
+    return (
+      source.slice(0, index) + after + source.slice(index + before.length)
+    );
+  }
+  if (before instanceof RegExp) {
+    const flags = before.flags.includes("g") ? before.flags : before.flags + "g";
+    const matches = [...source.matchAll(new RegExp(before.source, flags))];
+    if (matches.length !== 1) {
+      throw Error("Pinned directory submission anchor mismatch: " + name);
+    }
+    const match = matches[0];
+    const replacement = typeof after === "function" ? after(match[0]) : after;
+    return (
+      source.slice(0, match.index) +
+      replacement +
+      source.slice(match.index + match[0].length)
+    );
+  }
+  throw Error("Pinned directory submission unsupported anchor: " + name);
+}
+
+function detectRole(file, source) {
+  for (const spec of chunkSpecs) {
+    if (matchesSpec(file, source, spec)) return spec.role;
+  }
+  for (const spec of chunkSpecs) {
+    if (file === spec.defaultFile) return spec.role;
+  }
+  return null;
+}
+
+function deriveRoleModule(role, source, shared) {
+  let result = source;
+  for (const rule of hostDirectorySubmissionsRules.filter(
+    (r) => r.role === role,
+  )) {
+    result = replaceUnique(result, rule.before, rule.after, rule.name);
+  }
+
+  const acct = shared?.account ?? defaultSharedImports.account;
+  const nav = shared?.navigate ?? defaultSharedImports.navigate;
+
+  if (role === "layout" || role === "access") {
+    return (
+      `import {${acct.exported} as __directoryAccount} from "./${acct.file}";\n` +
+      result
+    );
+  }
+  if (role === "portal") {
+    return (
+      `import {${nav.exported} as __directoryNavigate} from "./${nav.file}";\n` +
+      result
+    );
+  }
+  return result;
+}
+
+export function deriveOfficialUiHostDirectorySubmissionsModule(
+  file,
+  source,
+  ctx,
+) {
+  const role = detectRole(file, source);
+  if (!role) return source;
+  return deriveRoleModule(role, source, ctx?.shared);
+}
+
+export function applyOfficialUiHostDirectorySubmissions(dirOrIndex) {
+  const index = toChunkIndex(dirOrIndex);
+  const writableDir =
+    typeof index.dir === "string" && index.dir.length > 0
+      ? assertWritableDir(index.dir)
+      : null;
+
+  const shared = resolveSharedImports(index);
+
+  const modules = chunkSpecs.map((spec) => {
+    const { file, source } = findUniqueChunk(index, spec);
+    if (writableDir) {
+      const location = path.join(writableDir, file);
+      if (fs.existsSync(location) && fs.lstatSync(location).isSymbolicLink()) {
+        throw Error("Directory submission output symlink rejected");
+      }
+    }
+    const output = deriveRoleModule(spec.role, source, shared);
+    return {
+      role: spec.role,
+      file,
+      output,
+      inputSha256: sha(source),
+      outputSha256: sha(output),
+    };
+  });
+
+  for (const row of modules) {
+    index.set(row.file, row.output);
+    if (writableDir) {
+      fs.writeFileSync(path.join(writableDir, row.file), row.output);
+    }
+  }
+
   return {
     revision: hostDirectorySubmissionsRevision,
-    modules: modules.map(({ file, inputSha256, outputSha256 }) => ({
-      file, originalSha256: hostDirectorySubmissionsOriginalHashes[file], inputSha256, outputSha256,
-      rules: hostDirectorySubmissionsRules.filter((rule) => rule.file === file).map((rule) => rule.name),
+    modules: modules.map(({ role, file, inputSha256, outputSha256 }) => ({
+      file,
+      originalSha256:
+        hostDirectorySubmissionsOriginalHashes[file] ?? inputSha256,
+      inputSha256,
+      outputSha256,
+      rules: hostDirectorySubmissionsRules
+        .filter((rule) => rule.role === role)
+        .map((rule) => rule.name),
     })),
   };
 }

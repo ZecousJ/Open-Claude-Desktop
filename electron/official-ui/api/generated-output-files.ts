@@ -79,6 +79,120 @@ const mimeTypes: Record<string, string> = {
 const mediaType = (name: string) =>
   mimeTypes[name.split(".").at(-1)?.toLowerCase() ?? ""] ??
   "application/octet-stream";
+
+export type LatestAssistantOutputKind =
+  | "document"
+  | "slides"
+  | "spreadsheet"
+  | "html"
+  | "code"
+  | "database"
+  | "image"
+  | "archive"
+  | "skill"
+  | "artifact"
+  | "other";
+
+export interface SidebarHoverOutputFile {
+  name: string;
+  mediaType?: string;
+  kind: "file";
+  outputCount: number;
+}
+
+export interface LatestAssistantOutputSummary {
+  kind: LatestAssistantOutputKind;
+  at: number;
+  file: SidebarHoverOutputFile;
+}
+
+const spreadsheetExts = new Set(["xlsx", "xls", "xlsm", "ods", "csv", "tsv"]);
+const slidesExts = new Set(["pptx", "ppt", "key"]);
+const documentExts = new Set(["docx", "doc", "pdf", "md", "markdown", "txt", "rtf"]);
+const htmlExts = new Set(["html", "htm"]);
+const imageExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"]);
+const archiveExts = new Set(["zip", "tar", "gz", "tgz", "7z", "rar"]);
+const codeExts = new Set([
+  "js", "mjs", "cjs", "jsx", "ts", "tsx", "py", "rs", "go", "java", "kt",
+  "swift", "c", "cc", "cpp", "h", "hpp", "sh", "zsh", "bash", "json",
+  "yaml", "yml", "toml", "xml", "css", "scss", "sql", "rb", "php",
+]);
+
+function outputKindForName(name: string, mime?: string): LatestAssistantOutputKind {
+  const ext = name.split(".").at(-1)?.toLowerCase() ?? "";
+  if (spreadsheetExts.has(ext) || mime?.includes("spreadsheet") || mime === "application/vnd.ms-excel") return "spreadsheet";
+  if (slidesExts.has(ext) || mime?.includes("presentation") || mime === "application/vnd.ms-powerpoint") return "slides";
+  if (documentExts.has(ext) || mime === "application/pdf" || mime?.includes("wordprocessingml") || mime === "application/msword") return "document";
+  if (htmlExts.has(ext) || mime === "text/html") return "html";
+  if (imageExts.has(ext) || mime?.startsWith("image/")) return "image";
+  if (archiveExts.has(ext) || mime === "application/zip") return "archive";
+  if (ext === "skill") return "skill";
+  if (codeExts.has(ext)) return "code";
+  return "other";
+}
+
+export function latestAssistantOutputSummary(
+  c: Pick<Conversation, "turns" | "updatedAt" | "blankArtifact">,
+): LatestAssistantOutputSummary | undefined {
+  const outputs = new Map<string, { name: string; mediaType?: string; at: number }>();
+  if (c.blankArtifact?.name) {
+    const name = displayName(c.blankArtifact.name);
+    outputs.set(name, {
+      name,
+      mediaType: mediaType(name),
+      at: c.updatedAt,
+    });
+  }
+  for (const turn of c.turns ?? []) {
+    const turnAt = turn.createdAt ?? c.updatedAt;
+    for (const item of turn.items ?? []) {
+      if (Array.isArray(item.generatedFiles)) {
+        for (const file of item.generatedFiles as GeneratedFile[]) {
+          if (!file || typeof file.name !== "string" || !file.name) continue;
+          const key = (typeof file.path === "string" && file.path.trim()) || file.name.trim();
+          if (file.operation === "delete" || file.state === "deleted") {
+            outputs.delete(key);
+            continue;
+          }
+          const name = displayName(file.name);
+          const mime = file.mime || mediaType(name);
+          outputs.delete(key);
+          outputs.set(key, {
+            name,
+            mediaType: mime === "application/octet-stream" ? undefined : mime,
+            at: file.capturedAt ?? turnAt,
+          });
+        }
+      }
+      if (item.type === "imageGeneration") {
+        const imgPath =
+          (typeof item.generatedImage?.path === "string" && item.generatedImage.path) ||
+          (typeof item.savedPath === "string" && item.savedPath) ||
+          (typeof item.result?.savedPath === "string" && item.result.savedPath);
+        if (imgPath) {
+          const name = displayName(imgPath);
+          const mime = (typeof item.generatedImage?.mime === "string" && item.generatedImage.mime) || mediaType(name);
+          outputs.delete(imgPath);
+          outputs.set(imgPath, { name, mediaType: mime, at: turnAt });
+        }
+      }
+    }
+  }
+  if (outputs.size === 0) return undefined;
+  let latest: { name: string; mediaType?: string; at: number } | undefined;
+  for (const entry of outputs.values()) latest = entry;
+  if (!latest) return undefined;
+  return {
+    kind: outputKindForName(latest.name, latest.mediaType),
+    at: latest.at,
+    file: {
+      name: latest.name,
+      ...(latest.mediaType ? { mediaType: latest.mediaType } : {}),
+      kind: "file",
+      outputCount: outputs.size,
+    },
+  };
+}
 // The original Chat consumer requires an absolute slash-separated session path.
 const sessionPath = (filePath: string) =>
   /^[A-Za-z]:[\\/]/.test(filePath)

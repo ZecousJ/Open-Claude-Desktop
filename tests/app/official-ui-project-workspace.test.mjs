@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
+import ts from "typescript";
 import { deriveOfficialUiHostProjectWorkspaceModule } from "../../scripts/official-ui-host-project-workspace.mjs";
 import { deriveOfficialUiHostProjectKnowledgeModule } from "../../scripts/official-ui-host-project-knowledge.mjs";
-import { brandedModule } from "../../scripts/official-web-assets.mjs";
+import { frame, original, rendererImports } from "../support/official-project-runtime.mjs";
 
 const renderer = readFileSync(new URL("../../scripts/official-host/project-workspace.mjs", import.meta.url), "utf8")
   .replace(/^import .+;\n/gm, "")
@@ -92,56 +92,83 @@ test("project Chat uses the current account's original REST conversation across 
   assert.equal(fixture.isProjectChat("reopened"), false);
 });
 
-test("stock native navigation opens organization projects in their canonical Project view", () => {
-  const root = path.join(process.env.CLAUDEX_OFFICIAL_EXTRACTED ?? ".restore/archive-extracted", "claude-frontend-4.4212.0/src/cloud/assets/v1");
-  const file = "shared-140-D6FnSjbS.js";
-  const source = deriveOfficialUiHostProjectWorkspaceModule(file, readFileSync(path.join(root, file), "utf8"));
-  const navigate = source.slice(source.indexOf("function LB()"), source.indexOf("\nfunction w9("));
-  let workspace;
-  const route = vm.runInNewContext(`${navigate}\nLB`, {
-    J9: (size) => Array(size), J5: () => true, Z5: (_, __, callback) => callback, I4: (_, __, callback) => callback,
-    b$: () => undefined, Rn: () => "/epitaxy", fM: () => undefined, QR: () => ({}), Mr: () => false,
-    ys: () => ({ activeOrganization: { uuid: workspace ? "organization" : "personal" }, claudexProjectWorkspace: workspace }),
-    EL: () => true, gM: () => true, Vs: () => ({ resolve: () => "cowork" }),
-    X6: () => undefined, hu: "/cowork/project", AQ: ({ id }) => `/project/${id}`,
-  });
-  const classic = { kind: "project", id: "fixture" };
-  assert.equal(route()(classic), "/cowork/project/fixture");
-  workspace = { uuid: "organization" };
-  assert.equal(route()(classic), "/project/fixture");
-  assert.equal(route()({ ...classic, kind: "epitaxy-project" }), "/epitaxy/project/fixture");
+function mountComponent(t, component) {
+  const node = document.body.appendChild(document.createElement("div"));
+  const root = frame.S(node);
+  t.after(() => { frame.Wo.flushSync(() => root.unmount()); node.remove(); });
+  let result;
+  function Capture(props) {
+    result = component(props);
+    return null;
+  }
+  return props => {
+    frame.Wo.flushSync(() => root.render(frame.Qo(Capture, props)));
+    return result;
+  };
+}
+
+function declarations(source, names) {
+  const tree = ts.createSourceFile("project.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return tree.statements.flatMap(node => {
+    if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) return [node.getText()];
+    if (!ts.isVariableStatement(node)) return [];
+    return node.declarationList.declarations.filter(d => names.includes(d.name.getText()))
+      .map(d => "const " + d.getText() + ";");
+  }).join("\n");
+}
+
+test("the official project detail selects Cowork only for a local Cowork project", t => {
+  const file = "c71dee58b-YJuZfrlt.js";
+  const source = deriveOfficialUiHostProjectWorkspaceModule(file, original(file));
+  let project;
+  const route = mountComponent(t, vm.runInNewContext(declarations(source, ["rE"]) + ";rE", {
+    ...rendererImports(source),
+    gc: () => ({}), Kc: () => true, Yn: () => true, Zn: () => false,
+    Va: uuid => ({ data: { ...project, uuid } }),
+    Gn: "layout", us: { chat: "chat" }, Ue: value => value, Ja: { Haystack: "haystack", Meeting: "meeting" },
+    Cn: value => value, Ru() {}, kn() {}, $T: () => false, WT() {}, Co() {}, tl() {}, yb() {},
+    vi: () => ({}), ki() {}, Ke() {}, dm() {}, Bn: () => ({}), QT: () => false, Aa: new Set(),
+    Qe: () => ({ activeOrganization: { uuid: "org" } }), zT: "project",
+  }));
+  project = { name: "Shared" };
+  const shared = route({ uuid: "shared", composer: "cowork" });
+  assert.equal(shared.props.shows, "chat");
+  assert.equal(shared.props.children.props.composer, "chat");
+  project = { name: "Personal", claudex_local_cowork: true };
+  const local = route({ uuid: "local", composer: "cowork" });
+  assert.equal(local.props.shows, "address");
+  assert.equal(local.props.children.props.composer, "cowork");
+  assert.equal(route({ uuid: "local" }).props.children.props.composer, "chat");
 });
 
-test("stock project file viewer requests shared file bytes from their project and keeps personal aliases", async () => {
-  const root = path.join(process.env.CLAUDEX_OFFICIAL_EXTRACTED ?? ".restore/archive-extracted", "claude-frontend-4.4212.0/src/cloud/assets/v1");
-  const file = "ca12e49f2-BafUhOMK.js";
-  const source = deriveOfficialUiHostProjectKnowledgeModule(file, brandedModule(readFileSync(path.join(root, file), "utf8")));
-  const start = source.indexOf("function Ft(t)");
-  const viewer = source.slice(start, source.indexOf("\nexport ", start));
+test("the official project preview separates shared file bytes from personal aliases", async t => {
+  const file = "ca12e49f2-CTHhEeDS.js";
+  const source = deriveOfficialUiHostProjectKnowledgeModule(file, original(file));
+  const paths = original("shared-26-X6pccS4w.js");
   const requested = [];
-  let scope;
-  let query;
-  const render = vm.runInNewContext(`${viewer}\nFt`, {
-    J9: (size) => Array(size), J0: () => true, J1: () => true, J3: () => true, J4: () => true,
-    I1: (_, __, value) => value, I3: (_, __, value) => value, I4: (_, __, value) => value,
-    Z1: (_, __, value) => value, K0: () => null, K3: (...args) => args.at(-1),
-    j: () => ({}), S: () => scope, M: () => ({ displayFileType: "rich" }), D: () => false,
-    m: () => async (url) => { requested.push(url); return new Response("data"); },
-    O: (org, id) => `/api/organizations/${org}/files/${id}/contents`,
-    ne: (options) => { query = options; return { isPending: true }; },
-    o() {}, p: null,
-  });
+  let scope, query;
+  const render = mountComponent(t, vm.runInNewContext([
+    declarations(paths, ["Lx", "Rx", "Bx"]), "const le=Bx;",
+    declarations(source, ["zt", "En"]), "En",
+  ].join("\n"), {
+    ...rendererImports(source),
+    P: () => ({}), __claudexProjectAccount: () => scope, ae: () => ({ displayFileType: "rich" }),
+    ue: () => false, T: () => async url => { requested.push(url); return new Response("data"); },
+    N: options => { query = options; return { isPending: true }; }, pe: "loading",
+  }));
   const shared = "/api/organizations/shared/projects/project/knowledge/file";
   const row = { file_uuid: "file", file_name: "data.csv", preview_url: shared };
   scope = { activeOrganization: { uuid: "shared" }, claudexProjectWorkspace: { uuid: "shared" } };
   render({ file: row });
   assert.equal(query.staleTime, 0);
+  assert.equal(query.queryKey[2], shared);
   await query.queryFn({});
   render({ file: { ...row, preview_url: null } });
   await query.queryFn({});
   scope = { activeOrganization: { uuid: "personal" } };
   render({ file: row });
   assert.equal(query.staleTime, Infinity);
+  assert.equal(query.queryKey[1], "personal");
   await query.queryFn({});
   render({ file: { ...row, file_name: "data.XLS" } });
   await query.queryFn({});

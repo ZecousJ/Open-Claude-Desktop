@@ -1,25 +1,110 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const settings = "c2319015e-DAPw5w9h.js";
-const composer = "cc43287c9-BDrqHHqn.js";
-const submission = "c6b8adeaf-9EdC4eB_.js";
-const localTransport = "cef1e6037-DIC2zPYg.js";
-const transcript = "c06cf64bb-CcaN03HG.js";
-const resume = "c5cd1b4dc-DhlhtOL0.js";
-const terminal = "c6bf19e8f-DOC1qgUM.js";
-const events = "shared-m-4-CbJwwS_m.js";
-const session = "c5da7eb42-BOzerWAp.js";
+const settingsDefault = "c4710d990-BvPbrrOS.js";
+const composerDefault = "cd96f2f13-5LkiueD2.js";
+const imageSelectionDefault = "c2ef78c45-CUeOt1z_.js";
+const layoutDefault = "c03935b01-CS-blGFX.js";
+const submissionDefault = "c6b8adeaf-BJMzU8Oz.js";
+const localTransportDefault = "c5da7eb42-DzKBD6rO.js";
+const transcriptDefault = "c06cf64bb-DitpWflo.js";
+const resumeDefault = "c98b40cff-Bsni5IbW.js";
+const terminalDefault = "c6bf19e8f-xQr3KEoT.js";
+const eventsDefault = "shared-3-BSvr9NdN.js";
 
 function replace(source, before, after, count = 1) {
-  if (source.split(before).length !== count + 1)
+  if (source.split(before).length !== count + 1) {
     throw Error("The original Code mode submission contract changed: " + before);
+  }
   return source.replaceAll(before, after);
 }
 
+const chunkSpecs = [
+  {
+    key: "layout",
+    defaultFile: layoutDefault,
+    match: (source) =>
+      source.includes('setSidePane:(e,t)=>{if(e==="preview"') &&
+      source.includes("previewExplains") &&
+      source.includes("previewRestored"),
+  },
+  {
+    key: "settings",
+    defaultFile: settingsDefault,
+    match: (source) =>
+      source.includes("a?.disableWorkflows?.value!==!0&&o&&!rr(n)&&(ve||H)&&ye") &&
+      source.includes("let An=J2($,133,Tn,ze)?K2($,133,Tn,ze,Tn(ze)?ze:null):$[135],") &&
+      source.includes("jc.get(q)??!1"),
+  },
+  {
+    key: "imageSelection",
+    defaultFile: imageSelectionDefault,
+    match: (source) =>
+      source.includes("function Vc({files:e,folders:t},n){if(n.refuseFiles)") &&
+      source.includes("isRunning:e.isRunning,turnRunning:e.turnRunning})"),
+  },
+  {
+    key: "submission",
+    defaultFile: submissionDefault,
+    match: (source) =>
+      source.includes('if(t&&(/^\\s*\\/[\\w:-]+(?:\\s|$)/.test(e.text)||!Qp()))return null;'),
+  },
+  {
+    key: "localTransport",
+    defaultFile: localTransportDefault,
+    match: (source) =>
+      source.includes("codeModeOfferHost:e.codeModeOfferHost,isRunning:e.isRunning,turnRunning:e.turnRunning,") &&
+      source.includes("c=a||i?!0:!s&&void 0;"),
+  },
+  {
+    key: "transcript",
+    defaultFile: transcriptDefault,
+    match: (source) =>
+      source.includes("armResumedTurn(e){B(e);") &&
+      source.includes("G.seedFromTail(e,n.slice(r.firstRow))"),
+  },
+  {
+    key: "resume",
+    defaultFile: resumeDefault,
+    match: (source) =>
+      source.includes('Z.getState().armResumedTurn(s):f===!1&&Z.getState().clearMetaArmedTurn(s)') &&
+      source.includes("h(m,l(s,c,f,p,u));"),
+  },
+  {
+    key: "terminal",
+    defaultFile: terminalDefault,
+    match: (source) =>
+      source.includes("function is(e,t,n,r){let i=X.getState();") &&
+      source.includes("is(B,V,e.buffered,r.isRemote)"),
+  },
+  {
+    key: "events",
+    defaultFile: eventsDefault,
+    match: (source) =>
+      source.includes('request:{subtype:"apply_flag_settings",settings:{effortLevel:e.effortLevel}}') &&
+      source.includes("function L1(e){return e.permissionMode===void 0}"),
+  },
+  {
+    key: "composer",
+    defaultFile: composerDefault,
+    match: (source) =>
+      source.includes('wde(e)&&!Vj(e,t,"plan")&&(OA(e,"plan","auto",qA),e.setSidePane("plan",qA)),e.markPlanAutoOpened(t)') &&
+      source.includes("ro=i||Ut||_||s||c,") &&
+      source.includes("Ot||await pd();"),
+  },
+];
+
 export function deriveOfficialCodeImageSelection(source) {
-  return replace(source,
-    'function uQ({ files: e, folders: t }, n) {\n  if (n.refuseFiles)',
+  if (source.includes("function Vc({files:e,folders:t},n){if(n.refuseFiles)")) {
+    return replace(
+      source,
+      "function Vc({files:e,folders:t},n){if(n.refuseFiles)",
+      `function Vc({files:e,folders:t},n){e=e.map((file)=>{const aliases={"image/x-png":"image/png","image/jpg":"image/jpeg"};const extensions={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",gif:"image/gif",webp:"image/webp"};const mime=file.type.startsWith("image/")?aliases[file.type]??file.type:file.name.lastIndexOf(".")>0?extensions[file.name.split(".").pop()?.toLowerCase()]:void 0;return mime&&mime!==file.type&&Dr.includes(mime)?new File([file],file.name,{type:mime,lastModified:file.lastModified}):file;});if(n.refuseFiles)`,
+    );
+  }
+  return replace(
+    source,
+    "function uQ({ files: e, folders: t }, n) {\n  if (n.refuseFiles)",
     `function uQ({ files: e, folders: t }, n) {
   e = e.map((file) => {
     const aliases = { "image/x-png": "image/png", "image/jpg": "image/jpeg" };
@@ -31,152 +116,252 @@ export function deriveOfficialCodeImageSelection(source) {
       ? new File([file], file.name, { type: mime, lastModified: file.lastModified })
       : file;
   });
-  if (n.refuseFiles)`);
+  if (n.refuseFiles)`,
+  );
 }
 
-export function deriveOfficialCodeModes(name, source) {
-  if (name === settings) {
-    source = replace(source,
-      "G = Se && d?.disableWorkflows?.value !== !0 && f && (Te || R) && Ee,",
-      'G = Se && d?.disableWorkflows?.value !== !0 && f && (Te || R) && Ee && o !== "ssh" && o !== "wsl" && v(h).some(Ga),'
+function resolveKey(name, source) {
+  for (const spec of chunkSpecs) {
+    if (spec.match(source)) return spec.key;
+  }
+  for (const spec of chunkSpecs) {
+    if (spec.defaultFile === name) return spec.key;
+  }
+  return null;
+}
+
+export function deriveOfficialCodeModes(name, source, resolvedFiles = null) {
+  const key = resolveKey(name, source);
+  if (!key) return source;
+
+  if (key === "layout") {
+    return replace(
+      source,
+      'setSidePane:(e,t)=>{if(e==="preview"',
+      'setSidePane:(e,t)=>{if(e==="plan")return;if(e==="preview"',
+    );
+  }
+
+  if (key === "settings") {
+    source = replace(
+      source,
+      "be=J1($,42,ve)||J5($,43,a?.disableWorkflows?.value,H,n,pe,ye,o)?I5($,43,Z1($,42,pe&&a?.disableWorkflows?.value!==!0&&o&&!rr(n)&&(ve||H)&&ye,ve),a?.disableWorkflows?.value,H,n,pe,ye,o):$[49],",
+      'be=(J1($,42,ve)||J5($,43,a?.disableWorkflows?.value,H,n,pe,ye,o)?I5($,43,Z1($,42,pe&&a?.disableWorkflows?.value!==!0&&o&&!rr(n)&&(ve||H)&&ye,ve),a?.disableWorkflows?.value,H,n,pe,ye,o):$[49])&&i!=="ssh"&&i!=="wsl",',
     );
     source = replace(
       source,
-      "  let An = J2($, 112, kn, G) ? K2($, 112, kn, G, kn(G) ? G : null) : $[114],",
-      `  const storedDraftModel = !t && a === "ssh" && Ge != null && De === "default" ? null : G;
-  let An = J2($, 112, kn, storedDraftModel)
-      ? K2($, 112, kn, storedDraftModel, kn(storedDraftModel) ? storedDraftModel : null)
-      : $[114],`,
+      "let An=J2($,133,Tn,ze)?K2($,133,Tn,ze,Tn(ze)?ze:null):$[135],",
+      'const __claudexStoredDraftModel=!n&&a==="ssh"&&ht!=null&&Be==="default"?null:ze;let An=J2($,133,Tn,__claudexStoredDraftModel)?K2($,133,Tn,__claudexStoredDraftModel,Tn(__claudexStoredDraftModel)?__claudexStoredDraftModel:null):$[135],',
     );
-    return source + "\nexport const claudexDraftUltracode = () => wa.get(null) === true;\n";
+    return source + "\nexport const claudexDraftUltracode = () => jc.get(null) === true;\n";
   }
-  if (name === submission)
-    return replace(source, "  if (t && (Wa.test(e.text) || !Ha())) return null;",
-      "  if (t && (Wa.test(e.text) || (e.attachments?.length && !Ha()))) return null;");
-  if (name === localTransport)
-    return replace(source, "    turnRunning: e.turnRunning,",
-      "    turnRunning: e.turnRunning,\n    claudexTurnStartedAt: e.claudexTurnStartedAt,");
-  if (name === transcript) {
-    source = replace(source, "      armResumedTurn(e) {", "      armResumedTurn(e, startedAt) {");
-    source = replace(source,
-      "          r = Ch(n);\n        r !== null &&\n          (K.seedFromTail(e, n.slice(r.promptIndex + 1)),",
-      `          r = Ch(n);
-        const startTime = startedAt ?? r?.startTime;
-        startTime !== undefined &&
-          (K.seedFromTail(e, r && r.startTime >= startTime ? n.slice(r.promptIndex + 1) : []),`);
-    return replace(source, "                startTime: r.startTime,",
-      "                startTime: Math.min(startTime, Date.now()),");
-  }
-  if (name === resume)
-    return replace(source, `  let m =
-      J1($, 2, s) || J4($, 3, l.length, p, f, c)
-        ? I4(
-            $,
-            3,
-            Z1(
-              $,
-              2,
-              () => {
-                !s ||
-                  c !== "local" ||
-                  (f === !0 && !p && l.length > 0
-                    ? Q.getState().armResumedTurn(s)
-                    : f === !1 && Q.getState().clearMetaArmedTurn(s));
-              },
-              s,
-            ),
-            l.length,
-            p,
-            f,
-            c,
-          )
-        : $[7],
-    h = J5($, 8, s, l, p, f, c) ? K5($, 8, s, l, p, f, c, [s, c, f, p, l]) : $[13];
-  u(m, h);`, `  const startedAt = r?.claudexTurnStartedAt;
-  u(() => {
-    if (!s || c !== "local") return;
-    if (f === true && !p && (l.length > 0 || startedAt !== undefined))
-      Q.getState().armResumedTurn(s, startedAt);
-    else if (f === false)
-      Q.getState().clearMetaArmedTurn(s);
-  }, [s, c, f, p, l, startedAt]);`);
-  if (name === terminal) {
-    source = replace(source, "function Nr(e, t, n) {", "function Nr(e, t, n, fresh) {");
-    source = replace(source,
-      "  (ye(t, e === xe && n !== void 0),\n    e === xe\n      ? n === void 0",
-      "  (ye(t, e === xe && n !== void 0 && !fresh),\n    e === xe\n      ? fresh || n === void 0");
-    return replace(source, "Nr(k, A, e.buffered)", "Nr(k, A, e.buffered, e.fresh)", 2);
-  }
-  if (name === session)
-    return replace(source, "c = a || i ? !0 : !s && void 0;",
-      'c = typeof e.external_metadata?.is_ultracode_active === "boolean" ? e.external_metadata.is_ultracode_active : a || i ? !0 : !s && void 0;');
-  if (name === composer) {
+
+  if (key === "imageSelection") {
     source = deriveOfficialCodeImageSelection(source);
-    source = replace(source, "    await Ea(),\n    u.current?.flushHasText());",
-      '    Y.type !== "local" && (await Ea()),\n    u.current?.flushHasText());');
-    source = replace(source,
-      '      Zi = a || Mt || _ || c || l,',
-      `      sshPermissionPending =
-        vn === "draft" &&
-        Y.envType === "ssh" &&
-        Y.startIntent.kind === "local" &&
-        Y.startIntent.permissionDefaultPending === !0,
-      Zi = a || Mt || _ || c || l || sshPermissionPending,`);
-    source = replace(source,
-      '      ql = J5($, 407, Xc, Hc, Gc, Zc, qc, Gl, Kl)',
-      '      permissionRail = J5($, 407, Xc, Hc, Gc, Zc, qc, Gl, Kl)');
-    source = replace(source,
-      '        : $[414],\n      Jl = J5($, 415, el, $c, nl, Yc, tl)',
-      `        : $[414],
-      ql = sshPermissionPending
-        ? {
-            ...permissionRail,
-            loadingLabel: pr.formatMessage({ defaultMessage: "Loading permission options", id: "XgNUAv" }),
-          }
-        : permissionRail,
-      Jl = J5($, 415, el, $c, nl, Yc, tl)`);
-    source = replace(source,
-      '        modeValue: f,\n        manualWarning: p,\n        manualTooltip: m,\n        inBar: h,\n      } = e,\n      g = Wf(),',
-      `        modeValue,
-        manualWarning: p,
-        manualTooltip: m,
-        inBar: h,
-      } = e,
-      g = Wf(),
-      f = c.loadingLabel ?? modeValue,`);
-    source = replace(source,
-      '                  checked: e.id === c.mode,',
-      '                  checked: !c.loadingLabel && e.id === c.mode,');
-    source = replace(source,
-      '} from "./c2319015e-DAPw5w9h.js";',
-      '} from "./c2319015e-DAPw5w9h.js";\nimport { claudexDraftUltracode } from "./c2319015e-DAPw5w9h.js";');
-    source = replace(source,
-      'Me = W ? [qi(W.id)] : void 0;\n              switch (p.kind)',
-      'Me = W ? [qi(W.id)] : void 0;\n              const draftUltracode = claudexDraftUltracode();\n              switch (p.kind)');
-    source = replace(source, 'fastMode: y.fastMode,',
-      'fastMode: y.fastMode,\n                        ...(draftUltracode && { ultracode: true }),');
-    return replace(source, 'fastMode: p.fastMode,',
-      'fastMode: p.fastMode,\n                      ...(draftUltracode && { ultracode: true }),', 2);
+    return replace(
+      source,
+      "isRunning:e.isRunning,turnRunning:e.turnRunning})",
+      "isRunning:e.isRunning,turnRunning:e.turnRunning,claudexTurnStartedAt:e.claudexTurnStartedAt})",
+    );
   }
-  if (name === events) {
-    source = replace(source, 'fastMode: c,\n            firstMessageKeepalive: l,',
-      'fastMode: c,\n            ultracode: draftUltracode,\n            firstMessageKeepalive: l,');
-    source = replace(source, 'fastMode: c,\n              keepalive: l,',
-      'fastMode: c,\n              ultracode: draftUltracode,\n              keepalive: l,');
-    source = replace(source, '...(e.effortLevel\n      ? [\n          {\n            payload: {\n              type: "control_request",\n              request_id: `set-effort-',
-      '...(e.effortLevel || e.ultracode === true\n      ? [\n          {\n            payload: {\n              type: "control_request",\n              request_id: `set-effort-');
-    source = replace(source, 'request: { subtype: "apply_flag_settings", settings: { effortLevel: e.effortLevel } },',
-      'request: { subtype: "apply_flag_settings", settings: { ...(e.effortLevel && { effortLevel: e.effortLevel }), ...(e.ultracode === true && { ultracode: true }) } },');
-    return replace(source, 'function fE(e) {\n  return e.permissionMode === void 0;',
-      'function fE(e) {\n  return e.permissionMode === void 0 && e.ultracode !== true;');
+
+  if (key === "submission") {
+    return replace(
+      source,
+      'if(t&&(/^\\s*\\/[\\w:-]+(?:\\s|$)/.test(e.text)||!Qp()))return null;',
+      'if(t&&(/^\\s*\\/[\\w:-]+(?:\\s|$)/.test(e.text)||(e.attachments?.length&&!Qp())))return null;',
+    );
   }
+
+  if (key === "localTransport") {
+    source = replace(
+      source,
+      "codeModeOfferHost:e.codeModeOfferHost,isRunning:e.isRunning,turnRunning:e.turnRunning,",
+      "codeModeOfferHost:e.codeModeOfferHost,isRunning:e.isRunning,turnRunning:e.turnRunning,claudexTurnStartedAt:e.claudexTurnStartedAt,",
+    );
+    return replace(
+      source,
+      "c=a||i?!0:!s&&void 0;",
+      'c=typeof e.external_metadata?.is_ultracode_active==="boolean"?e.external_metadata.is_ultracode_active:a||i?!0:!s&&void 0;',
+    );
+  }
+
+  if (key === "transcript") {
+    source = replace(source, "armResumedTurn(e){B(e);", "armResumedTurn(e,startedAt){B(e);");
+    source = replace(
+      source,
+      "let n=t.messages.getSnapshot(),r=sh(n)??ch(n);if(r===null)return;G.seedFromTail(e,n.slice(r.firstRow));",
+      "let n=t.messages.getSnapshot(),r=sh(n)??ch(n);const __claudexStartTime=startedAt??r?.startTime;if(__claudexStartTime===void 0)return;G.seedFromTail(e,r&&r.startTime>=__claudexStartTime?n.slice(r.firstRow):[]);",
+    );
+    return replace(
+      source,
+      "pendingTurn:{startTime:r.startTime,armedAt:Date.now(),",
+      "pendingTurn:{startTime:Math.min(__claudexStartTime,Date.now()),armedAt:Date.now(),",
+    );
+  }
+
+  if (key === "resume") {
+    return replace(
+      source,
+      'let m=N5($,2,s,u.length,p,f,c,()=>{!s||c!=="local"||(f===!0&&!p&&u.length>0?Z.getState().armResumedTurn(s):f===!1&&Z.getState().clearMetaArmedTurn(s))});h(m,l(s,c,f,p,u));',
+      'const __claudexStartedAt=r?.claudexTurnStartedAt;h(()=>{if(!s||c!=="local")return;if(f===!0&&!p&&(u.length>0||__claudexStartedAt!==void 0))Z.getState().armResumedTurn(s,__claudexStartedAt);else if(f===!1)Z.getState().clearMetaArmedTurn(s)},[s,c,f,p,u,__claudexStartedAt]);',
+    );
+  }
+
+  if (key === "terminal") {
+    source = replace(source, "function is(e,t,n,r){", "function is(e,t,n,r,fresh){");
+    source = replace(
+      source,
+      "Xn(t,e===kt&&n!==void 0),e===kt?n===void 0?",
+      "Xn(t,e===kt&&n!==void 0&&!fresh),e===kt?fresh||n===void 0?",
+    );
+    return replace(source, "is(B,V,e.buffered,r.isRemote)", "is(B,V,e.buffered,r.isRemote,e.fresh)", 2);
+  }
+
+  if (key === "events") {
+    source = replace(
+      source,
+      '...e.effortLevel?[{payload:{type:"control_request",request_id:`set-effort-${Date.now()}-${Math.random().toString(36).substring(7)}`,request:{subtype:"apply_flag_settings",settings:{effortLevel:e.effortLevel}}}}]:[],',
+      '...e.effortLevel||e.ultracode===!0?[{payload:{type:"control_request",request_id:`set-effort-${Date.now()}-${Math.random().toString(36).substring(7)}`,request:{subtype:"apply_flag_settings",settings:{...e.effortLevel&&{effortLevel:e.effortLevel},...e.ultracode===!0&&{ultracode:!0}}}}}]:[],',
+    );
+    return replace(
+      source,
+      "function L1(e){return e.permissionMode===void 0}",
+      "function L1(e){return e.permissionMode===void 0&&e.ultracode!==!0}",
+    );
+  }
+
+  if (key === "composer") {
+    const settingsFile = resolvedFiles?.settings ?? settingsDefault;
+    source = `import { claudexDraftUltracode } from "./${settingsFile}";\n` + source;
+    source = replace(
+      source,
+      '!(!l||!s)&&(wde(e)&&!Vj(e,t,"plan")&&(OA(e,"plan","auto",qA),e.setSidePane("plan",qA)),e.markPlanAutoOpened(t))',
+      "l&&s&&e.markPlanAutoOpened(t)",
+    );
+    source = replace(
+      source,
+      "Ot||await pd();",
+      '(Ot||q.type==="local")||await pd();',
+    );
+    source = replace(
+      source,
+      "ro=i||Ut||_||s||c,",
+      '__claudexSshPermissionPending=Ln==="draft"&&q.envType==="ssh"&&q.startIntent.kind==="local"&&q.startIntent.permissionDefaultPending===!0,ro=i||Ut||_||s||c||__claudexSshPermissionPending,',
+    );
+    source = replace(
+      source,
+      "Xd=N5($,596,q.permissionModeExpected,Ju,Ru,Hu,Yu,Gu,Jd,Yd,0)||($[604]={mode:Ru,options:Jd,settled:Hu,expected:q.permissionModeExpected,select:Gu,dangerFor:Yd,manualWarning:Ju,reportManualWarningShown:Yu}),",
+      '__claudexPermissionRail=N5($,596,q.permissionModeExpected,Ju,Ru,Hu,Yu,Gu,Jd,Yd,0)||($[604]={mode:Ru,options:Jd,settled:Hu,expected:q.permissionModeExpected,select:Gu,dangerFor:Yd,manualWarning:Ju,reportManualWarningShown:Yu}),Xd=__claudexSshPermissionPending?{...__claudexPermissionRail,loadingLabel:Pr.formatMessage({defaultMessage:"Loading permission options",id:"XgNUAvYlKQ"})}:__claudexPermissionRail,',
+    );
+    source = replace(
+      source,
+      "permission:c,chipLevel:l,permissionsName:u,modeName:f,modeValue:p,manualWarning:m,manualTooltip:h}=e,",
+      "permission:c,chipLevel:l,permissionsName:u,modeName:f,modeValue:__claudexModeValue,manualWarning:m,manualTooltip:h}=e,p=c.loadingLabel??__claudexModeValue,",
+    );
+    source = replace(
+      source,
+      'checkedRole:"radio",checked:i.id===e.mode,',
+      'checkedRole:"radio",checked:!e.loadingLabel&&i.id===e.mode,',
+    );
+    source = replace(
+      source,
+      "filesAheadUuid:l,fastMode:u,viewMode:d,firstMessageKeepalive:f,",
+      "filesAheadUuid:l,fastMode:u,ultracode:__claudexUltracode,viewMode:d,firstMessageKeepalive:f,",
+    );
+    source = replace(
+      source,
+      "effortLevel:C,fastMode:u,viewMode:d,keepalive:f,",
+      "effortLevel:C,fastMode:u,ultracode:__claudexUltracode,viewMode:d,keepalive:f,",
+    );
+    source = replace(
+      source,
+      "fileAttachments:s,fastMode:e.fastMode,viewMode:ee,",
+      "fileAttachments:s,fastMode:e.fastMode,...(claudexDraftUltracode()&&{ultracode:!0}),viewMode:ee,",
+    );
+    return replace(
+      source,
+      "effort:e.effort,fastMode:e.fastMode,environmentVariables:f",
+      "effort:e.effort,fastMode:e.fastMode,...(claudexDraftUltracode()&&{ultracode:!0}),environmentVariables:f",
+    );
+  }
+
   return source;
 }
 
-export function applyOfficialCodeModes(directory) {
-  for (const name of [settings, composer, submission, localTransport, transcript, resume, terminal, events, session]) {
-    const file = path.join(directory, name);
-    fs.writeFileSync(file, deriveOfficialCodeModes(name, fs.readFileSync(file, "utf8")));
+function assertMutableDir(dir) {
+  const real = fs.realpathSync(dir);
+  const parts = real.split(path.sep);
+  if (
+    parts.some(
+      (part) =>
+        part === ".restore" ||
+        part === "claude-frontend-4.4212.0" ||
+        part === "official-18.35363.2",
+    )
+  ) {
+    throw Error("Recovered sources are immutable");
+  }
+  return real;
+}
+
+function isChunkIndex(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    (typeof value.entries === "function" || value.map instanceof Map)
+  );
+}
+
+function loadEntries(dirOrIndex) {
+  if (typeof dirOrIndex === "string") {
+    const dir = assertMutableDir(dirOrIndex);
+    const map = new Map();
+    for (const file of fs.readdirSync(dir)) {
+      if (!file.endsWith(".js")) continue;
+      const full = path.join(dir, file);
+      if (fs.lstatSync(full).isFile()) map.set(file, fs.readFileSync(full, "utf8"));
+    }
+    return { dir, index: null, map };
+  }
+  if (dirOrIndex instanceof Map) {
+    return { dir: null, index: dirOrIndex, map: dirOrIndex };
+  }
+  if (isChunkIndex(dirOrIndex)) {
+    const dir =
+      typeof dirOrIndex.dir === "string" && dirOrIndex.dir.length > 0
+        ? assertMutableDir(dirOrIndex.dir)
+        : null;
+    const map =
+      dirOrIndex.map instanceof Map
+        ? dirOrIndex.map
+        : new Map(dirOrIndex.entries());
+    return { dir, index: dirOrIndex, map };
+  }
+  throw Error("Expected directory path or ChunkIndex");
+}
+
+export function applyOfficialCodeModes(dirOrIndex) {
+  const { dir, index, map } = loadEntries(dirOrIndex);
+  const resolved = {};
+  for (const spec of chunkSpecs) {
+    const matches = [];
+    for (const [file, source] of map.entries()) {
+      if (spec.match(source)) matches.push(file);
+    }
+    if (matches.length !== 1) {
+      throw Error(
+        `Code modes chunk "${spec.key}" expected 1 match, found ${matches.length}: ${matches.join(", ")}`,
+      );
+    }
+    resolved[spec.key] = matches[0];
+  }
+
+  for (const spec of chunkSpecs) {
+    const file = resolved[spec.key];
+    const next = deriveOfficialCodeModes(file, map.get(file), resolved);
+    if (index && typeof index.set === "function") index.set(file, next);
+    if (dir) fs.writeFileSync(path.join(dir, file), next);
   }
   return true;
 }

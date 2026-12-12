@@ -4,6 +4,7 @@ import {
   cloudCodeSession,
   cloudCodeSessionKey,
   isOwnedCloudCodeSession,
+  isOwnedCloudCoworkSession,
 } from "../../electron/official-ui/api/cloud-code-history";
 import { organizationUuid } from "../../electron/official-ui/api/context";
 import {
@@ -96,7 +97,14 @@ export async function mutateOfficialCodeSession(
   route: OfficialCodeMutation,
   request: Record<string, unknown>,
   activationCurrent: () => boolean,
+  options?: { mode?: "code" | "cowork" },
 ): Promise<OfficialUiReadResponse> {
+  const mode = options?.mode ?? "code";
+  const label = mode === "cowork" ? "Cowork" : "Code";
+  const isOwned = (row: Conversation, ownerId: string) =>
+    mode === "cowork"
+      ? isOwnedCloudCoworkSession(row, ownerId)
+      : isOwnedCloudCodeSession(row, ownerId);
   const account = ctx.activeAccount;
   if (!account || !activationCurrent())
     return fail(409, "A current authenticated capability lease is required.");
@@ -111,7 +119,7 @@ export async function mutateOfficialCodeSession(
     body instanceof Uint8Array &&
     body.byteLength > officialCodeMutationMaxBytes
   )
-    return fail(413, "The Code session update is too large.");
+    return fail(413, `The ${label} session update is too large.`);
   let value: unknown;
   try {
     if (
@@ -122,21 +130,21 @@ export async function mutateOfficialCodeSession(
       throw Error();
     value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
   } catch {
-    return fail(400, "Invalid Code session update.");
+    return fail(400, `Invalid ${label} session update.`);
   }
   const input =
     route.kind === "metadata" ? metadata.safeParse(value) : undefined;
   if (input ? !input.success : !empty.safeParse(value).success)
-    return fail(400, "Invalid Code session update.");
+    return fail(400, `Invalid ${label} session update.`);
 
   const store = ctx.store;
   const owner = account.id;
   const matches = store.conversations.filter(
     (row) =>
-      isOwnedCloudCodeSession(row, owner) &&
+      isOwned(row, owner) &&
       cloudCodeSessionKey(row, owner) === route.key,
   );
-  if (matches.length !== 1) return fail(404, "Code session not found.");
+  if (matches.length !== 1) return fail(404, `${label} session not found.`);
   const [conversation] = matches;
   const { createdAt } = conversation;
   const current = () =>
@@ -145,14 +153,16 @@ export async function mutateOfficialCodeSession(
     ctx.store === store &&
     conversation.createdAt === createdAt &&
     store.conversations.includes(conversation) &&
-    isOwnedCloudCodeSession(conversation, owner);
-  const savingStop = () => !store.hasConfirmedCodeStops(conversation);
+    isOwned(conversation, owner);
+  const savingStop = () => mode === "code" && !store.hasConfirmedCodeStops(conversation);
   const reply = () =>
     json(200, {
       session: cloudCodeSession(
         conversation, owner, undefined, savingStop(),
-        (providerId, model) => current() &&
-          ctx.engineFor(conversation.id).codeUltracodeAvailable(providerId, model),
+        mode === "code"
+          ? (providerId, model) => current() &&
+            ctx.engineFor(conversation.id).codeUltracodeAvailable(providerId, model)
+          : undefined,
       ),
     });
   if (input?.success) {
@@ -171,18 +181,21 @@ export async function mutateOfficialCodeSession(
     } catch {
       return fail(
         409,
-        "The Code session save could not be confirmed. Reopen the account before retrying.",
+        `The ${label} session save could not be confirmed. Reopen the account before retrying.`,
       );
     }
   }
 
-  const idle = () => codeIdle(store, conversation);
+  const idle = () =>
+    mode === "cowork"
+      ? !conversation.turns.some((turn) => turn.status === "inProgress")
+      : codeIdle(store, conversation);
   if (!idle())
     return fail(
       409,
-      "Stop the running Code task before changing this session.",
+      `Stop the running ${label} task before changing this session.`,
     );
-  if (route.kind === "unarchive" && conversation.worktree?.state === "deleted")
+  if (mode === "code" && route.kind === "unarchive" && conversation.worktree?.state === "deleted")
     return fail(
       409,
       "The Code workspace must be restored on its original host.",
@@ -190,8 +203,9 @@ export async function mutateOfficialCodeSession(
 
   let release: (() => void) | undefined;
   try {
-    release = beginCodeSessionLifecycle(conversation);
+    release = mode === "code" ? beginCodeSessionLifecycle(conversation) : undefined;
     if (
+      mode === "code" &&
       route.kind === "archive" &&
       !conversation.archived &&
       pendingCodeInput(store, owner, conversation, false)
@@ -200,29 +214,29 @@ export async function mutateOfficialCodeSession(
         409,
         "Cancel queued Code inputs before archiving this session.",
       );
-    if (route.kind === "unarchive" && conversation.archived)
+    if (mode === "code" && route.kind === "unarchive" && conversation.archived)
       holdOfficialCodeInputsOnRestore(ctx, owner, conversation);
     const patch =
       route.kind === "delete"
         ? null
         : route.kind === "archive"
           ? { archived: true, keepAwake: undefined }
-          : { archived: false, ...(conversation.archived ? { codeAutoArchiveExempt: true } : {}) };
+          : { archived: false, ...(mode === "code" && conversation.archived ? { codeAutoArchiveExempt: true } : {}) };
     const changed = await store.commitOfficialCodeMutation(
       conversation,
       patch,
       () => current() && idle(),
     );
-    if (route.kind === "delete" || route.kind === "archive")
+    if (mode === "code" && (route.kind === "delete" || route.kind === "archive"))
       await closeOfficialCodeTerminals(ctx, conversation.id);
     if (route.kind === "delete") {
       ctx.push({ type: "resync" });
       try {
-        forgetOfficialCodeInputs(ctx, owner, conversation);
+        if (mode === "code") forgetOfficialCodeInputs(ctx, owner, conversation);
         ctx.replyFeedback.deleteConversation(conversation.id);
       } catch {
         ctx.log(
-          "claudex-runner: deleted Code session auxiliary data needs cleanup",
+          `claudex-runner: deleted ${label} session auxiliary data needs cleanup`,
         );
       }
       return json(200, {});
@@ -232,7 +246,7 @@ export async function mutateOfficialCodeSession(
   } catch {
     return fail(
       409,
-      "The Code session change could not be confirmed. Reopen the account before retrying.",
+      `The ${label} session change could not be confirmed. Reopen the account before retrying.`,
     );
   } finally {
     release?.();

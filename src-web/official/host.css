@@ -54,6 +54,8 @@
   position: absolute;
   inset: 0;
   overflow: auto;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--settings-page-bg, var(--boot-bg));
   color: var(--settings-primary, var(--boot-text));
 }

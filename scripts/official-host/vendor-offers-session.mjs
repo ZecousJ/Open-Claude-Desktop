@@ -1,178 +1,234 @@
 const wrap = (file, name, component, render, body) => ({
   file,
   name,
-  before: `function ${component}(${body ?? 'e'}) {`,
-  after: `function ${component}(${body ?? 'e'}) {
+  before: `function ${component}(${body ?? "e"}){`,
+  after: `function ${component}(${body ?? "e"}){
   const host = __claudexHostOffersDisabled();
   return ${render};
 }
-function __claudexVendor${component}(${body ?? 'e'}) {`,
+function __claudexVendor${component}(${body ?? "e"}){`,
 });
+
+// Chat, Code and the usage ring share the credit dialog. Settings also has
+// local drill-in actions that bypass that dialog.
+const desktopCheckout = "globalThis.__claudexInlineBilling===true";
+const topUp = "globalThis.__claudexTopUp()";
 
 export const sessionOfferRules = [
   {
-    file: 'c71860c77-CWz32m5o.js', name: 'host-usage-metadata-unavailable-without-plan-offer',
-    before: 'function hs() {',
-    after: `function hs() {
-  const host = __claudexHostOffersDisabled();
-  return host ? g("p", {className: "text-secondary text-body-regular", children: g(X, {defaultMessage: "Not available", id: "cPhKTw"})}) : g(__claudexVendorUsageSettings, {});
-}
-function __claudexVendorUsageSettings() {`,
+    file: "shared-22-C1otpUHd.js",
+    name: "host-credit-purchase",
+    before: "function NM(e){let t=jM.at(-1);return t?.(e),t!==void 0}",
+    after: `function NM(e){if(${desktopCheckout}){${topUp};return true}let t=jM.at(-1);return t?.(e),t!==void 0}`,
   },
   {
-    file: 'shared-28-CcQ2xpO-.js', name: 'host-limit-actions-preserve-billing-and-requests',
-    before: 'function tK(e, t) {',
-    after: `function tK(e, t) {
+    file: "shared-22-C1otpUHd.js",
+    name: "host-usage-banner-purchase",
+    before: "function DM(e,t,n){TM.at(-1)?.(e,t,n)}",
+    after: `function DM(e,t,n){if(${desktopCheckout}&&(n?.entryPoint==="limit_banner_cta"||n?.entryPoint==="code_usage_band_cta")){${topUp};return}TM.at(-1)?.(e,t,n)}`,
+  },
+  {
+    file: "shared-35-pVyqMFDc.js",
+    name: "host-model-selector-purchase",
+    before: 'if(!f&&e.cta.intent==="upgrade"||r(),f){f(e);return}',
+    after: `if(${desktopCheckout}&&e.cta.intent==="buy_credit"){${topUp};return}if(!f&&e.cta.intent==="upgrade"||r(),f){f(e);return}`,
+  },
+  {
+    file: "c1fdbb156-CqDdPVxG.js",
+    name: "host-settings-purchase",
+    before: 'J?q("buy-credits"):rt(!0)',
+    after: `${desktopCheckout}?${topUp}:J?q("buy-credits"):rt(!0)`,
+  },
+  {
+    file: "cbbbe68ed-BSLTlbTH.js",
+    name: "host-billing-purchase",
+    before: 'fe?Y("buy-credits"):le(!0)',
+    after: `${desktopCheckout}?${topUp}:fe?Y("buy-credits"):le(!0)`,
+  },
+  {
+    file: "cbd002ec3-C8GUiIRT.js",
+    name: "host-usage-hero-purchase",
+    before: 'x?S("buy-credits"):T(!0)',
+    after: `${desktopCheckout}?${topUp}:x?S("buy-credits"):T(!0)`,
+  },
+  {
+    file: "cbd002ec3-C8GUiIRT.js",
+    name: "host-usage-link-purchase",
+    before: 'b?x("buy-credits"):d()',
+    after: `${desktopCheckout}?${topUp}:b?x("buy-credits"):d()`,
+  },
+  {
+    file: "cce6219ff-CtNVoax-.js",
+    name: "host-usage-purchase",
+    before: 'un?pn("buy-credits"):an(!0)',
+    after: `${desktopCheckout}?${topUp}:un?pn("buy-credits"):an(!0)`,
+  },
+  {
+    file: "cce6219ff-CtNVoax-.js",
+    name: "host-usage-notice-purchase",
+    before: "onAction:()=>d?u.buyCredits():u.autoReload(",
+    after: `onAction:()=>d?${desktopCheckout}?${topUp}:u.buyCredits():u.autoReload(`,
+  },
+  {
+    file: "c93abf261-DRDoUdix.js",
+    name: "host-add-credits-purchase",
+    before: 'onBuyCredits:()=>P("credits"),',
+    after: `onBuyCredits:()=>${desktopCheckout}?${topUp}:P("credits"),`,
+  },
+  {
+    file: "c267d3c1f-BWyQow_C.js",
+    name: "host-overages-purchase",
+    before: "buttonText:f,pictogramAsset:Fe,onClick:Ht,",
+    after: `buttonText:f,pictogramAsset:Fe,onClick:${desktopCheckout}&&!M?globalThis.__claudexTopUp:Ht,`,
+  },
+  {
+    file: "cbd002ec3-C8GUiIRT.js",
+    name: "host-usage-metadata-unavailable-without-plan-offer",
+    before:
+      'p.formatMessage({defaultMessage:"Usage settings are only available on Pro and Max plans. Upgrade to view your usage.",id:"d316b7D82O"})',
+    after:
+      'p.formatMessage(__claudexHostOffersDisabled()?{defaultMessage:"Not available",id:"7pxoBBVYxQ"}:{defaultMessage:"Usage settings are only available on Pro and Max plans. Upgrade to view your usage.",id:"d316b7D82O"})',
+  },
+  {
+    file: "shared-22-C1otpUHd.js",
+    name: "host-limit-actions-preserve-billing-and-requests",
+    before: "function XF(e,t){",
+    after: `function XF(e,t){
   const host = __claudexHostOffersDisabled(), action = __claudexVendorLimitAction(e, t);
   return host && ["contact-sales", "subscribe", "subscribe-pro-only", "subscribe-max", "subscribe-max-20x"].includes(action) ? "none" : action;
 }
-function __claudexVendorLimitAction(e, t) {`,
+function __claudexVendorLimitAction(e,t){`,
   },
-  wrap('shared-3-f8anTwq9.js', 'host-limit-dialog-no-pro-arm', 'rQ',
-    'tT(__claudexVendorrQ, host ? {...e, proOffer: void 0, exposedArm: void 0} : e)'),
-  wrap('shared-3-f8anTwq9.js', 'host-limit-dialog-title', 'TB',
-    'host ? tT(gZ, {...eB[e.facts.modelDisplayName ? "model" : e.facts.windowName === "5h" ? "session" : e.facts.windowName === "7d" || e.facts.windowName === "7d_cowork" ? "weekly" : "generic"], values: {model: e.facts.modelDisplayName}}) : tT(__claudexVendorTB, e)'),
-  wrap('shared-3-f8anTwq9.js', 'host-limit-dialog-reset-facts', 'GR',
-    `host ? tT(gZ, {...zq[(e.facts.modelDisplayName ? "model" : e.facts.windowName === "5h" ? "session" : e.facts.windowName === "7d" || e.facts.windowName === "7d_cowork" ? "weekly" : "generic") + (e.facts.resetTime ? e.facts.resetDay ? "On" : "At" : "") + (e.facts.modelDisplayName ? "WithoutComposer" : "")], values: {model: e.facts.modelDisplayName, time: e.facts.resetTime, day: e.facts.resetDay}}) : tT(__claudexVendorGR, e)`),
-  wrap('shared-3-f8anTwq9.js', 'host-limit-dialog-description', 'Qb',
-    'host ? tT("p", {className: "text-secondary text-body-regular font-sans", children: tT(GR, e)}) : tT(__claudexVendorQb, e)'),
-  wrap('shared-3-f8anTwq9.js', 'host-limit-dialog-close-action', 'mQ',
-    'host ? tT(tw, {variant: "secondary", onClick: e.onDismiss, children: tT(gZ, {defaultMessage: "Close", id: "rbrahOGMC3"})}) : tT(__claudexVendormQ, e)'),
+  wrap(
+    "shared-22-C1otpUHd.js",
+    "host-limit-dialog-no-pro-arm",
+    "zY",
+    "_( __claudexVendorzY, host ? {...e, proOffer: void 0, exposedArm: void 0, winback: void 0} : e)",
+  ),
+  wrap(
+    "shared-22-C1otpUHd.js",
+    "host-limit-dialog-title",
+    "VY",
+    `host ? d(f, x(_(L.Title, {render: _("h1", {className: "pe-8 font-voice text-balance"}), children: _(X, {...dE[uY().modelDisplayName ? "model" : uY().windowName === "5h" ? "session" : uY().windowName === "7d" || uY().windowName === "7d_cowork" ? "weekly" : "generic"], values: {model: uY().modelDisplayName}})}), _(dY, {}), _(cY, {onClose: e.onClose, onDismiss: e.onDismiss, upgradeClickExtra: e.upgradeClickExtra}))) : _(__claudexVendorVY, e)`,
+  ),
+  wrap(
+    "shared-22-C1otpUHd.js",
+    "host-limit-dialog-reset-facts",
+    "fY",
+    `host ? _(X, {...(e.facts.modelDisplayName ? yE.model.hintWithoutComposer : e.facts.windowName === "5h" ? yE.session.hint : e.facts.windowName === "7d" || e.facts.windowName === "7d_cowork" ? yE.weekly.hint : yE.generic.hint)[e.facts.resetTime ? e.facts.resetDay ? "on" : "at" : "none"], values: {model: e.facts.modelDisplayName, time: e.facts.resetTime, day: e.facts.resetDay}}) : _(__claudexVendorfY, e)`,
+  ),
   {
-    file: 'shared-3-f8anTwq9.js', name: 'host-rate-limit-no-membership-offer',
-    before: 'function Pj(e) {',
-    after: `function Pj(e) {
-  const host = __claudexHostOffersDisabled(), offer = __claudexVendorRateLimitOffer(e);
-  return host ? null : offer;
-}
-function __claudexVendorRateLimitOffer(e) {`,
-  },
-  wrap('shared-3-f8anTwq9.js', 'host-limit-panel-retains-standard-quota-composer', 'SC',
-    'host ? tT(PF.Provider, {value: Ku, children: tT($h.Provider, {value: Yf, children: e.children})}) : tT(__claudexVendorSC, e)'),
-  {
-    file: 'shared-3-f8anTwq9.js', name: 'host-opus-limit-dialog',
-    before: 'function Ob({ isOpen: e, onClose: t, onUpgradeClick: n }) {',
-    after: `function Ob(e) {
+    file: "shared-22-C1otpUHd.js",
+    name: "host-limit-dialog-description",
+    before: "function dY(){",
+    after: `function dY(){
   const host = __claudexHostOffersDisabled();
-  return host ? tT(__claudexHostOpusLimit, e) : tT(__claudexVendorOpusLimit, e);
+  return host ? b("p", "text-secondary text-body-regular font-sans", _(fY, {facts: uY()})) : _(__claudexVendordY, {});
 }
-function __claudexHostOpusLimit(e) {
-  const facts = sN();
-  return tT(Ft.Root, {open: e.isOpen, onOpenChange: open => {if (!open) e.onClose();}, children: UK(Ft.Popup, {size: "sm", children: [tT(Ft.CloseButton, {}), tT(Ft.Title, {children: tT(gZ, {defaultMessage: "Usage limit reached", id: "7w3FHl"})}), tT(GR, {facts}), tT(tw, {variant: "secondary", onClick: e.onClose, children: tT(gZ, {defaultMessage: "Close", id: "rbrahOGMC3"})})]})});
-}
-function __claudexVendorOpusLimit({ isOpen: e, onClose: t, onUpgradeClick: n }) {`,
+function __claudexVendordY(){`,
   },
+  wrap(
+    "shared-22-C1otpUHd.js",
+    "host-limit-dialog-close-action",
+    "cY",
+    'host ? _(G, {variant: "secondary", onClick: e.onDismiss ?? e.onClose, children: _(X, {defaultMessage: "Close", id: "rbrahOGMC3"})}) : _(__claudexVendorcY, e)',
+  ),
   {
-    file: 'c267d3c1f-B_qzz0oG.js', name: 'host-overages-dialog-preserve-credit-purchase',
-    before: 'function W({\n  overagesEnabled: c,',
-    after: `function W(props) {
+    file: "c267d3c1f-BWyQow_C.js",
+    name: "host-overages-dialog-preserve-credit-purchase",
+    before: "function tt(u){let $=J9(230),{overagesEnabled:f,",
+    after: `function tt(props){
   const host = __claudexHostOffersDisabled();
-  return a(__claudexVendorOveragesDialog, host ? {...props, canUpgradeToPro: false, canUpgradeToMax: false, canUpgradeToMax20x: false, canUpgradeToTeam: false} : props);
+  return s(__claudexVendorOveragesDialog, host ? {...props, canUpgradeToPro: false, canUpgradeToMax: false, canUpgradeToMax20x: false, canUpgradeToTeam: false} : props);
 }
-function __claudexVendorOveragesDialog({
-  overagesEnabled: c,`,
+function __claudexVendorOveragesDialog(u){let $=J9(230),{overagesEnabled:f,`,
   },
   {
-    file: 'cb0e1fa87-DnQyjf2W.js', name: 'host-spend-limit-preserve-billing-controls',
-    before: 'function l(he) {',
-    after: `function l(props) {
+    file: "cb0e1fa87-DH1vOwcb.js",
+    name: "host-spend-limit-preserve-billing-controls",
+    before: "function u(Ee){let $=J9(131),{messageLimit:l,",
+    after: `function u(props){
   const host = __claudexHostOffersDisabled();
   return r(__claudexVendorSpendLimit, host ? {...props, canUpgradeToMax: false, canUpgradeToMax20x: false} : props);
 }
-function __claudexVendorSpendLimit(he) {`,
+function __claudexVendorSpendLimit(Ee){let $=J9(131),{messageLimit:l,`,
   },
   {
-    file: 'shared-5-DQLFfFYX.js', name: 'host-unavailable-feature-context',
-    before: '    o = Ql();\n  if (o && t === "Cowork"',
-    after: '    o = Ql(),\n    __hostOffers = __claudexHostOffersDisabled();\n  if (__hostOffers && (n === "upgrade_required" || n === "no_entitlement")) return {title: e.formatMessage({defaultMessage: "Unavailable", id: "UpwcFd"}), description: e.formatMessage({defaultMessage: "Your current seat doesn’t include access to {featureName}.", id: "RuTRmk"}, {featureName: t}), button: null};\n  if (o && t === "Cowork"',
+    file: "cabc35be4-CXBFCZYe.js",
+    name: "host-cowork-blocked-modal",
+    before: "var s=n(function(n){let $=J9(45),",
+    after: `var s=function(props){const host=__claudexHostOffersDisabled();return host?null:e(__claudexVendorCoworkModal,props)},__claudexVendorCoworkModal=n(function(n){let $=J9(45),`,
   },
   {
-    file: 'cabc35be4-CNAXiRR8.js', name: 'host-cowork-blocked-modal',
-    before: '  S = a(function (e) {',
-    after: `  S = function (e) {
-    const host = __claudexHostOffersDisabled(), intl = d();
-    return host ? i(s.Root, {open: true, onOpenChange: open => {if (!open) e.onDismiss();}, children: i(s.Popup, {size: "sm", children: [i(s.CloseButton, {}), i(s.Title, {children: intl.formatMessage({defaultMessage: "Cowork", id: "+MH0Vd"})}), i("p", {children: intl.formatMessage({defaultMessage: "Couldn’t start the Cowork task. Cowork isn’t available for this org yet.", id: "YS8I5d"})})]})}) : i(__claudexVendorCoworkModal, e);
-  },
-  __claudexVendorCoworkModal = a(function (e) {`,
-  },
-  {
-    file: 'shared-19-DSOWNXOA.js', name: 'host-cowork-submit-retains-block',
-    before: 'function u2(e, t, n, r) {\n  let $ = J9(28),',
-    after: 'function u2(e, t, n, __vendorBlocked) {\n  const __hostOffers = __claudexHostOffersDisabled();\n  let $ = J9(28),',
-  },
-  {
-    file: 'shared-19-DSOWNXOA.js', name: 'host-cowork-submit-explains-unavailable',
-    before: '    u = Kj(),\n    d = n?.spaceId,',
-    after: '    u = Kj(),\n    r = __hostOffers && __vendorBlocked ? () => s(i.formatMessage(PA.coworkUnavailableForOrg), {messageForLogging: "cowork_unavailable"}) : __vendorBlocked,\n    d = n?.spaceId,',
-  },
-  {
-    file: 'ca5811b6a-Ckd0-TS5.js', name: 'host-folder-unavailable-context',
-    before: 'function O(r) {',
+    file: "ca5811b6a-qZpEM1uM.js",
+    name: "host-folder-unavailable-context",
+    before: "function K(e){let $=J9(77),",
     after: `function __claudexFolderUpsellButton(props) {
   const host = __claudexHostOffersDisabled();
-  return i(u, {...props, icon: "FolderPlus", variant: "ghost", disabled: host, onClick: host ? void 0 : props.onClick});
+  return o(_, {...props, icon: "FolderPlus", variant: "ghost", disabled: host, onClick: host ? void 0 : props.onClick});
 }
-function O(r) {`,
+function K(e){let $=J9(77),`,
   },
   {
-    file: 'ca5811b6a-Ckd0-TS5.js', name: 'host-folder-upsell-retains-disabled-control',
-    before: '                      ? i(u, { icon: "FolderPlus", variant: "ghost", onClick: Ce, children: Ke })',
-    after: '                      ? i(__claudexFolderUpsellButton, {onClick: Ce, children: Ke})',
+    file: "ca5811b6a-qZpEM1uM.js",
+    name: "host-folder-upsell-retains-disabled-control",
+    before: 'b?o(_,{icon:"FolderPlus",variant:"ghost",onClick:B,children:nt}):',
+    after: "b?o(__claudexFolderUpsellButton,{onClick:B,children:nt}):",
   },
   {
-    file: 'shared-20-C2JgSgMH.js', name: 'host-sidebar-no-code-purchase-entry',
-    before: '  let te = ee,\n    ne = Qqp(),',
-    after: '  const __hostOffers = __claudexHostOffersDisabled();\n  let te = __hostOffers ? ee.filter(entry => entry.id !== "code-upsell-chorus") : ee,\n    ne = Qqp(),',
+    file: "shared-47-C_RIhYCN.js",
+    name: "host-sidebar-no-code-purchase-context",
+    before: "function QR(e){",
+    after:
+      "function QR(e){const __hostOffers=__claudexHostOffersDisabled();",
   },
   {
-    file: 'c71726b67-TGSlB2CV.js', name: 'host-code-settings-unavailable',
-    before: 'var m = r((r) => {',
-    after: `var m = function (props) {
-  const host = __claudexHostOffersDisabled();
-  return host && props.variant === "upgrade" ? n("p", {className: "text-secondary text-body-regular", children: n(l, {defaultMessage: "Not available", id: "cPhKTw"})}) : n(__claudexVendorCodeOverview, props);
-};
-var __claudexVendorCodeOverview = r((r) => {`,
+    file: "shared-47-C_RIhYCN.js",
+    name: "host-sidebar-no-code-purchase-entry",
+    before: 'de&&(ee&&U.upsellEligible||ue)&&X.add("code-upsell-chorus"),',
+    after:
+      'de&&!__hostOffers&&(ee&&U.upsellEligible||ue)&&X.add("code-upsell-chorus"),',
   },
   {
-    file: 'c9500abe8-CRS6YI1t.js', name: 'host-code-family-unavailable',
-    before: 'function Ta() {',
-    after: `function Ta() {
-  const host = __claudexHostOffersDisabled(), paid = rt(), enterprise = Je(), code = he(), raven = le();
-  return host && (!paid || (enterprise && !code && !raven)) ? f("p", {className: "text-secondary text-body-regular", children: f(Q, {defaultMessage: "Not available", id: "cPhKTw"})}) : f(__claudexVendorCodeFamily, {});
+    file: "c9500abe8-C7i0RFaM.js",
+    name: "host-code-family-unavailable",
+    before: "function bc(){let $=J9(38),",
+    after: `function bc(){
+  const host=__claudexHostOffersDisabled(),paid=De(),enterprise=Se(),code=Zt(),raven=gr();
+  return host&&(!paid||(enterprise&&!code&&!raven))?c("p",{className:"text-secondary text-body-regular",children:c(I,{defaultMessage:"Not available",id:"7pxoBBVYxQ"})}):c(__claudexVendorCodeFamily,{});
 }
-function __claudexVendorCodeFamily() {`,
+function __claudexVendorCodeFamily(){let $=J9(38),`,
   },
   {
-    file: 'c9b66a03b-DVADRITb.js', name: 'host-readonly-code-no-purchase-action',
-    before: '      f = !r,\n      p = u("ccr_support_share",',
-    after: '      f = !r,\n      __hostOffers = __claudexHostOffersDisabled(),\n      p = u("ccr_support_share",',
+    file: "c9b66a03b-C6LenVM3.js",
+    name: "host-readonly-code-no-purchase-action",
+    before: 'l=!o,u=R(),d=l||u,f=T("ccr_support_share",',
+    after:
+      'l=!o,__hostOffers=__claudexHostOffersDisabled(),u=R(),d=l||u,f=T("ccr_support_share",',
   },
   {
-    file: 'c9b66a03b-DVADRITb.js', name: 'host-readonly-code-action-disabled',
-    before: '                  onClick: (e) => (f ? a.push("/upgrade?feature=code") : o(e)),',
-    after: '                  disabled: __hostOffers && f,\n                  onClick: (e) => (f ? (__hostOffers ? void 0 : a.push("/upgrade?feature=code")) : o(e)),',
+    file: "c9b66a03b-C6LenVM3.js",
+    name: "host-readonly-code-action-disabled",
+    before: 'onClick:e=>l?s.push("/upgrade?feature=code"):c(e),',
+    after:
+      'disabled:__hostOffers&&l,onClick:e=>l?(__hostOffers?void 0:s.push("/upgrade?feature=code")):c(e),',
   },
   {
-    file: 'c9b66a03b-DVADRITb.js', name: 'host-readonly-code-unavailable-label',
-    before: '                  children: f\n                    ? i(x, { defaultMessage: "Upgrade to start coding", id: "V3OnXy" })',
-    after: '                  children: __hostOffers && f\n                    ? i(x, {defaultMessage: "Unavailable", id: "UpwcFd"}) : f\n                    ? i(x, { defaultMessage: "Upgrade to start coding", id: "V3OnXy" })',
+    file: "c9b66a03b-C6LenVM3.js",
+    name: "host-readonly-code-unavailable-label",
+    before:
+      'children:l?a(U,{defaultMessage:"Upgrade to start coding",id:"V3OnXyyJkf"}):',
+    after:
+      'children:__hostOffers&&l?a(U,{defaultMessage:"Unavailable",id:"UpwcFdTuii"}):l?a(U,{defaultMessage:"Upgrade to start coding",id:"V3OnXyyJkf"}):',
   },
   {
-    file: 'cc5a23dc4-B2uyy8eL.js', name: 'host-recommendations-no-code-cowork-purchase',
-    before: 'function ue(e) {',
-    after: `function ue(e) {
-  const host = __claudexHostOffersDisabled(), entries = __claudexVendorAppRegistry(e);
-  return host ? Object.fromEntries(Object.entries(entries).filter(([, value]) => !value?.href?.startsWith("/upgrade"))) : entries;
+    file: "cc5a23dc4-Dh71nNaw.js",
+    name: "host-recommendations-no-code-cowork-purchase",
+    before: "function J(e,{platform:t,isDesktopApp:n,hasClaudeCodeAccess:r}){",
+    after: `function J(e,opts){
+  const host=__claudexHostOffersDisabled(),entry=__claudexVendorAppRegistry(e,opts);
+  return host&&entry?.href?.startsWith("/upgrade")?{...entry,href:"/code"}:entry;
 }
-function __claudexVendorAppRegistry(e) {`,
-  },
-  {
-    file: 'cc20c35ef-BByxoJKF.js', name: 'host-install-hub-no-plan-actions',
-    before: 'function za() {',
-    after: `function za() {
-  const host = __claudexHostOffersDisabled(), cards = __claudexVendorInstallHubCards();
-  return host ? Object.fromEntries(Object.entries(cards).map(([key, card]) => [key, {...card, upgradeAction: void 0}])) : cards;
-}
-function __claudexVendorInstallHubCards() {`,
+function __claudexVendorAppRegistry(e,{platform:t,isDesktopApp:n,hasClaudeCodeAccess:r}){`,
   },
 ];

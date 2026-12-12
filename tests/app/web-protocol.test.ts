@@ -176,8 +176,18 @@ test("bytes travel as {$bytes: base64}", () => {
   }
   const random = Uint8Array.from({ length: 1000 }, (_, i) => (i * 37) % 256);
   assert.deepEqual(base64ToBytes(bytesToBase64(random)), random);
-  assert.throws(() => base64ToBytes("abc"), WebProtocolError);
-  assert.throws(() => base64ToBytes("ab!="), WebProtocolError);
+  // Non-zero byteOffset subarrays, empty buffers, and standalone Uint8Array prototype.
+  const sliced = random.subarray(13, 317);
+  const slicedDecoded = base64ToBytes(bytesToBase64(sliced));
+  assert.equal(Object.getPrototypeOf(slicedDecoded), Uint8Array.prototype);
+  assert.deepEqual(slicedDecoded, sliced);
+  assert.equal(bytesToBase64(new Uint8Array(0)), "");
+  assert.deepEqual(base64ToBytes(""), new Uint8Array(0));
+  // Large payload (256 KB) exact round-trip.
+  const large = Uint8Array.from({ length: 262_144 }, (_, i) => (i * 73 + 19) & 0xff);
+  assert.deepEqual(base64ToBytes(bytesToBase64(large)), large);
+  for (const bad of ["abc", "ab!=", "====", "a===", "ab=c", "AA=A", "A===", "ab cd"])
+    assert.throws(() => base64ToBytes(bad), WebProtocolError, bad);
 
   const value = {
     pcm: new Uint8Array([104, 101, 108, 108, 111]),

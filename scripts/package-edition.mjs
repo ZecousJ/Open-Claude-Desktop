@@ -23,17 +23,15 @@ run(fileURLToPath(new URL("../node_modules/vite/bin/vite.js", import.meta.url)),
 run("scripts/build.mjs", []);
 run("scripts/build-chrome-native-host.mjs", []);
 run("scripts/prepare-runtime.mjs", [target, arch]);
+if (target === "darwin") run("scripts/prepare-document-runtime.mjs", []);
+if (target === "win32") run("scripts/prepare-document-runtime-win.mjs", []);
+if (target !== "linux") run("scripts/computer-use/fetch-driver.mjs", [target, arch]);
 const platform = target === "darwin" ? "--mac" : target === "win32" ? "--win" : "--linux";
 const format = target === "darwin" ? "dmg" : target === "win32" ? "nsis" : "tar.gz";
 const title = edition === "local" ? "Claudex Local" : "Claudex Self-Hosted";
 const artifactPrefix = title.replaceAll(" ", "-");
-const macIdentity = env.CLAUDEX_MAC_SIGNING_IDENTITY?.replace(
-  /^(Developer ID Application|Apple Development|Mac Developer):\s*/,
-  "",
-);
 const options = target === "darwin" ? [
   "-c.dmg.artifactName=" + artifactPrefix + "-${version}-${arch}.dmg",
-  ...(macIdentity ? ["-c.mac.identity=" + macIdentity] : []),
 ] : target === "win32" ? [
   "-c.nsis.artifactName=" + artifactPrefix + "-Setup-${version}-${arch}.exe",
 ] : [];

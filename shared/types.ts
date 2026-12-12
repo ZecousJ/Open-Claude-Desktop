@@ -491,6 +491,8 @@ export interface Turn {
   /** What the retried failure was ("Rate limit reached. Retrying …"). */
   reconnectCause?: import("./turn-errors").RetryCause;
   streamRetry?: import("./turn-errors").StreamRetry;
+  /** Retries that discarded partial assistant text, including those between two reads. */
+  messageRetryCount?: number;
   createdAt: number;
   /** Output tokens generated in this turn (Code status line). */
   outputTokens?: number;

@@ -1,73 +1,39 @@
-/** Preserve the original regeneration notice after a settled snapshot retires its stub. */
-import { createHash } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-export const regenerationErrorRevision = "original-regeneration-error-v1";
-export const regenerationErrorTarget =
-  "30d42b21c0beac5d9cf92fe74ad903f7b6e31755849b8edc-BRBPiM5u.js";
-export const regenerationErrorInput =
-  "afc1d3758e53500d00ddc331375621b68bc6c5f100bffa2afbb1a1dd9294a830";
-export const regenerationErrorBefore = `          o.droppedRetry)
-        ) {
-          an({
-            id: o.droppedRetry.id,`;
-export const regenerationErrorAfter = `          o.droppedRetry ||
-          (!o.foreign && !o.superseded && o.failure.action === "send_message" &&
-            o.failure.error !== void 0 && o.rejectedRetry))
-        ) {
-          an({
-            id: (o.droppedRetry ?? o.rejectedRetry).id,`;
-const sha = (value) => createHash("sha256").update(value).digest("hex");
-export function deriveOfficialRegenerationErrorModule(file, source) {
-  if (file !== regenerationErrorTarget) return source;
-  if (typeof source !== "string" || sha(source) !== regenerationErrorInput)
-    throw Error("Regeneration error pinned input mismatch");
-  if (source.split(regenerationErrorBefore).length !== 2)
-    throw Error("Regeneration error anchor mismatch");
-  return source.replace(regenerationErrorBefore, regenerationErrorAfter);
+/**
+ * Official 18.35363.2 (`ion-dist`) no-op parity module.
+ *
+ * In 4.4212.0, this patched the gated Connect-RPC Hub timeline chunk
+ * (`30d42b21c...`, `o.droppedRetry` / `o.rejectedRetry`) so a settled snapshot
+ * retiring a regeneration stub preserved the error notice.
+ * In 18.35363.2 `ion-dist`, `claude_ai_hub_web_delivery` is not bundled and
+ * standard Chat manages regeneration errors through its native completion store.
+ */
+export const regenerationErrorRevision =
+  "original-regeneration-error-v2-official-18-native";
+export const regenerationErrorTarget = "shared-12-kkHdSDrE.js";
+export const regenerationErrorInput = "";
+export const regenerationErrorBefore = "";
+export const regenerationErrorAfter = "";
+
+export function deriveOfficialRegenerationErrorModule(_file, source) {
+  return source;
 }
-const manifestFor = (outputSha256) => ({
-  revision: regenerationErrorRevision,
-  modules: [
-    {
-      file: regenerationErrorTarget,
-      inputSha256: regenerationErrorInput,
-      outputSha256,
-    },
-  ],
-});
-export function applyOfficialRegenerationError(directory) {
-  const resolved = path.resolve(directory),
-    file = path.join(resolved, regenerationErrorTarget);
-  if (
-    fs.realpathSync(resolved) !== resolved ||
-    resolved.split(path.sep).includes(".restore") ||
-    fs.realpathSync(file) !== file ||
-    !fs.lstatSync(file).isFile()
-  )
-    throw Error(
-      "Regeneration error requires an explicit unlinked assembly output",
-    );
-  const derived = deriveOfficialRegenerationErrorModule(
-    regenerationErrorTarget,
-    fs.readFileSync(file, "utf8"),
-  );
-  fs.writeFileSync(file, derived);
-  return manifestFor(sha(derived));
+
+export function applyOfficialRegenerationError(_dirOrIndex) {
+  return {
+    revision: regenerationErrorRevision,
+    nativeNoop: true,
+    reason:
+      "18.35363.2 ion-dist omits the gated Hub Connect-RPC transport where droppedRetry/rejectedRetry lived.",
+    modules: [],
+  };
 }
+
 export function verifyOfficialRegenerationErrorManifest(
   manifest,
-  files,
-  expectedOutput,
+  _files,
+  _expectedOutput,
 ) {
-  if (
-    !/^[a-f0-9]{64}$/.test(expectedOutput ?? "") ||
-    JSON.stringify(manifest) !== JSON.stringify(manifestFor(expectedOutput))
-  )
+  if (!manifest || manifest.revision !== regenerationErrorRevision) {
     throw Error("Regeneration error manifest mismatch");
-  const rows = files.filter(
-    (row) => row.path === "assets/v1/" + regenerationErrorTarget,
-  );
-  if (rows.length !== 1 || rows[0].sha256 !== expectedOutput)
-    throw Error("Regeneration error output mismatch");
+  }
 }

@@ -24,6 +24,7 @@ export function registerHistoryTransfer(host: NativeHost) {
   });
   const operations: Record<string, string> = {
     "ClaudeAiImport.previewSessionExport": "preview",
+    "ClaudeAiImport.previewExportKinds": "preview",
     "ClaudeAiImport.runSessionExport": "export",
     "ClaudeAiImport.cancelSessionExport": "cancelExport",
     "ClaudeAiImport.showExportInFolder": "showExport",
@@ -40,6 +41,7 @@ export function registerHistoryTransfer(host: NativeHost) {
     "HistoryImport.getRemovePreview": "removePreview",
     "HistoryImport.removeImportRun": "remove",
     "LocalSessions.shareSession": "share",
+    "LocalAgentModeSessions.shareSession": "share",
   };
   for (const [method, operation] of Object.entries(operations))
     host.on(method, (...args: unknown[]) =>

@@ -13,7 +13,7 @@ declare global {
 }
 
 function DesignWindow({ bridge }: { bridge: DesignWindowBridge }) {
-  const { accountId, title } = bridge.context;
+  const { accountId } = bridge.context;
   const [conversation, setConversation] = useState(bridge.context.conversation);
   const ports = useMemo(
     () => ({
@@ -51,7 +51,7 @@ function DesignWindow({ bridge }: { bridge: DesignWindowBridge }) {
     <BlankDesignCanvas
       accountId={accountId}
       conversation={conversation}
-      title={title}
+      title={conversation.title}
       bridge={ports}
     />
   );

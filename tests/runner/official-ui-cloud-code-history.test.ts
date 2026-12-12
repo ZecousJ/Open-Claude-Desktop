@@ -236,6 +236,37 @@ test("Cloud Code lists and paginates only the selected routine's owned runs", as
   assert.equal((await get(`${list}?only_trigger_sessions=true&exclude_tags=ui:pinned`)).status, 501);
 });
 
+test("a linked Cowork file change reopens as a single workspace attachment", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-linked-output-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const owner = { id: "fixture-owner" };
+  const name = "会议 记录.txt";
+  const file = { id: "document", path: path.join(root, name), name, language: "text",
+    bytes: 5, content: "notes", state: "ready", operation: "create" } as const;
+  const conversation: Conversation = {
+    id: "cowork", title: "Notes", mode: "cowork", providerId: "p", model: "m", cwd: root,
+    createdAt: 1, updatedAt: 2, archived: false, pinned: false, environment: { kind: "space", spaceId: "notes" },
+    turns: [{ id: "meeting", createdAt: 1, status: "completed", prompt: "Save notes", attachments: [], items: [
+      { id: "write", type: "fileChange", status: "completed", changes: [{ kind: "add", path: file.path, diff: "notes" }], generatedFiles: [file] },
+      { id: "reply", type: "agentMessage", lifecycleStatus: "completed", text: `[下载](<${file.path}>)` },
+    ] }],
+  };
+  const bridge = createRunnerOfficialAdapter({
+    account: () => owner, settings: () => ({}), sessionIdentity: () => owner, stateDirectory: () => root, log() {},
+  } as never, async method => {
+    if (method === "snapshot") return { conversations: [conversation] };
+    if (method === "conversationTurns") return { turns: conversation.turns };
+    throw Error(method);
+  }, root, { modes: ["cowork"] });
+  const fetch = createOfficialReadFetch("https://fixture.invalid", bridge, async () => assert.fail("Unrouted request"));
+  const get = (url: string) => fetch(url, { headers: { "x-organization-uuid": organizationUuid(owner.id) } });
+  const list = await (await get("/v1/code/sessions?tags=cowork-remote&limit=100")).json();
+  const events = await (await get("/v1/code/sessions/" + list.data[0].id + "/events?sort_order=asc")).json();
+  const attachments = events.data.flatMap((e: any) => e.payload?.tool_use_result?.attachments ?? []);
+  assert.deepEqual(attachments.map((f: any) => f.path), ["/mnt/user-data/working/" + name]);
+  assert.equal(file.path, path.join(root, name));
+});
+
 test("Cloud Code streams MCP and dynamic calls without advancing the history cursor", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "official-cloud-mcp-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

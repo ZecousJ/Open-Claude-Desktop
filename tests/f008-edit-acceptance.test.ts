@@ -1,27 +1,10 @@
-import { beforeF014Stop } from "./support/f014-resource-chain.mjs";
-import {
-  regenerationErrorAfter,
-  regenerationErrorBefore,
-  regenerationErrorInput,
-  regenerationErrorTarget,
-  deriveOfficialRegenerationErrorModule,
-} from "../scripts/official-ui-regeneration-error.mjs";
-import {
-  editRetryHubBefore,
-  editRetryHubAfter,
-  deriveOfficialEditRetryModule,
-  editRetryHub,
-} from "../scripts/official-ui-edit-retry.mjs";
 /** Actual API/codec/original failure methods. Synthetic data; no provider or SDK execution. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import vm from "node:vm";
-import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
-import ts from "typescript";
 import { fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   createActionRpc,
@@ -59,115 +42,6 @@ const registry = loadRegistry(
     "anthropic.bard.api.v1alpha.PerformActionResponse",
   )!,
   mark = { sessionId: "f008-self", version: 1n };
-function original(t: any) {
-  const file =
-    "build/official-ui/ui/assets/v1/30d42b21c0beac5d9cf92fe74ad903f7b6e31755849b8edc-BRBPiM5u.js";
-  if (!fs.existsSync(file)) {
-    t.skip("Original pinned hub resource required for consumer comparison");
-    return;
-  }
-  let source = fs.readFileSync(file, "utf8");
-  source = beforeF014Stop("30d42b21c0beac5d9cf92fe74ad903f7b6e31755849b8edc-BRBPiM5u.js", source);
-  // Reverse only the exact final F006 module in memory; preserve all earlier pins.
-  if (
-    createHash("sha256").update(source).digest("hex") ===
-    "87194090ced9e671d94d8b6dece3bf02e344e23b4f970447ec172c0a6e3ed781"
-  ) {
-    const final = source;
-    assert.equal(source.split(regenerationErrorAfter).length, 2);
-    source = source.replace(regenerationErrorAfter, regenerationErrorBefore);
-    assert.equal(
-      createHash("sha256").update(source).digest("hex"),
-      regenerationErrorInput,
-    );
-    assert.equal(
-      deriveOfficialRegenerationErrorModule(regenerationErrorTarget, source),
-      final,
-    );
-  }
-  // The newer pinned F008 projection does not change the methods below. Reverse
-  // only its exact full output in memory, then retain the original hash check.
-  if (
-    createHash("sha256").update(source).digest("hex") ===
-    "afc1d3758e53500d00ddc331375621b68bc6c5f100bffa2afbb1a1dd9294a830"
-  ) {
-    const final = source;
-    assert.equal(source.split(editRetryHubAfter).length, 2);
-    source = source.replace(editRetryHubAfter, editRetryHubBefore);
-    assert.equal(deriveOfficialEditRetryModule(editRetryHub, source), final);
-  }
-  assert.equal(
-    createHash("sha256").update(source).digest("hex"),
-    "b845ebfc11728c5bdac1b63ab3a4f03d54948715cc7649433efd1eb2b8d4ab14",
-  );
-  const ast = ts.createSourceFile(
-      file,
-      source,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.JS,
-    ),
-    vars = new Map<string, ts.VariableDeclaration>();
-  for (const stmt of ast.statements)
-    if (ts.isVariableStatement(stmt))
-      for (const d of stmt.declarationList.declarations)
-        if (ts.isIdentifier(d.name)) vars.set(d.name.text, d);
-  const cls = vars.get("U$")!.initializer as ts.ClassExpression,
-    methods = [
-      "ownsSession",
-      "ownsMark",
-      "foreignSeenOnce",
-      "settleError",
-      "reperformedSince",
-      "withdrawGiveUp",
-    ].map((name) =>
-      cls.members
-        .find(
-          (m) => ts.isMethodDeclaration(m) && m.name?.getText(ast) === name,
-        )!
-        .getText(ast),
-    );
-  let arrow: ts.ArrowFunction | undefined;
-  function visit(n: ts.Node) {
-    if (
-      ts.isArrowFunction(n) &&
-      n.getText(ast) ===
-        '(e) => e.action === "send_message" || (e.action === "" && e.messageId !== "")'
-    )
-      arrow = n;
-    ts.forEachChild(n, visit);
-  }
-  visit(ast);
-  assert.ok(arrow);
-  const methodsValue = vm.runInNewContext(`({${methods.join(",")}})`, {
-      e: { FOREIGN_SEEN_CAP: 100 },
-      Y: { USER: 1 },
-    }),
-    isSend = vm.runInNewContext("(" + arrow.getText(ast) + ")");
-  return (ack: any) => {
-    const authoritative = new Map();
-    const gate: any = {
-      ...methodsValue,
-      session: { ownedSessionIds: new Set([mark.sessionId]) },
-      floorVersion: 0n,
-      latestVersion: 1n,
-      foreignSeen: new Set(),
-      pendingFailures: [],
-      failedVersions: new Map(),
-      retryStubByVersion: new Map(),
-      sentByVersion: new Map(),
-      performedBy: new Map(),
-      overlay: { messages: new Map() },
-      shadow: { hasRowFor: (id: string) => authoritative.has(id) },
-    };
-    gate.settleError(ack.highWaterMark, ack.outcome.value);
-    return {
-      foreign: gate.pendingFailures[0]?.foreign,
-      version: gate.pendingFailures[0]?.version,
-      recognizedSend: isSend(ack.outcome.value),
-    };
-  };
-}
 function fixture(options: any = {}) {
   const identity = {},
     calls: any[] = [];
@@ -255,9 +129,7 @@ async function invoke(f: any, value: any, options: any = {}) {
   );
   return (fromBinary(output, body!) as any).ack;
 }
-test("resolved first and earlier edit refusals correlate to the original send consumer", async (t) => {
-  const consume = original(t);
-  if (!consume) return;
+test("first and earlier edit refusals retain the caller’s mutation and message identifiers", async () => {
   for (const parent of ["", "first:assistant"])
     for (const kind of ["empty", "host", "unknown"]) {
       const f = fixture({
@@ -272,11 +144,8 @@ test("resolved first and earlier edit refusals correlate to the original send co
       assert.equal(ack.outcome.value.action, "send_message");
       assert.equal(ack.outcome.value.messageId, "new-human");
       assert.equal(ack.outcome.value.error.retryable, false);
-      assert.deepEqual(consume(ack), {
-        foreign: false,
-        version: 1n,
-        recognizedSend: true,
-      });
+      assert.equal(ack.highWaterMark.sessionId, mark.sessionId);
+      assert.equal(ack.highWaterMark.version, mark.version);
       assert.equal(f.calls.length, kind === "empty" ? 0 : 1);
       if (kind !== "empty") assert.equal(f.calls[0][0], "editPrompt");
       if (kind === "unknown")
@@ -347,6 +216,23 @@ test("no mutation mark is invented and successful edit/append ACKs remain unchan
     );
   }
 });
+test("PerformAction resolves edits and follow-ups across manual compaction", async () => {
+  for (const [parentMessageId, expected] of [
+    ["first:assistant", "editPrompt"],
+    ["later:assistant", "send"],
+  ]) {
+    const f = fixture();
+    const compact = (id: string) => ({ id, compaction: "manual", prompt: "", status: "completed", items: [], attachments: [], createdAt: 2 });
+    f.c.turns.splice(1, 0, compact("middle"));
+    f.c.turns.push(compact("last"));
+    inAdapterScope(f.scope, () => conversationUpdate(f.c, false));
+    const result = await invoke(f, { parentMessageId, text: "Continue" });
+    assert.equal(result.outcome.case, "applied");
+    assert.equal(f.calls[0][0], expected);
+    if (expected === "editPrompt") assert.equal(f.calls[0][2], "later");
+  }
+});
+
 test("the same first-message edit mutation settles once without creating a second branch", async () => {
   const f = fixture();
   const edit = { parentMessageId: "", text: "Edited first" };
@@ -381,6 +267,7 @@ test("actual branch methods preserve complete later continuation and restore it 
     },
     loaded: new Set(),
     threadLimits: new Map(),
+    threadOrganizationPlugins: new Map(),
     routes: new Map(),
     notificationTimer: new Map(),
     emit() {},

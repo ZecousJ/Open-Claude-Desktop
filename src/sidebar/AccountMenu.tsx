@@ -53,6 +53,27 @@ const glyph = (name: AnthropiconName) => (
   <Anthropicon name={name} size={web ? 20 : 16} />
 );
 
+let classicBalanceCache: { owner: string | null; value: number | null } = {
+  owner: null,
+  value: null,
+};
+
+function formatMenuBalance(value: number): string {
+  const magnitude = Math.abs(value);
+  const tiny = magnitude > 0 && magnitude < 0.0001;
+  const digits = magnitude >= 1 || value === 0 ? 2 : tiny ? 8 : 4;
+  const formatted = new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+    currencyDisplay: "narrowSymbol",
+    minimumFractionDigits: tiny ? 0 : digits,
+    maximumFractionDigits: digits,
+  });
+  if (magnitude > 0 && magnitude < 1e-8)
+    return (value > 0 ? "<" : ">") + formatted.format(value > 0 ? 1e-8 : -1e-8);
+  return formatted.format(value);
+}
+
 /** An external link ends in ArrowOutSquare (the bundle's `trailing`). */
 const external = (
   <Anthropicon name="ArrowOutSquare" size="sm" className="profile-external" />
@@ -150,6 +171,93 @@ export function AccountMenu({
   const open = position !== undefined;
   // Opened from the keyboard: the row that takes focus (↓ first, ↑ last).
   const [entry, setEntry] = useState<"first" | "last">();
+  const balanceOwner = app?.accountId ?? email ?? "";
+  const canReadBalance = Boolean(
+    onRecharge &&
+      balanceOwner &&
+      typeof window !== "undefined" &&
+      typeof window.desktop?.planUsage === "function",
+  );
+  const cachedBalance =
+    canReadBalance && classicBalanceCache.owner === balanceOwner
+      ? classicBalanceCache.value
+      : null;
+  const [balanceState, setBalanceState] = useState<{
+    owner: string;
+    status: "loading" | "ready" | "unavailable";
+    value: number | null;
+  }>(() => ({
+    owner: balanceOwner,
+    status:
+      cachedBalance !== null
+        ? "ready"
+        : canReadBalance
+          ? "loading"
+          : "unavailable",
+    value: cachedBalance,
+  }));
+  useEffect(() => {
+    if (!canReadBalance) {
+      if (!balanceOwner) classicBalanceCache = { owner: null, value: null };
+      setBalanceState({ owner: balanceOwner, status: "unavailable", value: null });
+      return;
+    }
+    if (classicBalanceCache.owner !== balanceOwner)
+      classicBalanceCache = { owner: balanceOwner, value: null };
+    const warm = classicBalanceCache.value;
+    setBalanceState({
+      owner: balanceOwner,
+      status: warm !== null ? "ready" : "loading",
+      value: warm,
+    });
+    let active = true;
+    const refresh = () => {
+      void Promise.resolve()
+        .then(() => window.desktop.planUsage(false))
+        .then((usage) => {
+          if (!active) return;
+          const value = usage?.balanceUsd;
+          if (typeof value === "number" && Number.isFinite(value)) {
+            if (classicBalanceCache.owner === balanceOwner)
+              classicBalanceCache = { owner: balanceOwner, value };
+            setBalanceState({ owner: balanceOwner, status: "ready", value });
+          } else {
+            setBalanceState((prev) =>
+              prev.owner === balanceOwner && prev.status === "ready"
+                ? prev
+                : { owner: balanceOwner, status: "unavailable", value: null },
+            );
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          setBalanceState((prev) =>
+            prev.owner === balanceOwner && prev.status === "ready"
+              ? prev
+              : { owner: balanceOwner, status: "unavailable", value: null },
+          );
+        });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [balanceOwner, canReadBalance]);
+  const currentBalance =
+    balanceState.owner === balanceOwner
+      ? balanceState
+      : {
+          owner: balanceOwner,
+          status:
+            cachedBalance !== null
+              ? ("ready" as const)
+              : canReadBalance
+                ? ("loading" as const)
+                : ("unavailable" as const),
+          value: cachedBalance,
+        };
   const close = () => {
     // Focus inside the menu goes back to the account button.
     if (
@@ -388,6 +496,30 @@ export function AccountMenu({
                     )}
                   </kbd>
                 </button>
+                {onRecharge &&
+                  canReadBalance &&
+                  currentBalance.status !== "unavailable" && (
+                    <button
+                      role="menuitem"
+                      data-testid="user-menu-balance"
+                      onMouseEnter={hideLearnMore}
+                      onClick={run(onRecharge)}
+                    >
+                      {glyph("CreditCard")}
+                      <span>{t("Balance")}</span>
+                      {currentBalance.status === "ready" &&
+                      currentBalance.value !== null ? (
+                        <span className="profile-balance-value">
+                          {formatMenuBalance(currentBalance.value)}
+                        </span>
+                      ) : (
+                        <span
+                          className="profile-balance-skeleton"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  )}
                 {onUsage && (
                   <button
                     role="menuitem"

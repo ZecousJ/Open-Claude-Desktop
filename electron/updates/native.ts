@@ -4,14 +4,14 @@ import type { AppUpdateStatus } from "../../shared/app-update-api";
 import { compareVersions } from "../../shared/client-policy-rules";
 import { validClaudexVersion } from "../../shared/claudex-contract";
 import {
+  normalizeReleaseChannel,
   updateDeviceQuery,
+  updaterIntervals,
+  type DesktopUpdaterConfig,
+  type ReleaseChannel,
   type UpdateDevice,
 } from "../../shared/update-policy";
 import { firstCheckDelayMs, updateCheckError } from "./updater";
-import {
-  updaterIntervals,
-  type DesktopUpdaterConfig,
-} from "../../shared/update-policy";
 
 export interface NativeUpdateDriver {
   on(event: string, listener: (...args: any[]) => void): unknown;
@@ -46,11 +46,14 @@ export class NativeAppUpdater {
   private attemptedVersion?: string;
   private stopped = false;
   private started = false;
+  private channel: ReleaseChannel;
+  private feedUrl: string;
 
   constructor(
     private readonly options: {
       driver: NativeUpdateDriver;
       feedUrl: string;
+      channel?: ReleaseChannel;
       selectFeed?: () => Promise<string>;
       clearFeedProbe?: () => void;
       currentVersion: string;
@@ -64,6 +67,8 @@ export class NativeAppUpdater {
       onDownloaded?: () => void;
     },
   ) {
+    this.channel = normalizeReleaseChannel(options.channel);
+    this.feedUrl = options.feedUrl;
     this.current = {
       phase: "idle",
       currentVersion: options.currentVersion,
@@ -135,6 +140,28 @@ export class NativeAppUpdater {
   staged() {
     return this.pending;
   }
+  getChannel(): ReleaseChannel {
+    return this.channel;
+  }
+  setChannel(next: ReleaseChannel, nextFeedUrl?: string): boolean {
+    const channel = normalizeReleaseChannel(next);
+    const feedChanged = typeof nextFeedUrl === "string" && nextFeedUrl !== this.feedUrl;
+    if (channel === this.channel && !feedChanged) return false;
+    this.channel = channel;
+    if (typeof nextFeedUrl === "string") this.feedUrl = nextFeedUrl;
+    this.options.clearFeedProbe?.();
+    if (this.pending) {
+      try {
+        this.options.unstage?.();
+      } catch (error) {
+        this.options.log("failed to clear staged native update for channel switch", error);
+      }
+      this.pending = undefined;
+    }
+    if (this.current.phase === "ready" || this.current.phase === "up-to-date")
+      this.set("idle");
+    return true;
+  }
 
   private set(phase: AppUpdateStatus["phase"], error?: string) {
     const wasReady = this.current.phase === "ready";
@@ -181,7 +208,7 @@ export class NativeAppUpdater {
       try {
         const url = this.options.selectFeed
           ? await this.options.selectFeed()
-          : this.options.feedUrl;
+          : this.feedUrl;
         if (this.stopped) return;
         this.options.driver.setFeedURL({
           url,

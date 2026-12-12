@@ -355,17 +355,46 @@ test("actual runner memory GET global/project, foreign-org and activation guards
   assert.doesNotMatch(Buffer.from(r.body).toString(), /Runner memory fixture/);
 });
 
+test("Code startup and limit probes read plan usage and current spend for the active organization", async () => {
+  const f = fixture(false);
+  f.values.planUsage = { windows: [{
+    id: "session", kind: "session", label: "Session", windowSeconds: 18_000,
+    limitUsd: 20, usedUsd: 5, percent: 25, resetsAt: null,
+    active: true, exceeded: false, models: null,
+  }] };
+  for (const query of ["via=plan", "via=recheck", "source=limit_probe", "source=limit_revalidate"]) {
+    const r = await f.run("usage?" + query);
+    assert.equal(r.status, 200, query);
+    assert.equal(r.data.five_hour.utilization, 25);
+    assert.equal(r.data.extra_usage.used_credits, 123);
+    assert.deepEqual(f.calls.splice(0), [
+      { name: "planUsage", args: [query !== "via=plan"] },
+      { name: "spendLimit", args: [] },
+    ]);
+  }
+  assert.equal((await f.run("usage?via=plan", "GET", undefined, "other")).status, 404);
+  assert.equal((await f.run("overage_spend_limit?via=plan", "PUT", { monthly_credit_limit: 200 })).status, 501);
+  assert.equal(f.calls.length, 0);
+});
+
 test("skip_spend avoids spend read; grant/channel/invalid query semantics are never ignored", async () => {
   const f = fixture();
   f.values.spendLimit = Error("Must not call");
-  let r = await f.run("usage?skip_spend=1");
-  assert.equal(r.status, 200);
-  assert.equal(r.data.extra_usage, null);
-  assert.deepEqual(
-    f.calls.map((x) => x.name),
-    ["planUsage"],
-  );
+  for (const suffix of ["usage?skip_spend=1", "usage?breakdown=1&skip_spend=1"]) {
+    const r = await f.run(suffix);
+    assert.equal(r.status, 200);
+    assert.equal(r.data.extra_usage, null);
+    assert.equal(r.data.breakdown, undefined);
+    assert.deepEqual(f.calls.splice(0), [{ name: "planUsage", args: [false] }]);
+  }
   for (const suffix of [
+    "usage?via=other",
+    "usage?via=plan&via=plan",
+    "usage?via=plan&source=limit_probe",
+    "usage?source=other",
+    "usage?source=limit_probe&source=limit_revalidate",
+    "usage?breakdown=0&skip_spend=1",
+    "prepaid/credits?via=plan",
     "usage?cedar_ember=1&skip_spend=1",
     "usage?at_wall=1",
     "usage?skip_spend=0",
@@ -375,7 +404,7 @@ test("skip_spend avoids spend read; grant/channel/invalid query semantics are ne
     "overage_spend_limit?account_uuid=other",
   ])
     assert.equal((await f.run(suffix)).status, 501);
-  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls.length, 0);
 });
 
 test("actual runner exposes only billing reads and never payment/spend writes even with text actions", async (t) => {
@@ -411,7 +440,11 @@ test("actual runner exposes only billing reads and never payment/spend writes ev
     { allowTextActions: true },
   );
   const base = "/api/organizations/" + organizationUuid("billing-test") + "/";
-  for (const suffix of ["usage", "prepaid/credits", "overage_spend_limit"])
+  for (const suffix of [
+    "usage", "usage?via=plan", "usage?via=recheck", "usage?source=limit_probe",
+    "usage?source=limit_revalidate", "usage?breakdown=1&skip_spend=1",
+    "prepaid/credits", "overage_spend_limit",
+  ])
     assert.equal(
       (await run({ method: "GET", path: base + suffix })).status,
       200,

@@ -32,7 +32,8 @@ export interface OfficialFrameBindings {
   zecousMigration?: import("../../shared/zecous-migration-api").OfficialZecousMigration;
   submitProductFeedback?: (text: string) => Promise<ProductFeedbackAnswer>;
   exportAccountData?: SettingsAccountAPI["exportData"];
-  openBilling?: (trigger: HTMLElement) => boolean;
+  openBilling?: (trigger: HTMLElement, recharge?: boolean) => boolean;
+  readBalance?: () => Promise<number | undefined>;
   githubStatus?: GitHubAPI["githubStatus"];
   githubConnect?: GitHubAPI["githubConnect"];
   githubDisconnect?: GitHubAPI["githubDisconnect"];

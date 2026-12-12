@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Conversation, Turn } from "../../shared/types";
 import { webLimits } from "../../shared/web-protocol";
-import { type TurnDoc } from "../../shared/web-docs";
+import { splitConversation, type TurnDoc } from "../../shared/web-docs";
 import { selectChatLeaf } from "../../shared/branches";
 import {
   CloudStore,
@@ -196,8 +196,7 @@ test("flush writes only the rows that changed, in sidebar order", async () => {
   store.flush();
   await store.settled();
   const rows = web.users.get(2)!;
-  assert.equal(rows.conversations.get("a")!.position, 0);
-  assert.equal(rows.conversations.get("b")!.position, 1);
+  assert.ok(rows.conversations.get("a")!.position < rows.conversations.get("b")!.position);
   assert.equal(rows.turns.get("a")!.size, 2);
   assert.equal(rows.projects.size, 1);
   // Nothing changed: nothing is written.
@@ -212,16 +211,70 @@ test("flush writes only the rows that changed, in sidebar order", async () => {
   assert.deepEqual(ops(web.log), ["store.turns.put"]);
   assert.equal(web.log[0]!.body.turns.length, 1);
   assert.equal(web.log[0]!.body.turns[0].turnId, "a2");
-  // Reordering rewrites the conversation rows (their position), not turns.
+  // Reordering rewrites only the moved conversation row (not turns, and keeps order).
   web.log.length = 0;
   store.conversations.reverse();
   store.flush();
   await store.settled();
-  assert.deepEqual(ops(web.log), [
-    "store.conversations.put",
-    "store.conversations.put",
-  ]);
-  assert.equal(rows.conversations.get("b")!.position, 0);
+  assert.deepEqual(ops(web.log), ["store.conversations.put"]);
+  assert.ok(rows.conversations.get("b")!.position < rows.conversations.get("a")!.position);
+});
+
+test("prepending or promoting a conversation writes O(1) rows and rebalances legacy dense positions once", async () => {
+  const web = memoryWebstore();
+  const userId = 99;
+  // Seed 80 legacy conversations with dense positions 0..79 (matching pre-fix webstore rows).
+  const initial = Array.from({ length: 80 }, (_, i) => conversation(`c-${i}`, [turn(`t-${i}`)]));
+  for (let i = 0; i < initial.length; i++) {
+    const c = initial[i]!;
+    await web.request("store.conversations.put", userId, {
+      doc: splitConversation(c).doc,
+      position: i,
+    });
+  }
+  const store = await CloudStore.open({ root: temp(), userId, transport: web });
+  assert.equal(store.conversations.length, 80);
+  // First prepend triggers a one-time rebalance into sparse headroom (0..79 had no room before 0).
+  web.log.length = 0;
+  const firstNew = conversation("new-1", [turn("tn-1")]);
+  store.conversations.unshift(firstNew);
+  await store.confirmConversationMetadata(firstNew, () => true);
+  const rows = web.users.get(userId)!;
+  assert.ok(rows.conversations.get("new-1")!.position < rows.conversations.get("c-0")!.position);
+  assert.ok(rows.conversations.get("new-1")!.position > 0);
+  // Second prepend writes ONLY the 1 new conversation (O(1), zero older rows rewritten).
+  web.log.length = 0;
+  const secondNew = conversation("new-2", [turn("tn-2")]);
+  store.conversations.unshift(secondNew);
+  await store.confirmConversationMetadata(secondNew, () => true);
+  assert.deepEqual(
+    web.log.filter((e) => e.op === "store.conversations.put").map((e) => e.body.doc.conversation.id),
+    ["new-2"],
+  );
+  assert.ok(rows.conversations.get("new-2")!.position < rows.conversations.get("new-1")!.position);
+  // Promoting an older conversation to the top also writes ONLY that 1 conversation.
+  web.log.length = 0;
+  const idx = store.conversations.findIndex((c) => c.id === "c-40");
+  const [promoted] = store.conversations.splice(idx, 1);
+  store.conversations.unshift(promoted!);
+  await store.confirmConversationMetadata(promoted!, () => true);
+  assert.deepEqual(
+    web.log.filter((e) => e.op === "store.conversations.put").map((e) => e.body.doc.conversation.id),
+    ["c-40"],
+  );
+  assert.ok(rows.conversations.get("c-40")!.position < rows.conversations.get("new-2")!.position);
+  // Deleting a conversation writes zero position updates.
+  web.log.length = 0;
+  store.conversations = store.conversations.filter((c) => c.id !== "c-10");
+  store.flush();
+  await store.settled();
+  assert.deepEqual(ops(web.log), ["store.conversations.delete"]);
+  // Reopening preserves the exact sidebar order.
+  const reopened = await CloudStore.open({ root: temp(), userId, transport: web });
+  assert.deepEqual(
+    reopened.conversations.slice(0, 4).map((c) => c.id),
+    ["c-40", "new-2", "new-1", "c-0"],
+  );
 });
 
 test("deleted turns, conversations and projects are deleted; incognito never leaves", async () => {
@@ -538,7 +591,9 @@ test("an exact leaf save rejects an unacknowledged turn write and preserves ever
   const active = conversation("versions", [turn("edited")], {
     activeBranchId: "edit",
     savedBranches: [
-      { id: "original", providerId: "sub2api", model: "old", visited: 1, turns: [turn("first"), turn("older-leaf")] },
+      { id: "original", providerId: "sub2api", model: "old", visited: 1, turns: [
+        turn("first"), turn("older-leaf"), { ...turn("compact"), prompt: "", items: [], compaction: "manual" },
+      ] },
       { id: "retry", providerId: "sub2api", model: "new", visited: 2, turns: [turn("first"), turn("newer-leaf")] },
     ],
   });
@@ -556,7 +611,8 @@ test("an exact leaf save rejects an unacknowledged turn write and preserves ever
   try {
     const saved = reopened.conversation(active.id);
     assert.equal(saved.model, "old");
-    assert.deepEqual(saved.turns.map(turn => turn.id), ["first", "older-leaf"]);
+    assert.deepEqual(saved.turns.map(turn => turn.id), ["first", "older-leaf", "compact"]);
+    assert.equal(saved.turns.at(-1)?.compaction, "manual");
     assert.deepEqual(saved.savedBranches?.map(branch => [branch.id, branch.turns.map(turn => turn.id)]), [
       ["retry", ["first", "newer-leaf"]],
       ["edit", ["edited"]],
@@ -587,6 +643,30 @@ test("a turn over the size limit is stored with its longest text cut", () => {
   assert.equal((big.items[0] as any).text.length, 2000);
   assert.equal(fitTurnDoc(doc).doc, doc);
   assert.equal(webLimits.turnDocBytes, 4 * 1024 * 1024);
+
+  // Multi-leaf oversized turn with JSON-escaped characters and CJK shrinks in batched passes.
+  const multiDoc: TurnDoc = {
+    schema: 1,
+    conversationId: "c",
+    branchId: null,
+    turnId: "t-multi",
+    ordinal: 1,
+    turn: {
+      id: "t-multi",
+      prompt: "run checks",
+      attachments: [],
+      status: "completed",
+      createdAt: 1,
+      items: Array.from({ length: 12 }, (_, idx) => ({
+        id: `cmd-${idx}`,
+        type: "commandExecution" as const,
+        aggregatedOutput: `输出"${idx}"\n`.repeat(120),
+      })),
+    },
+  };
+  const multiFitted = fitTurnDoc(multiDoc, 3000);
+  assert.ok(Buffer.byteLength(multiFitted.json) <= 3000);
+  assert.equal(JSON.stringify(multiFitted.doc), multiFitted.json);
 });
 
 test("a turn renamed while its write is on the way is stored as it was described", async () => {

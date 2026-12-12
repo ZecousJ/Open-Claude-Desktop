@@ -68,19 +68,26 @@ export class TerminalController {
    */
   private engineOf(conversation: Conversation, start = true): Engine {
     const environment = conversation.environment;
-    if (environment?.kind !== "ssh") return this.engine;
+    if (environment?.kind !== "ssh" && environment?.kind !== "wsl")
+      return this.engine;
     // Typing into or resizing a tab never creates a host's engine.
     const registry = registryOf(this.engine);
     const engine = start
       ? registry?.forConversation(conversation.id)
       : registry?.running(conversation.id);
     const own = engine?.environment as EnvironmentRef | undefined;
+    if (environment.kind === "wsl") {
+      if (!engine || own?.kind !== "wsl" || own.distro !== environment.distro)
+        throw Error("This conversation's WSL distribution isn't available.");
+      return engine;
+    }
     if (!engine || own?.kind !== "ssh" || own.hostId !== environment.hostId)
       throw Error("This conversation's SSH host isn't available.");
     return engine;
   }
   private remote(engine: Engine) {
-    return (engine.environment as EnvironmentRef | undefined)?.kind === "ssh";
+    const kind = (engine.environment as EnvironmentRef | undefined)?.kind;
+    return kind === "ssh" || kind === "wsl";
   }
   private async manager(conversation: Conversation): Promise<TerminalSessions> {
     const engine = this.engineOf(conversation);
@@ -170,7 +177,8 @@ export class TerminalController {
    */
   shellChoices(conversationId: string) {
     const conversation = this.conversation(conversationId);
-    if (conversation.environment?.kind === "ssh")
+    const kind = conversation.environment?.kind;
+    if (kind === "ssh" || kind === "wsl")
       return { shells: [], defaultId: "" };
     const shells = localShells(this.platform).map(({ id, name }) => ({
       id,
@@ -209,9 +217,13 @@ export class TerminalController {
     options?: TerminalStartOptions,
   ): Promise<TerminalSessionInfo> {
     const engine = this.engineOf(conversation);
+    const defaultLabel =
+      conversation.environment?.kind === "wsl"
+        ? conversation.environment.distro || "WSL"
+        : "SSH host";
     const label =
       (engine as unknown as { launcher?: { label?: string } }).launcher
-        ?.label || "SSH host";
+        ?.label || defaultLabel;
     if (!conversation.cwd)
       throw Error(`Choose a folder on ${label} to open a terminal.`);
     const cwd = checkHostPath(conversation.cwd);
@@ -247,7 +259,8 @@ export class TerminalController {
     options?: TerminalStartOptions,
   ) {
     this.assertActive();
-    return conversation.environment?.kind === "ssh"
+    const kind = conversation.environment?.kind;
+    return kind === "ssh" || kind === "wsl"
       ? this.createRemote(conversation, manager, options)
       : this.create(conversation, manager, shellId, options);
   }

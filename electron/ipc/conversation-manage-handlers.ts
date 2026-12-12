@@ -117,6 +117,37 @@ export function registerConversationManageHandlers(
     const relative = path.relative(root, realFolder(folder));
     return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
   };
+  const cleanupUnusedScratchWorkspace = async (
+    c: Conversation,
+    store: typeof context.store,
+    defaultWorkspace: string | undefined,
+  ) => {
+    if (!onThisMachine(c.environment)) return;
+    const scratch = codeScratchWorkspaceRoot(c.cwd, defaultWorkspace);
+    if (!scratch) return;
+    const root = realFolder(scratch);
+    const inUse =
+      store.conversations.some(
+        (other) =>
+          other !== c &&
+          onThisMachine(other.environment) &&
+          [
+            other.cwd,
+            other.worktree?.origin,
+            other.worktree?.path,
+            ...(other.additionalFolders ?? []),
+          ].some((folder) => includesFolder(root, folder)),
+      ) ||
+      store.projects.some(
+        (project) =>
+          onThisMachine(project.environment) &&
+          includesFolder(root, project.cwd),
+      );
+    if (!inUse)
+      await rm(scratch, { recursive: true, force: true }).catch((error) =>
+        console.error("Deleted session scratch workspace could not be removed.", error),
+      );
+  };
   const worktreeInUse = (c: Conversation, worktree: CodeWorktree) => {
     const local = onThisMachine(c.environment);
     const inside = local ? includesFolder : (root: string, folder?: string) => {
@@ -844,19 +875,6 @@ export function registerConversationManageHandlers(
       } catch {
         /* An ephemeral thread may have nothing to archive. */
       }
-    if (
-      c.mode === "code" &&
-      !c.incognito &&
-      c.cwd &&
-      onThisMachine(c.environment)
-    )
-      for (const suggestion of c.backgroundTaskSuggestions ?? [])
-        if (suggestion.cwd === c.cwd || suggestion.cwd === c.worktree?.path)
-          new TaskBacklog(store.root).file(
-            c.id,
-            { ...suggestion, cwd: c.cwd },
-            "orphaned",
-          );
     assertAccountOperationCurrent(current);
     if (c.turns.some((t) => t.status === "inProgress"))
       throw Error("This conversation is still running.");
@@ -870,6 +888,7 @@ export function registerConversationManageHandlers(
     );
     feedback.deleteConversation(c.id);
     coworkFolderGrants(store.root).forgetConversation(c.id);
+    await cleanupUnusedScratchWorkspace(c, store, engine.defaultWorkspace);
     context.push?.({ type: "resync" });
   });
   handle(
@@ -1025,6 +1044,13 @@ export function registerConversationManageHandlers(
       try {
         feedback.deleteConversation(string.parse(id));
         coworkFolderGrants(store.root).forgetConversation(c.id);
+        if (localCode && !c.incognito && c.cwd && onThisMachine(c.environment)) {
+          const backlog = new TaskBacklog(store.root);
+          for (const task of c.backgroundTaskSuggestions ?? []) {
+            if (task.cwd === c.cwd || task.cwd === c.worktree?.path)
+              backlog.file(c.id, { ...task, cwd: c.worktree?.origin ?? c.cwd }, "orphaned");
+          }
+        }
       } catch (error) {
         if (!localCode && !chatOrCowork) throw error;
         console.error("Deleted session ancillary data needs cleanup.");
@@ -1049,19 +1075,9 @@ export function registerConversationManageHandlers(
       if (localCode && onThisMachine(c.environment) && !c.worktree &&
           pendingRemoteWorktree && !worktreeInUse(c, pendingRemoteWorktree))
         await cleanupRemoteCodeWorktree(pendingRemoteWorktree);
-      if (localCode && onThisMachine(c.environment) && context.store === store &&
+      if ((localCode || chatOrCowork) && onThisMachine(c.environment) && context.store === store &&
           context.accountGeneration?.() === generation) {
-        const scratch = codeScratchWorkspaceRoot(c.cwd, context.engine.defaultWorkspace);
-        if (scratch) {
-          const root = realFolder(scratch);
-          const inUse = store.conversations.some(other => onThisMachine(other.environment) &&
-            [other.cwd, other.worktree?.origin, other.worktree?.path, ...(other.additionalFolders ?? [])]
-              .some(folder => includesFolder(root, folder))) ||
-            store.projects.some(project => onThisMachine(project.environment) && includesFolder(root, project.cwd));
-          if (!inUse) await rm(scratch, { recursive: true, force: true }).catch(error =>
-            console.error("Deleted Code scratch workspace could not be removed.", error),
-          );
-        }
+        await cleanupUnusedScratchWorkspace(c, store, context.engine.defaultWorkspace);
       }
     } finally {
       if (chatOrCowork) deletingConversations.delete(c);

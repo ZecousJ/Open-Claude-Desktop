@@ -1,14 +1,10 @@
 /**
  * Claudex's own preload for the official window (registered beside the
- * official one, electron/official-ui/window.ts). It leaves the page's
- * modules alone and only adjusts what leaves the page:
+ * official one, electron/official-ui/window.ts).
  * - a copied share link: the page builds `<its origin>/share/<id>`
  *   (c843d26a9 Re, c5e674140 w, cf6c0e3a1), which on this client is a
  *   loopback address; the copy becomes the share's public Claudex address.
- * - buying credits: the page's purchase panel takes cards only (Stripe
- *   Elements); a Claudex account adds funds with WeChat Pay or Alipay, so
- *   "Buy usage credits" and its kin open Claudex's own top-up window
- *   (owner, 2026-10-31) instead of the panel.
+ * - the credit purchase actions open the native top-up window.
  * - Payment management opens the native Billing window from the derived
  *   Billing pane.
  */
@@ -74,45 +70,9 @@ contextBridge.executeInMainWorld({
 contextBridge.executeInMainWorld({
   func: () => {
     if (window.__claudexTopUp) return;
-    const label = /^(Buy (usage |extra )?credits|Buy more|Buy extra usage|Add credits|Get more usage)(\b|$)/;
     const openTopUp = () => fetch("/api/__claudex/checkout", { method: "POST" }).then((r) => r.ok);
-    const openBilling = () => fetch("/api/__claudex/billing", { method: "POST" }).then((r) => r.ok);
     Object.defineProperty(window, "__claudexTopUp", { value: openTopUp });
-    Object.defineProperty(window, "__claudexBilling", { value: openBilling });
-    const purchase = (target) => {
-      const control = target instanceof Element ? target.closest("button, a, [role=button], [role=menuitem], [role=tab], [role=link]") : null;
-      if (!control) return null;
-      // Icon glyphs (private-use characters) come before some labels.
-      const text = (control.innerText || control.textContent || "").replace(/[\uE000-\uF8FF]/g, "").trim();
-      if (label.test(text)) return openTopUp;
-      return null;
-    };
-    // Capture phase, before the page's own handlers; the press that would
-    // open the panel never reaches it.
-    for (const type of ["pointerdown", "mousedown", "click"])
-      document.addEventListener(
-        type,
-        (event) => {
-          const open = purchase(event.target);
-          if (!open) return;
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          if (type === "click") void open();
-        },
-        true,
-      );
-    document.addEventListener(
-      "keydown",
-      (event) => {
-        const open = (event.key === "Enter" || event.key === " ") && purchase(event.target);
-        if (open) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          void open();
-        }
-      },
-      true,
-    );
+    Object.defineProperty(window, "__claudexInlineBilling", { value: true });
   },
 });
 
@@ -124,10 +84,16 @@ contextBridge.executeInMainWorld({
   if (window.top !== window) return;
   const capture = (event) => {
     const query = new URLSearchParams(location.search);
-    const coworkHome = location.pathname === "/new" &&
-      query.getAll("mode").length === 1 && query.get("mode") === "cowork" &&
-      query.getAll("surface").length <= 1 &&
-      (!query.has("surface") || query.get("surface") === "cowork");
+    const modes = query.getAll("mode");
+    const surfaces = query.getAll("surface");
+    const coworkHome =
+      location.pathname === "/new" &&
+      modes.length <= 1 &&
+      surfaces.length <= 1 &&
+      (modes.length === 0
+        ? surfaces.length === 0
+        : (modes[0] === "cowork" || modes[0] === "chat") &&
+          (surfaces.length === 0 || surfaces[0] === modes[0]));
     const coworkSession = /^\/cowork\/local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(location.pathname);
     const code = /^\/epitaxy(?:\/|$)/.test(location.pathname);
     if (!event.isTrusted || !(coworkHome || coworkSession || /^\/(?:task|epitaxy)(?:\/|$)/.test(location.pathname))) return;
@@ -185,7 +151,12 @@ if (process.isMainFrame && location.protocol === "http:" && location.hostname ==
   if (window.top !== window) return;
   const { ipcRenderer, webUtils } = require("electron");
   window.addEventListener("drop", (event) => {
-    if (!event.isTrusted || !(location.pathname === "/epitaxy" && /^#settings\/desktop\/extensions(?:\/|$)/.test(location.hash))) return;
+    const onExtensionsSettings =
+      (/^\/settings\/desktop\/extensions\/?$/.test(location.pathname) &&
+        (!location.hash || location.hash === "#")) ||
+      (location.pathname === "/epitaxy" &&
+        /^#settings\/desktop\/extensions(?:\/|$)/.test(location.hash));
+    if (!event.isTrusted || !onExtensionsSettings) return;
     const files = event.dataTransfer?.files;
     if (!files?.length) return;
     const paths = [];

@@ -3,10 +3,8 @@ import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 
-const exec = promisify(execFile);
-const previewFormats = new Set(["docx", "pptx"]);
+const previewFormats = new Set(["docx", "pptx", "xlsx"]);
 const compoundFile = Buffer.from("d0cf11e0a1b11ae1", "hex");
 const excelBofRecords = new Set([0x0009, 0x0209, 0x0409, 0x0809]);
 const legacyFormats = new Map<
@@ -45,6 +43,60 @@ export function normalizedOfficeExtension(extension: string) {
 }
 
 export class OfficeRuntimeUnavailable extends Error {}
+
+export async function runOfficeProcess(
+  command: string,
+  commandArgs: readonly string[],
+  options: {
+    signal: AbortSignal;
+    timeoutMs?: number;
+    platform?: NodeJS.Platform;
+    execFileImpl?: typeof execFile;
+  },
+): Promise<void> {
+  const platform = options.platform ?? process.platform;
+  const execImpl = options.execFileImpl ?? execFile;
+  const timeout = options.timeoutMs ?? 45_000;
+  await new Promise<void>((resolve, reject) => {
+    let aborted = options.signal.aborted;
+    const onAbort = () => {
+      aborted = true;
+    };
+    options.signal.addEventListener("abort", onAbort, { once: true });
+    const child = execImpl(
+      command,
+      [...commandArgs],
+      {
+        timeout,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+        signal: options.signal,
+      },
+      (error) => {
+        options.signal.removeEventListener("abort", onAbort);
+        if (!error) {
+          resolve();
+          return;
+        }
+        const terminated =
+          aborted ||
+          options.signal.aborted ||
+          Boolean((error as { killed?: boolean }).killed) ||
+          (error as { code?: unknown }).code === "ABORT_ERR";
+        if (platform === "win32" && terminated && child.pid) {
+          execImpl(
+            "taskkill.exe",
+            ["/PID", String(child.pid), "/T", "/F"],
+            { windowsHide: true, timeout: 5_000 },
+            () => reject(error),
+          );
+          return;
+        }
+        reject(error);
+      },
+    );
+  });
+}
 
 /** A private headless profile prevents interference with open office documents. */
 export async function convertOfficeDocument({
@@ -121,12 +173,7 @@ export async function convertOfficeDocument({
             ...args,
           ]
         : args;
-    await exec(command, commandArgs, {
-      timeout: 45_000,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-      signal,
-    });
+    await runOfficeProcess(command, commandArgs, { signal });
     const result = await fs.readFile(
       path.join(temporary, `document.${output}`),
     );
@@ -134,6 +181,13 @@ export async function convertOfficeDocument({
       throw Error("Converted document too large");
     return result;
   } finally {
-    await fs.rm(temporary, { recursive: true, force: true });
+    await fs
+      .rm(temporary, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 200,
+      })
+      .catch(() => {});
   }
 }
