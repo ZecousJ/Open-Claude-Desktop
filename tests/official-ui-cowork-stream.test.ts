@@ -413,6 +413,34 @@ test("Cowork binds a finished reply's Markdown link when its recorded document a
   assert.equal(answers().at(-1).message.content[0].text, raw);
 });
 
+test("Cowork shows direct page writes alongside command outputs without requiring a reply link", async () => {
+  const f = fixture();
+  const page: GeneratedFile = {
+    id: "page", path: path.resolve("工作区", "index.html"), name: "index.html",
+    operation: "create", state: "ready", language: "html", content: "<p>骑行</p>",
+  };
+  const script = { ...page, id: "script", name: "helper.js", path: path.resolve("工作区", "helper.js") };
+  const picture = { ...page, id: "cover", name: "cover.png", path: path.resolve("工作区", "cover.png") };
+  const text = "画好了！\n\n[资料](https://example.test/index.html)";
+  f.turn.items = [
+    { id: "write", type: "fileChange", status: "completed", generatedFiles: [page, script],
+      changes: [page, script].map(file => ({ path: file.path, kind: "add" as const, diff: "content" })) },
+    { id: "answer", type: "agentMessage", lifecycleStatus: "completed", text },
+    { id: "files", type: "outputFiles", lifecycleStatus: "completed", generatedFiles: [picture] },
+  ];
+  const cards = (messages: CodeTranscriptRow[]) => messages.flatMap(m =>
+    (m.toolUseResult?.attachments as {path: string}[] | undefined)?.map(file => file.path) ?? []);
+  await f.publish();
+  assert.ok(!cards(f.messages()).includes(page.path));
+  f.turn.status = "completed";
+  await f.publish();
+  assert.deepEqual(cards(f.messages()), [picture.path, page.path]);
+  const { messages } = await f.call("getTranscriptRead");
+  assert.deepEqual(cards(messages), [picture.path, page.path]);
+  assert.equal(messages.find((row: CodeTranscriptRow) => row.uuid === "turn:item:answer").message.content[0].text, text);
+  assert.equal(f.turn.items.length, 3);
+});
+
 test("Cowork previews only delivered file changes and does not duplicate a captured output", async () => {
   const f = fixture();
   const file: GeneratedFile = {

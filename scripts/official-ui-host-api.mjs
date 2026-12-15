@@ -40,7 +40,7 @@ const timelineTurnStatus = "c3e2391e3-DtHt1vTr.js";
 const surfaceGates = "c09a4f97e-CoM5QrLi.js";
 
 export const hostApiRevision =
-  "claudex-api-management-v3+service-status-v3+announcements-v4+dispatch-v3+design-gallery-v2+timed-greeting-v4+browser-backdrop-v2+account-menu-balance-v3+chat-recents-enablement-v1+code-auto-default-v1+wellbeing-reflect-v1+no-cowork-upsell-v1+no-composer-cowork-v2+in-chin-disclaimer-v2+standalone-chat-route-v1+iframe-reload-v1+office-preview-v1+unified-sidebar-hover-v1+unified-plus-research-search-v2+local-reply-research-v1+recorded-web-search-v1+cowork-output-links-v4+streaming-running-indicator-v1+narration-tail-early-v1+windows-single-row-titlebar-v1+claudex-downloads-route-v1";
+  "claudex-api-management-v3+service-status-v3+announcements-v4+dispatch-v3+design-gallery-v2+timed-greeting-v4+browser-backdrop-v2+account-menu-balance-v3+chat-recents-enablement-v1+code-auto-default-v1+wellbeing-reflect-v1+no-cowork-upsell-v1+no-composer-cowork-v2+in-chin-disclaimer-v2+standalone-chat-route-v1+iframe-reload-v1+office-preview-v1+unified-sidebar-hover-v1+unified-plus-research-search-v2+local-reply-research-v1+recorded-web-search-v1+cowork-output-links-v5+streaming-running-indicator-v1+narration-tail-early-v1+windows-single-row-titlebar-v1+claudex-downloads-route-v1";
 
 export const hostApiAssets = [
   ["assets/v1/claudex-host-home-greeting.js", "scripts/official-host/home-greeting.mjs"],
@@ -984,6 +984,15 @@ function sG(e){`,
     name: "dispatch-cowork-deliveries-before-markdown-navigation",
     before: 'if(n.href!==void 0&&x?.(n.href)){let e=l&&n.href!==""',
     after: 'if(n.href?.startsWith("/__claudex/cowork-delivery/"))return f(CoworkDeliveryLink,{href:n.href,title:n.title,children:T});if(n.href!==void 0&&x?.(n.href)){let e=l&&n.href!==""',
+  },
+  {
+    file: timelineTurnStatus,
+    name: "show-completed-file-cards-without-repeating-share-status",
+    before: 'return N5($,470,c,ja,Tt,pt,oo,tt,yo,Ce,Ta,Ve,oi,',
+    after: `if(To&&!wo&&!Eo&&Gr&&Kr?.length&&oo.length&&
+      oo.every(block=>block.type==="tool_use"&&block.name==="SendUserFile"&&
+        Kr.some(file=>file.path===block.input?.path)))return oi;
+      return N5($,470,c,ja,Tt,pt,oo,tt,yo,Ce,Ta,Ve,oi,`,
   },
   {
     file: timelineTurnStatus,

@@ -368,7 +368,7 @@ export async function captureGeneratedFilesWith(
 }
 
 /** What a Chat or Cowork turn hands over: documents, data, images, pages. */
-const outputTypes = new Set([
+export const outputTypes: ReadonlySet<string> = new Set([
   ...Object.keys(generatedFileBinaryTypes),
   ".md",
   ".markdown",

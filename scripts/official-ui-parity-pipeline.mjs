@@ -1,6 +1,6 @@
 /**
  * Single-pass in-memory ChunkIndex transform pipeline for Official UI 18.35363.2
- * Slice D (54 parity scripts) + Slice E (official-web-account-context) + static
+ * Slice D (parity scripts) + Slice E (official-web-account-context) + static
  * ESM import/export verification.
  *
  * Shared by `scripts/build-official-ui.mjs` (assembly) and
@@ -43,6 +43,7 @@ import { applyOfficialUiHostListUpdates } from "./official-ui-host-list-updates.
 import { applyOfficialModelCatalogState } from "./official-ui-model-catalog-state.mjs";
 import { applyOfficialReplyFeedbackSettlement } from "./official-ui-reply-feedback-settlement.mjs";
 import { applyOfficialLegacyQuoteIdentity } from "./official-ui-legacy-quote-identity.mjs";
+import { applyDisplayMath } from "./official-ui-display-math.mjs";
 import { applyCjkEmphasis } from "./official-ui-cjk-emphasis.mjs";
 import { applyOfficialSideQuestionError } from "./official-ui-side-question-error.mjs";
 import { applyOfficialUiHostCodeElicitation } from "./official-ui-host-code-elicitation.mjs";
@@ -72,7 +73,7 @@ import { applyOfficialUiHostShortcuts } from "./official-ui-host-shortcuts.mjs";
 import { applyOfficialWebAccountContext } from "./official-web-account-context.mjs";
 import { applyOfficialRemoteCompletionSync } from "./official-ui-remote-completion-sync.mjs";
 
-export const parityPipelineRevision = "claudex-parity-18-v1";
+export const parityPipelineRevision = "claudex-parity-18-v2";
 
 /** Owned Slice D host helper assets shipped alongside transformed assets/v1 modules. */
 export const parityOwnedAssets = [
@@ -118,6 +119,7 @@ export const orderedParityPostBrandSteps = [
   ["replyFeedbackSettlement", applyOfficialReplyFeedbackSettlement],
   ["legacyQuoteIdentity", applyOfficialLegacyQuoteIdentity],
   ["cjkEmphasis", applyCjkEmphasis],
+  ["displayMath", applyDisplayMath],
   ["sideQuestionError", applyOfficialSideQuestionError],
   ["codeElicitation", applyOfficialUiHostCodeElicitation],
   ["coworkProject", applyOfficialUiHostCoworkProject],
@@ -192,7 +194,7 @@ export function createAssetsChunkIndex(directory, { exclude = new Set() } = {}) 
   return index;
 }
 
-/** Runs all 56 Slice D+E post-brand transforms in deterministic order on `index`. */
+/** Runs the Slice D+E post-brand transforms in deterministic order on `index`. */
 export function applyOfficialUiParityPostBrand(index) {
   const completed = [];
   for (const [name, fn] of orderedParityPostBrandSteps) {

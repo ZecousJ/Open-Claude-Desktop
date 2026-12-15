@@ -786,7 +786,7 @@ function sendAnswer(method: string) {
   return {};
 }
 
-test("local desktop Cowork passes the file delivery format to new and existing turns", async (t) => {
+test("Cowork does not request download links on new or continued turns", async (t) => {
   for (const nativeCowork of [true, false]) {
     const env = setup(sendAnswer);
     t.after(env.close);
@@ -805,7 +805,7 @@ test("local desktop Cowork passes the file delivery format to new and existing t
     const thread = env.calls.find(call => call.method === "thread/start")!;
     const prompts = [thread.params.developerInstructions, ...turns.map(turn => turn.params.collaborationMode.settings.developer_instructions)];
     for (const instructions of prompts) {
-      assert.equal(/\[[^\]\n]+\]\(<\/[^>\n]+\.docx>\)/.test(instructions), nativeCowork);
+      assert.doesNotMatch(instructions, /Markdown download link|\[[^\]\n]+\]\(<\/[^>\n]+\.docx>\)/i);
     }
   }
 });

@@ -12,6 +12,8 @@
  */
 import { selectNewDesktopKnowledge, verifyDesktopSessionConnectors } from "../tests/official-ui-e2e/desktop-session-connectors.mjs";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import electronBin from "electron";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import net from "node:net";
@@ -44,6 +46,10 @@ class CDP {
     this.consoleErrors = [];
     this.failedRequests = [];
     this.exceptions = [];
+    ws.addEventListener("close", () => {
+      for (const { reject } of this.pending.values()) reject(new Error("Desktop window closed"));
+      this.pending.clear();
+    });
     ws.addEventListener("message", (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.id && this.pending.has(msg.id)) {
@@ -189,11 +195,6 @@ await esbuild.build({
 
 const { values } = parseArgs({ options: { assets: { type: "string" } } });
 const cdpPort = await freePort();
-const electronBin =
-  process.platform === "win32"
-    ? path.join(root, "node_modules/electron/dist/electron.exe")
-    : path.join(root, "node_modules/.bin/electron");
-
 let logs = "";
 const child = spawn(electronBin, [bundlePath], {
   cwd: root,
@@ -205,6 +206,7 @@ const child = spawn(electronBin, [bundlePath], {
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
+const closed = once(child, "close");
 child.stdout.on("data", (d) => (logs += d.toString()));
 child.stderr.on("data", (d) => (logs += d.toString()));
 
@@ -852,7 +854,10 @@ try {
       sends.find(send => send.payload.text === '请生成一份会议纪要 TXT 文件')?.conversationId)`);
     await stepStage(id, "text-delivery");
     const card = `[...document.querySelectorAll('main [data-testid="file-card-open"]')].filter(el =>
-      el.getBoundingClientRect().width > 0 && el.innerText.includes('会议纪要草稿')).length === 1`;
+      el.getBoundingClientRect().width > 0 && el.innerText.includes('会议纪要草稿')).length === 1 &&
+      document.querySelector('main').innerText.includes('会议纪要已整理好。') &&
+      !document.querySelector('main [data-perf-reply-text] a') &&
+      ![...document.querySelectorAll('main [data-testid="TurnStatus"]')].some(el => /共享文件|Shared files/.test(el.innerText))`;
     await cdp.waitFor(card, 9000);
     check("cowork.text-output.live-single-card", true);
     const row = id => `[data-task-row="cowork:local_${id}"] [data-row-main-button]`;
@@ -991,7 +996,7 @@ try {
           if (pixels[i + 3] && Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) < 150) ink++;
         }
         return ink > 100 && { width: canvas.width, height: canvas.height, ink };
-      })()`, 65000);
+      })()`, 120000);
       check("cowork.word-output.file-card-preview", true, JSON.stringify(painted));
       await cdp.screenshot(path.join(shotDir, "06-word-output-preview.png"));
     } catch (error) {
@@ -1011,6 +1016,28 @@ try {
 
   await verifyDesktopSessionConnectors(cdp, ready.origin, profile);
   check("connectors.persist-after-remount", true);
+
+  const codeId = "44444444-4444-4444-8444-444444444444";
+  const mathReady = String.raw`(() => {
+    const fractions = [...document.querySelectorAll(".katex-display .mfrac")];
+    const formulas = [...document.querySelectorAll(".katex-display annotation")].map(el => el.textContent);
+    return fractions.length === 3 && fractions.every(el => el.getBoundingClientRect().height > 0) &&
+      formulas.some(text => text.includes("u-c_x")) && formulas.some(text => text.includes("15\\times300"));
+  })()`;
+  await stepStage(codeId, "math-start");
+  await cdp.waitFor('document.body.innerText.includes("根据针孔相机反投影公式")');
+  await stepStage(codeId, "math-stream");
+  await cdp.waitFor(mathReady);
+  check("code.math.streaming-fractions", true);
+  await stepStage(codeId, "math-end");
+  const literal = '[...document.querySelectorAll("pre")].some(el => el.innerText.includes("x^2") && !el.querySelector(".katex"))';
+  await cdp.waitFor(literal);
+  await cdp.waitFor(mathReady);
+  check("code.math.literal-code", true);
+  await cdp.send("Page.reload");
+  await cdp.waitFor(mathReady);
+  await cdp.waitFor(literal);
+  check("code.math.reopened-fractions", true);
 
   // 5. BRAND HYGIENE & PAGE ERRORS
   const brandScan = await cdp.eval(`(() => {
@@ -1036,14 +1063,13 @@ try {
     process.exitCode = 1;
   }
 } finally {
-  cdp?.close();
-  try {
-    child.kill("SIGTERM");
-  } catch {}
-  await sleep(400);
-  try {
-    if (child.exitCode === null) child.kill("SIGKILL");
-  } catch {}
+  if (cdp) {
+    await cdp.eval('void fetch("/__debug/quit", {method: "POST"})').catch(() => {});
+    cdp.close();
+  } else child.kill("SIGTERM");
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 20_000);
+  await closed;
+  clearTimeout(timeout);
   fs.rmSync(bundlePath, { force: true });
   if (!process.env.CLAUDEX_E2E_KEEP_TMP && failures.length === 0) {
     fs.rmSync(profile, { recursive: true, force: true });

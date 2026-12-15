@@ -86,7 +86,6 @@ import { interrupt } from "./engine-handoff";
 import { organizationProjectChatFor } from "./organization-project-chat";
 import { modelProtocol } from "../../shared/provider-routes";
 import { nativeCoworkSearchIntents } from "./official-cowork-send";
-import { nativeCoworkDeliveryInstructions } from "./instructions";
 import { pendingCodeHelperReports } from "./code-helper-reports";
 
 export async function send(
@@ -953,7 +952,6 @@ export async function send(
       project,
       nativeCowork ? nativeWebSearch() : undefined,
     );
-    if (nativeCowork) threadOptions.developerInstructions += "\n\n" + nativeCoworkDeliveryInstructions;
     const skillCwd = typeof threadOptions.cwd === "string" ? threadOptions.cwd : cwd;
     const spaceSkills = skillReferences.some(reference => reference.kind === "local") &&
       this.environment.kind === "space"

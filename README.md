@@ -2,9 +2,9 @@
 
 Claudex 是基于开源 Codex 执行引擎的桌面聊天与开发工作台。用**对话**梳理问题、整理材料或生成文档。切换到 **Code** 后，可以在选定的工作目录里读写文件、执行命令并查看结果。
 
-[立即在线体验](https://claudex.zecous.cn/) · [托管服务桌面版 0.0.90](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.90) · [托管版 0.0.91 Beta](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.91)
+[立即在线体验](https://claudex.zecous.cn/) · [托管服务桌面版 0.0.92](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.92)
 
-[本地版 0.0.91 Beta](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.91-local) · [本地版稳定版](https://github.com/ZecousJ/Open-Claude-Desktop/releases/latest) · [本地版使用手册](docs/local.md) · [完整版部署手册](docs/self-hosted.md) · [服务参数参考](docs/self-hosted-configuration.md)
+[本地版 0.0.92](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.92-local) · [本地版使用手册](docs/local.md) · [完整版部署手册](docs/self-hosted.md) · [服务参数参考](docs/self-hosted-configuration.md)
 
 ## 使用方式
 
@@ -12,9 +12,10 @@ Claudex 是基于开源 Codex 执行引擎的桌面聊天与开发工作台。�
 - **Code**支持在本机工作目录运行任务。通过会话工具栏查看终端、更改、浏览器和文件，展开对话里的命令步骤可查看执行结果。
 
 
-## 0.0.91 Beta
+## 0.0.92
 
-对话和任务共用输入框与最近会话。回复中的文件可以从卡片预览，原有下载链接继续可用。白板与幻灯片使用各自的编辑器，保存后可从作品库继续编辑。Code 支持恢复限额中断的草稿，取回队列消息时保留其余输入。
+- 对话生成的文件从卡片打开预览，回复无需再附下载链接，卡片上方也不再重复显示“共享文件”。
+- Code 支持在回复和历史会话中显示多行数学公式。代码块里的公式示例保留原文。
 
 本地版使用自己的模型地址和密钥，自托管版连接部署者配置的服务。两者的构建命令见[本地版手册](docs/local.md)与[自托管手册](docs/self-hosted.md)。
 
@@ -65,7 +66,7 @@ Claudex 是基于开源 Codex 执行引擎的桌面聊天与开发工作台。�
 
 ## 安装本地版
 
-1. 在 [Claudex Local 0.0.91 Beta](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.91-local) 下载对应平台的安装包。macOS 打开 DMG 后将 Claudex Local 拖入「应用程序」。Windows 运行安装程序。
+1. 在 [Claudex Local 0.0.92](https://github.com/ZecousJ/Open-Claude-Desktop/releases/tag/v0.0.92-local) 下载对应平台的安装包。macOS 打开 DMG 后将 Claudex Local 拖入「应用程序」。Windows 运行安装程序。
 2. 填写可访问的模型 API 地址，例如 `https://api.example.com/v1`，再填上游发放的 API 密钥和模型 ID。也可以填写完整的 `/v1/responses` 或 `/v1/chat/completions` 地址，客户端会识别协议。
 3. 进入工作区后，先发送一条消息验证模型连接。要用 Code 时，切换到 Code、选一个你信任的本地目录，再让它运行项目中的命令。
 

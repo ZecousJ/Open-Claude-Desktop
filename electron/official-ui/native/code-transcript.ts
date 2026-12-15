@@ -2,6 +2,7 @@ import "../../../shared/code-rewind";
 import { stripCodeAttachmentMarkers } from "./code-attachments";
 import { codeTerminalOutput } from "./code-tasks";
 import { latestGeneratedFiles } from "../../../shared/generated-files";
+import { outputTypes } from "../../artifacts/generated-files";
 import { projectCoworkOutputLinks } from "./cowork-output-links";
 import { webSearchDetails } from "../web-search-details";
 import { sanitizeDescription } from "../../../shared/tool-description";
@@ -666,12 +667,14 @@ export function convertCodeTranscript(
           workflowCalls.add(item.id);
       }
     }
-    // Files captured by a direct Write are excluded from the engine's
-    // outputFiles scan. Only files handed to the user in a reply get a card.
+    // Direct writes already have snapshots and are skipped by the output directory scan.
     const projectedItems = outputFiles?.size ? [...turn.items] : turn.items;
+    let finalReply: Item | undefined;
     const delivered = new Set<string>();
     if (outputFiles?.size) {
       for (const item of turn.items) {
+        if (item.type === "agentMessage" && options.coworkOutput && "organization" in options.coworkOutput)
+          finalReply = item;
         if (item.type === "outputFiles")
           for (const file of item.generatedFiles ?? []) delivered.add(file.path);
         if (item.type === "imageGeneration" && item.savedPath) delivered.add(item.savedPath);
@@ -1213,8 +1216,13 @@ export function convertCodeTranscript(
       const linked = item.type === "agentMessage" && outputFiles && options.coworkOutput
         ? projectCoworkOutputLinks(citedText, outputFiles, { ...options.coworkOutput, sessionId: conversation.id, turnId: turn.id })
         : undefined;
-      if (linked && turn.status === "completed") {
-        for (const file of linked.deliveries) {
+      if (turn.status === "completed" && outputFiles?.size) {
+        const deliveries = linked?.deliveries ?? (item === finalReply
+          ? Array.from(outputFiles.values()).filter(file =>
+              file.state === "ready" && file.operation !== "delete" &&
+              outputTypes.has(path.extname(file.name).toLowerCase()))
+          : []);
+        for (const file of deliveries) {
           if (delivered.has(file.path)) continue;
           delivered.add(file.path);
           projectedItems.push({

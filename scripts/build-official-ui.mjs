@@ -297,7 +297,7 @@ try {
   // 7. Apply Foundation + Slice D/E Host Transforms in deterministic single-pass order:
   //    hostAuth -> hostCompletion (pre-brand) -> branding (logos + literals) ->
   //    hostUsage (+ minimal activity bundle) -> hostSubscription -> hostApi ->
-  //    hostMembership -> 56 Slice D+E parity transforms -> owned helper assets.
+  //    hostMembership -> Slice D+E parity transforms -> owned helper assets.
   const hostAuth = hostCapabilitiesEnabled ? applyOfficialUiHostAuth(modulesDir) : null;
 
   const assetsIndex = createAssetsChunkIndex(modulesDir, {

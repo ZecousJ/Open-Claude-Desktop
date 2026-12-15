@@ -856,6 +856,7 @@ const chrome = spawn(
   CHROME,
   [
     "--headless=new",
+    ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
     "--disable-gpu",
     "--no-sandbox",
     "--remote-debugging-port=0",

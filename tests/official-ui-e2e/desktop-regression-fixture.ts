@@ -2,7 +2,7 @@ import { app, BrowserWindow, session, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import JSZip from "jszip";
+import { knowledgeDocx } from "../support/knowledge-document-fixtures";
 import { createDocumentPreviewService } from "../../electron/official-ui/document-preview";
 import { createUserContentHandler, userContentOrigin } from "../../electron/official-ui/usercontent";
 import { convertOfficeDocument } from "../../electron/workspace/office-conversion";
@@ -44,6 +44,7 @@ fs.mkdirSync(downloads, { recursive: true });
 app.setPath("downloads", downloads);
 shell.showItemInFolder = filename => fs.writeFileSync(path.join(profile, "revealed-download.json"), JSON.stringify(filename));
 app.setName("Claudex Desktop Regression E2E");
+if (process.platform === "darwin") app.commandLine.appendSwitch("use-mock-keychain");
 app.commandLine.appendSwitch("remote-debugging-port", cdpPort);
 
 const owner = "desktop-e2e-synthetic-account";
@@ -57,11 +58,7 @@ fs.writeFileSync(sampleXlsxPath, Buffer.from("PK\x03\x04\x14\x00\x00\x00\x00\x00
 
 const storyName = "阿禾的故事.docx";
 const storyPath = path.join(workspaceDir, storyName);
-const story = new JSZip();
-story.file("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
-story.file("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-story.file("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>阿禾在河边找到一枚种子。</w:t></w:r></w:p></w:body></w:document>');
-const storyBytes = await story.generateAsync({ type: "nodebuffer" });
+const storyBytes = await knowledgeDocx("阿禾在河边找到一枚种子。");
 fs.writeFileSync(storyPath, storyBytes);
 
 const localLongId = "11111111-1111-4111-8111-111111111111";
@@ -197,6 +194,7 @@ store.conversations = [
 ];
 store.conversations.push({
   ...store.conversation(localLongId),
+  turns: structuredClone(store.conversation(localLongId).turns),
   id: "44444444-4444-4444-8444-444444444444",
   title: "Code connector settings",
   mode: "code",
@@ -472,7 +470,35 @@ function advanceStage(conversationId: string, stage: string) {
   const turn: any = conv.turns.at(-1);
   if (!turn || !active) throw Error(`No active turn for ${conversationId}`);
 
-  if (stage === "text-delivery") {
+  if (stage === "math-start" || stage === "math-stream" || stage === "math-end") {
+    const text = String.raw`根据针孔相机反投影公式：
+
+\[
+X=\frac{(u-c_x)Z}{f_x}
+\]
+
+则横向误差为：
+
+\[
+|\Delta X|=\frac{|\Delta c_x|Z}{f_x}
+\]
+
+则：
+
+\[
+|\Delta X|=\frac{15\times300}{450}=10\text{ mm}
+\]
+
+正好是 **1 cm**。`;
+    const status = stage === "math-end" ? "completed" : "inProgress";
+    turn.id = active.committedId;
+    turn.status = status;
+    turn.items = [{
+      id: "camera", type: "agentMessage", lifecycleStatus: status, status,
+      text: stage === "math-start" ? text.slice(0, text.indexOf("Z}")) :
+        stage === "math-stream" ? text : text + "\n\n```tex\n\\[\nx^2\n\\]\n```",
+    }];
+  } else if (stage === "text-delivery") {
     const output = path.join(workspaceDir, "会议纪要草稿.txt");
     const content = "会议纪要正文开始。\n" + "本周工作安排及后续事项。\n".repeat(130) + "会议纪要正文结束。";
     fs.writeFileSync(output, content);
@@ -486,7 +512,7 @@ function advanceStage(conversationId: string, stage: string) {
       { ...change, lifecycleStatus: "completed", generatedFiles: captureGeneratedFiles(change, workspaceDir, blobs) },
       { id: "text-diff", type: "diff", text: content },
       { id: "text-reply", type: "agentMessage", lifecycleStatus: "completed",
-        text: `[下载会议纪要](<${output}>)` },
+        text: "会议纪要已整理好。" },
     ];
   } else if (stage === "story-reply") {
     turn.id = active.committedId;
@@ -604,6 +630,8 @@ app.whenReady().then(async () => {
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(Buffer.from(chunk));
         const body = JSON.parse(Buffer.concat(chunks).toString());
+        if (body.stage === "math-start")
+          await handleCall("send", { conversationId: body.conversationId, mode: "code", text: "反投影公式" });
         const out = advanceStage(body.conversationId, body.stage);
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(out));
