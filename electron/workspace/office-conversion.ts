@@ -173,7 +173,10 @@ export async function convertOfficeDocument({
             ...args,
           ]
         : args;
-    await runOfficeProcess(command, commandArgs, { signal });
+    await runOfficeProcess(command, commandArgs, {
+      signal,
+      timeoutMs: process.platform === "darwin" && output === "pdf" ? 90_000 : undefined,
+    });
     const result = await fs.readFile(
       path.join(temporary, `document.${output}`),
     );
